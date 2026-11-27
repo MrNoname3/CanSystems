@@ -210,6 +210,11 @@ private:
   /// @return `true` if the certificate was accepted; otherwise, `false`.
   [[nodiscard]] bool loadServerCertificate();
 
+  /// @brief Limits the TLS client to TLS 1.2 with forward-secret AEAD cipher suites.
+  /// Applies to every later (re)connect of the client.
+  /// @return `true` if the restriction is in place; otherwise, `false`.
+  [[nodiscard]] bool restrictTlsOffer();
+
   /// @brief Points the MQTT client at the broker and installs the receive callback.
   void setupMqttClient();
 

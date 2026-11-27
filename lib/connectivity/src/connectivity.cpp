@@ -52,6 +52,8 @@ bool Connectivity::initOnce() {
   if(!loadCredentials()) { return false; }
   if(!buildMqttTopics()) { return false; }
   if(!loadServerCertificate()) { return false; }
+  // cppcheck-suppress knownConditionTrueFalse ; only the ESP8266 list is copied, so only it can fail
+  if(!restrictTlsOffer()) { return false; }
   setupMqttClient();
   applyHaDiscoveryToggle();
   resetWatchdogTimer();
@@ -189,6 +191,39 @@ bool Connectivity::loadServerCertificate() {
   Logger::get()->printf_P(PSTR("[TCP] Server certificate setup: %s\r\n"), Str::getStateStr(certResultOk));
   if(!certResultOk) { Logger::get()->printf_P(Str::getErrCodeFmt(), certResult); }
   return certResultOk;
+}
+
+bool Connectivity::restrictTlsOffer() {
+  // Forward-secret AEAD suites over TLS 1.2 only, so no server can settle on a weaker default of the
+  // stack. ECDSA and RSA variants both stay, so either kind of broker certificate works.
+#ifdef ESP8266
+  // ChaCha20 leads: on a core with no AES instructions it is the cheapest of the three.
+  static const uint16_t suites[] PROGMEM = {
+    BR_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+    BR_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+    BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+    BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+    BR_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+    BR_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+  };
+  // setCiphers() copies the list to the heap, which is the one way it can fail.
+  const bool restricted = tcpClient.setCiphers(suites, static_cast<int>(sizeof(suites) / sizeof(suites[0]))) &&
+                          tcpClient.setSSLVersion(BR_TLS12, BR_TLS12);
+#elif defined ESP32
+  // Kept, not copied, by the client, hence static. The prebuilt mbedTLS has no ChaCha20 and no
+  // TLS 1.3, so AES-GCM is all there is to pick and the version needs no limit.
+  static const int suites[] = {
+    MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+    MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+    MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+    MBEDTLS_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+    0,
+  };
+  tcpClient.setCiphers(suites);
+  const bool restricted = true;
+#endif
+  Logger::get()->printf_P(PSTR("[TCP] TLS 1.2 AEAD-only offer: %s\r\n"), Str::getStateStr(restricted));
+  return restricted;
 }
 
 void Connectivity::setupMqttClient() {
