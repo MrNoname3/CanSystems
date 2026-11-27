@@ -195,16 +195,13 @@ bool Connectivity::loadServerCertificate() {
 
 bool Connectivity::restrictTlsOffer() {
   // Forward-secret AEAD suites over TLS 1.2 only, so no server can settle on a weaker default of the
-  // stack. ECDSA and RSA variants both stay, so either kind of broker certificate works.
+  // stack. ECDSA only: the broker's certificate carries an ECDSA key.
 #ifdef ESP8266
   // ChaCha20 leads: on a core with no AES instructions it is the cheapest of the three.
   static const uint16_t suites[] PROGMEM = {
     BR_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
-    BR_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
     BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-    BR_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
     BR_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-    BR_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
   };
   // setCiphers() copies the list to the heap, which is the one way it can fail.
   const bool restricted = tcpClient.setCiphers(suites, static_cast<int>(sizeof(suites) / sizeof(suites[0]))) &&
@@ -214,9 +211,7 @@ bool Connectivity::restrictTlsOffer() {
   // TLS 1.3, so AES-GCM is all there is to pick and the version needs no limit.
   static const int suites[] = {
     MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-    MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
     MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-    MBEDTLS_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
     0,
   };
   tcpClient.setCiphers(suites);
