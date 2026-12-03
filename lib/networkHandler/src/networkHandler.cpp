@@ -123,12 +123,12 @@ NetworkHandler::NetworkErrorType NetworkHandler::connectWifi(void (*resetWdt)())
 NetworkHandler::NetworkErrorType NetworkHandler::connectEnc28j60(void (*resetWdt)()) {
   ErrorState<NetworkError, NetworkErrorType> networkErrState;
   Logger::get()->printf_P(PSTR("[ENC28J60]\r\n"));
+  WiFi.macAddress(mac);
+  buildHostname();
   if(!ethernetEnc28j60.has_value()) {
     networkErrState.setError(NetworkError::ENC28J60_NO_DRIVER);
     return networkErrState.getRawErrorState();
   }
-  WiFi.macAddress(mac);
-  buildHostname();
   WiFi.mode(WIFI_OFF);
   ethernetEnc28j60.value().setDefault();         // default route set through this interface
   const bool ethInit = ethernetEnc28j60.value().begin(mac);
