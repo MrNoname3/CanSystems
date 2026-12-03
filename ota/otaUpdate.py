@@ -246,7 +246,7 @@ class ActionResult:
     serial_flash: bool = False              # Set when the initial USB firmware flash was selected.
 
 
-# MQTT topic scheme (see README's "MQTT scheme" section): every topic below is built from these.
+# MQTT topic scheme (see docs/protocol.md, "MQTT scheme"): every topic below is built from these.
 _ROOT_DEVICE_TO_SERVER = 'iot/dtos'
 _ROOT_SERVER_TO_DEVICE = 'iot/stod'
 _FIELD_COMMON = 'common'
@@ -255,7 +255,7 @@ _FIELD_INFO = 'info'
 _FIELD_DIAG = 'diag'
 _TOPIC_WILDCARD = '+'  # MQTT's single-level wildcard, standing in for one MAC or node subtopic
 
-# The availability/info JSON payloads (README: "fw version = git commit count, git hash, dirty
+# The availability/info JSON payloads (docs/protocol.md: "fw version = git commit count, git hash, dirty
 # flag, ...").
 _PAYLOAD_KEY_STATE = 'state'
 _PAYLOAD_KEY_GIT = 'git'
@@ -272,7 +272,7 @@ _INFO_KEY_RESET_REASON = 'rr'
 _DIAG_KEY_CAUSE = 'cause'
 _DIAG_KEY_RECONNECTS = 'n'
 
-# The file-transfer start message (README: "OTA and file transfer"), sent by both OTAUpdater (a
+# The file-transfer start message (docs/protocol.md: "OTA and file transfer"), sent by both OTAUpdater (a
 # firmware image, which alone carries the bin id) and FileTransfer (any other file), followed by
 # the piece messages that carry the content itself.
 _START_KEY_NAME = 'name'
@@ -282,7 +282,7 @@ _START_KEY_BIN_ID = 'binId'
 _PIECE_KEY_NUMBER = 'piece'
 _PIECE_KEY_DATA = 'data'
 
-# The device's ack/nack reply on its 'common' topic (README: `{"type":1,"cmd":9,"err":0}`), read
+# The device's ack/nack reply on its 'common' topic (docs/protocol.md: `{"type":1,"cmd":9,"err":0}`), read
 # by the piece handshake and by CommandSender, which sends its command under that same 'cmd' name.
 _ACK_KEY_TYPE = 'type'
 _ACK_KEY_ERR = 'err'
@@ -1848,7 +1848,7 @@ class FileTransfer(_BaseTransfer):
     which signals to the device that this is a generic file transfer, not a firmware update.
 
     A `pio_env`-carrying entry additionally means this file is a CAN sub-device image (the CAN
-    alert firmware, staged at the gateway and cascaded over the bus - see the repo README's "OTA
+    alert firmware, staged at the gateway and cascaded over the bus - see docs/protocol.md, "OTA
     and file transfer" section) - the gateway accepting it says nothing about the CAN nodes it
     then reflashes on their own, over a much slower link. For that case only, the transfer is
     followed by a watch over every live node behind this gateway whose subtopic matches the

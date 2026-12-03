@@ -20,7 +20,7 @@ The pulse and the reading share one open port on purpose: driving the lines from
 while another one holds the port was observed to do nothing at all.
 
 What a board reports about the reset afterwards differs too, and none of it is decoded here - the
-CAN nodes' bitmask is in README.md, and what an ESP32 reset does to the retained bytes is in
+CAN nodes' bitmask is in docs/protocol.md, and what an ESP32 reset does to the retained bytes is in
 lib/rtcStore/src/rtcStore.hpp.
 
 Usage:
