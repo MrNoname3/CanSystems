@@ -168,14 +168,13 @@ bool Connectivity::buildMqttTopics() {
 
 bool Connectivity::loadServerCertificate() {
   BootProgress::set(BootStage::Certificate);
+  tcpClient.setHandshakeTimeout(tlsHandshakeTimeout);
   const uint8_t certResult = ConfigHandler::getServerCert([this](Stream& certFile, size_t certFileSize) -> bool {
 #ifdef ESP8266
     serverCert.emplace(certFile, certFileSize);
     if(serverCert.has_value()) {
       tcpClient.setTrustAnchors(&serverCert.value());
       Logger::get()->printf_P(PSTR("[TCP] Trust anchor count: %u\r\n"), serverCert.value().getCount());
-      // No setTimeout() here: WiFiClientSecure does not forward it, and BearSSL pins its own
-      // 15 s connect budget - longer than the ~8.4 s hardware watchdog - whatever we ask for.
     }
     return serverCert.has_value();
 #elif defined ESP32
