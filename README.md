@@ -148,6 +148,7 @@ skipped rather than queued, and the image's checksum is computed once for the wh
 | `bootloader/`    | Prebuilt urboot images for the ATmega nodes |
 | `data/`          | LittleFS image source — transient and git-ignored; `ota/otaUpdate.py` provisioning generates and clears it |
 | `audio/`         | MP3 set for the alert node's DFPlayer SD card (see [`audio/README.md`](audio/README.md)) |
+| `work/`          | Working files (downloads, test harnesses, captured logs); the directory is committed, its contents are git-ignored |
 
 ## Building, testing, flashing
 

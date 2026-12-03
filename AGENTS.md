@@ -140,6 +140,14 @@ Python tooling.
 - A change in behaviour comes with a test that fails without it. Confirm that by taking the change
   back out and running the test again — one that passes either way is proving nothing.
 
+## Working files go in work/
+
+An agent's own temp directory is not on the host's filesystem, so a path reported from there is
+one the user cannot open. Downloads, test harnesses, throwaway test firmware and captured logs go
+into `work/`: the directory is committed, its contents are gitignored, and anything in it can be
+deleted at any time. Secrets stay out of it, and so does a flash dump, which carries the device's
+configuration. Files the work keeps needing go into the repository.
+
 ## Gotchas
 
 See README.md "Gotchas" (cross-project `binId` reflash, CAN IDs in EEPROM). Also:
