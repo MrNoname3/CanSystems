@@ -3,5 +3,5 @@
 # against these versions too. paho-mqtt especially - its 1.x -> 2.x jump broke the API, and the
 # tool already uses CallbackAPIVersion.VERSION2.
 paho-mqtt==2.2.0
-pyyaml==6.0.3
+pyyaml==6.0.4
 tqdm==4.70.1
