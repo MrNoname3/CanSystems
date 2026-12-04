@@ -639,7 +639,7 @@ typename DFPlayerMiniFast<Debug>::ParseResult DFPlayerMiniFast<Debug>::processSt
       recStack.end_byte = recChar;
       state = Fsm::find_start_byte;
       return ParseResult::SUCCESS;
-    } break;
+    }
 
     default: {
     } break;
