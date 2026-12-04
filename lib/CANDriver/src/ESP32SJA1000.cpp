@@ -388,7 +388,7 @@ void ESP32SJA1000::handleInterrupt() {
 }
 
 uint8_t ESP32SJA1000::readRegister(uint8_t address) {
-  volatile uint32_t* reg = reinterpret_cast<volatile uint32_t*>(regBase + static_cast<uintptr_t>(address) * 4U);
+  const volatile uint32_t* reg = reinterpret_cast<const volatile uint32_t*>(regBase + static_cast<uintptr_t>(address) * 4U);
   CAN_REG_ACCESS(address, false);
   return static_cast<uint8_t>(*reg);
 }

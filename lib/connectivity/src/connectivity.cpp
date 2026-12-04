@@ -238,7 +238,7 @@ void Connectivity::setupMqttClient() {
   // List message handlers.
   Logger::get()->printf_P(PSTR("[MQTT] Message handlers:\r\n"));
   uint8_t handlerIndex = 0U;
-  for(MqttBase* h = handlerList.first(); h != nullptr; h = h->getNext()) {
+  for(const MqttBase* h = handlerList.first(); h != nullptr; h = h->getNext()) {
     Logger::get()->printf_P(PSTR("  %hhu. %s\r\n"), handlerIndex++, h->getSubtopic());
   }
   const uint8_t unregistered = MqttBase::getUnregisteredCount();

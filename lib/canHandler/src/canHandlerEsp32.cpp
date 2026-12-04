@@ -70,7 +70,7 @@ bool CanHandlerEsp32::init(uint32_t canBaud) {
   }
   bool deviceIdsFree = true;
   uint8_t deviceIndex = 0U;
-  for(CanBase* d = deviceList.first(); d != nullptr; d = d->getNext()) {
+  for(const CanBase* d = deviceList.first(); d != nullptr; d = d->getNext()) {
     const uint16_t clientCanId = d->getClientCanId();
     const bool reserved = (clientCanId == getLocalCanId()) || (clientCanId == getMasterCanId());
     Logger::get()->printf_P(PSTR("  %hhu. %hu%s\r\n"), deviceIndex++, clientCanId,
