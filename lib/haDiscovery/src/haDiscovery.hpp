@@ -78,12 +78,12 @@ public:
   /// strings, not PROGMEM). A CAN node behind a gateway is one; so is a probe a thermometer
   /// presents as a device of its own.
   struct SubDeviceConfig {
-    const char* deviceId;        // RAM: unique device identifier  (e.g. "esp32_can_aabbccddeeff_alert1").
-    const char* deviceName;      // RAM: human-readable device name (e.g. "ALERT1 ddeeff").
-    const char* swVersion;       // RAM: sw version string         (e.g. "1234 (deadbeef)").
-    const char* subDeviceAvailTopic; // RAM: the sub-device's own availability topic, for the dual-availability block.
-    const char* dataSubtopic;    // RAM: driver's MQTT subtopic for state_topic (e.g. "alert2").
-    const char* hwVersion;       // PROGMEM or RAM: hardware version string (e.g. "ATmega328P").
+    const char* deviceId = nullptr;            // RAM: unique device identifier  (e.g. "esp32_can_aabbccddeeff_alert1").
+    const char* deviceName = nullptr;          // RAM: human-readable device name (e.g. "ALERT1 ddeeff").
+    const char* swVersion = nullptr;           // RAM: sw version string         (e.g. "1234 (deadbeef)").
+    const char* subDeviceAvailTopic = nullptr; // RAM: the sub-device's own availability topic, for the dual-availability block.
+    const char* dataSubtopic = nullptr;        // RAM: driver's MQTT subtopic for state_topic (e.g. "alert2").
+    const char* hwVersion = nullptr;           // PROGMEM or RAM: hardware version string (e.g. "ATmega328P").
     bool skipSubDeviceAvailability = false; // true → this device's availability alone; for a sub-device with no LWT of its own.
   };
 
