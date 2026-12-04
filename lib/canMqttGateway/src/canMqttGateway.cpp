@@ -237,7 +237,7 @@ void CanMqttGateway::buildCanTopics() {
   const char* sender = MqttBase::getSenderTopicStr();
   const char* sub = MqttBase::getSubtopic();
   const char* client = MqttBase::getClientNameStr();
-  if(sender == nullptr || sub == nullptr || client == nullptr) { return; }
+  if(sender == nullptr || client == nullptr) { return; }
   if(sender[0] == '\0' || sub[0] == '\0' || client[0] == '\0') { return; }
 
   // Build base: senderTopic + subtopic + "/" — used as %s argument for the topic templates.
