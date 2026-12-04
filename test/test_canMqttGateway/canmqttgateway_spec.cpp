@@ -25,7 +25,7 @@ public:
   static inline int customMessages = 0;
   static inline int customFrames = 0;
   static inline uint16_t lastCustomCmd = 0U;
-  static void resetState() {
+  static void resetCounters() {
     customMessages = 0;
     customFrames = 0;
     lastCustomCmd = 0U;
@@ -48,7 +48,7 @@ static void resetEnv() {
   LittleFS.reset();
   MqttBase::resetState();
   esp32Can.reset();
-  TestGateway::resetState();
+  TestGateway::resetCounters();
   setFakeMillis(0U);
 }
 
@@ -592,7 +592,7 @@ bool test_the_nodes_answer_is_consumed_here() {
   TestGateway gateway(can, 26U, conn, "alert1");
   Task& task = gateway;
   IS_TRUE(task.init());
-  TestGateway::resetState();
+  TestGateway::resetCounters();
 
   const uint8_t ack[8] = { static_cast<uint8_t>(CanHandler::Response::ACK), 0U, 0U, 0U, 0U, 0U, 0U, 0U };
   CanBase& canSide = gateway;
