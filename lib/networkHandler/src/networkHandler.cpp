@@ -17,6 +17,7 @@ namespace {
 volatile bool NetworkHandler::ethConnected = false;
 #endif
 
+// cppcheck-suppress uninitMemberVar ; it takes the member function getMacAddress() for a variable
 NetworkHandler::NetworkHandler(Interface interface, uint8_t ethernetShieldCsPin) {
   setNetworkInterface(interface, ethernetShieldCsPin);
 }
