@@ -47,9 +47,9 @@ public:
   [[nodiscard]] bool send(uint16_t command, const uint8_t (&data)[8]) const override;
 
   /// @brief Adds a custom callback for handling incoming CAN frames.
-  /// @param canCallback Pointer to the callback function.
-  void addCanCallback(void (*canCallback)(uint16_t command, const uint8_t (&data)[8])) {
-    this->canCallback = canCallback;
+  /// @param callback Pointer to the callback function.
+  void addCanCallback(void (*callback)(uint16_t command, const uint8_t (&data)[8])) {
+    canCallback = callback;
   }
 
   CanHandlerAtmega328P(const CanHandlerAtmega328P&) = delete;                       // Define copy constructor.

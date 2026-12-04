@@ -42,9 +42,9 @@ public:
   bool run() override;
 
   /// @brief Adds a callback function for button press events.
-  /// @param btnCallback Function pointer to the callback to handle button events.
+  /// @param callback Function pointer to the callback to handle button events.
   /// @note The callback function should accept a `BtnEvent` enum value as its parameter.
-  void addBtnCallback(void (*btnCallback)(BtnEvent btnEvent));
+  void addBtnCallback(void (*callback)(BtnEvent btnEvent));
 
   PushButtonHandler(const PushButtonHandler&) = delete;               // Define copy constructor.
   PushButtonHandler& operator=(const PushButtonHandler&) = delete;    // Define copy assignment operator.

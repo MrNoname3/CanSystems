@@ -136,11 +136,11 @@ public:
   [[nodiscard]] bool run() override = 0;
 
   /// @brief Checks if a client CAN ID is valid.
-  /// @param clientCanId The client CAN ID to validate.
+  /// @param canId The client CAN ID to validate.
   /// @return `true` if the CAN ID is valid, `false` otherwise.
-  [[nodiscard]] bool isClientCanIdValid(uint16_t clientCanId) {
-    const bool isLocalCanId = (clientCanId == canHandler.getLocalCanId());
-    const bool isMasterCanId = (clientCanId == canHandler.getMasterCanId());
+  [[nodiscard]] bool isClientCanIdValid(uint16_t canId) {
+    const bool isLocalCanId = (canId == canHandler.getLocalCanId());
+    const bool isMasterCanId = (canId == canHandler.getMasterCanId());
     return (!isLocalCanId && !isMasterCanId);
   }
 

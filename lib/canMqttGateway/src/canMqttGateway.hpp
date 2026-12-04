@@ -46,12 +46,12 @@ public:
 
   /// @brief Starts the OTA process.
   /// @param fileName The name of the firmware file.
-  /// @param storageNumber The storage location number.
+  /// @param storageSlot The storage location number.
   /// @param image Image facts shared with the other targets of the same upload: when it already
   /// holds this file's checksum the whole read-and-checksum pass is skipped, otherwise the pass
   /// runs and leaves its result there. `nullptr` computes without sharing.
   /// @return A bitmask of OtaStartError indicating any errors encountered.
-  OtaStartErrorType startOta(const char* fileName, uint16_t storageNumber = 0U, OtaImageInfo* image = nullptr);
+  OtaStartErrorType startOta(const char* fileName, uint16_t storageSlot = 0U, OtaImageInfo* image = nullptr);
 
   /// @brief Checks if an OTA process is currently in progress.
   /// @return True if OTA is in progress, false otherwise.

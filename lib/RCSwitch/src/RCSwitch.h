@@ -119,16 +119,16 @@ public:
 #endif
 
   /// @brief Selects the pin the transmitter is wired to and enables transmission.
-  /// @param nTransmitterPin Digital output pin driving the transmitter.
-  void enableTransmit(int32_t nTransmitterPin);
+  /// @param transmitterPin Digital output pin driving the transmitter.
+  void enableTransmit(int32_t transmitterPin);
 
   /// @brief Overrides the base pulse length the current protocol brought with it.
   /// @param nPulseLength Pulse length in microseconds.
   void setPulseLength(int32_t nPulseLength);
 
   /// @brief Sets how many times send() repeats each code.
-  /// @param nRepeatTransmit Repeat count; repeats are what make a lossy 433 MHz link arrive.
-  void setRepeatTransmit(int32_t nRepeatTransmit);
+  /// @param repeatCount Repeat count; repeats are what make a lossy 433 MHz link arrive.
+  void setRepeatTransmit(int32_t repeatCount);
 
   /// @brief One pulse: a high signal lasting `high` base pulse lengths, then a low signal
   /// lasting `low` of them, so the pulse takes (high + low) * pulseLength altogether.
@@ -158,8 +158,8 @@ public:
   };
 
   /// @brief Uses a protocol description of the caller's own.
-  /// @param protocol Protocol to send and decode with.
-  void setProtocol(Protocol protocol);
+  /// @param customProtocol Protocol to send and decode with.
+  void setProtocol(Protocol customProtocol);
 
   /// @brief Selects one of the built-in protocols.
   /// @param nProtocol Protocol number, counted from 1; anything outside the table falls back

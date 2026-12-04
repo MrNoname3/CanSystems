@@ -19,6 +19,6 @@ bool PushButtonHandler::run() {
   return true;
 }
 
-void PushButtonHandler::addBtnCallback(void (*btnCallback)(BtnEvent btnEvent)) {
-  this->btnCallback = btnCallback;
+void PushButtonHandler::addBtnCallback(void (*callback)(BtnEvent btnEvent)) {
+  btnCallback = callback;
 }

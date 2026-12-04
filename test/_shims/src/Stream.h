@@ -25,7 +25,7 @@ public:
   virtual int read();
   virtual int peek();
   virtual void flush();
-  size_t readBytes(uint8_t* buffer, size_t length);
+  size_t readBytes(uint8_t* buffer, size_t size);
   void setTimeout(unsigned long timeout);
 
   // Generic no-op print/println accepting any Arduino overload, mirroring HardwareSerial's

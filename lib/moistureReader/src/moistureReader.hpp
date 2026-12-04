@@ -15,11 +15,11 @@ public:
 
   /// @brief Constructor for the MoistureReader class.
   /// @param multiplexer Reference to the analog multiplexer object.
-  /// @param rgbLed Reference to the RGB LED wrapper object.
+  /// @param led Reference to the RGB LED wrapper object.
   /// @param channels Array of multiplexer channels to read from.
   /// @param readTime Interval between consecutive readings in milliseconds.
   /// @param dataSender Function pointer to send sensor data.
-  MoistureReader(const Multiplexer& multiplexer, RgbLedWrapper& rgbLed, const uint8_t (&channels)[N], uint32_t readTime, void (*dataSender)(const uint8_t (&data)[8]));
+  MoistureReader(const Multiplexer& multiplexer, RgbLedWrapper& led, const uint8_t (&channels)[N], uint32_t readTime, void (*dataSender)(const uint8_t (&data)[8]));
 
   /// @brief Default destructor.
   ~MoistureReader() override = default;
@@ -70,9 +70,9 @@ private:
 };
 
 template<uint8_t N>
-MoistureReader<N>::MoistureReader(const Multiplexer& multiplexer, RgbLedWrapper& rgbLed, const uint8_t (&channels)[N], uint32_t readTime, void (*dataSender)(const uint8_t (&data)[8])) :
+MoistureReader<N>::MoistureReader(const Multiplexer& multiplexer, RgbLedWrapper& led, const uint8_t (&channels)[N], uint32_t readTime, void (*dataSender)(const uint8_t (&data)[8])) :
   multiplexer(multiplexer),
-  rgbLed(rgbLed),
+  rgbLed(led),
   channels(channels),
   readTime(readTime),
   dataSender(dataSender),

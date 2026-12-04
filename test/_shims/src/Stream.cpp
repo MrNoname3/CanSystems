@@ -48,9 +48,9 @@ void Stream::flush() {}
 
 // Reads until the buffer is full or the source runs dry. The Arduino original also waits for a
 // timeout; tests need a deterministic answer, so an empty source ends the read immediately.
-size_t Stream::readBytes(uint8_t* buffer, size_t length) {
+size_t Stream::readBytes(uint8_t* buffer, size_t size) {
   size_t count = 0U;
-  while(count < length) {
+  while(count < size) {
     const int value = read();
     if(value < 0) { break; }
     buffer[count++] = static_cast<uint8_t>(value);

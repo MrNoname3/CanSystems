@@ -19,8 +19,8 @@ DFPlayer::DFPlayer(RgbLedWrapper& rgbLed, uint8_t rxPin, uint8_t txPin, uint8_t 
   DFPlayerMiniFast<false>::begin(swSerial, timeout);
 }
 
-void DFPlayer::addPlayFailedCallback(void (*playFailedCallback)(uint16_t track)) {
-  this->playFailedCallback = playFailedCallback;
+void DFPlayer::addPlayFailedCallback(void (*callback)(uint16_t track)) {
+  playFailedCallback = callback;
 }
 
 void DFPlayer::play(uint16_t track, uint8_t volume, uint8_t red, uint8_t green, uint8_t blue) {

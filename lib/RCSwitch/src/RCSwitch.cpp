@@ -125,8 +125,8 @@ uint8_t RCSwitch::getNumProtos() {
 /**
  * Sets the protocol to send.
  */
-void RCSwitch::setProtocol(Protocol protocol) {
-  this->protocol = protocol;
+void RCSwitch::setProtocol(Protocol customProtocol) {
+  protocol = customProtocol;
 }
 
 /**
@@ -153,17 +153,17 @@ void RCSwitch::setPulseLength(int32_t nPulseLength) {
 /**
  * Sets Repeat Transmits
  */
-void RCSwitch::setRepeatTransmit(int32_t nRepeatTransmit) {
-  this->nRepeatTransmit = nRepeatTransmit;
+void RCSwitch::setRepeatTransmit(int32_t repeatCount) {
+  nRepeatTransmit = repeatCount;
 }
 
 /**
  * Enable transmissions
  *
- * @param nTransmitterPin    Arduino Pin to which the sender is connected to
+ * @param transmitterPin     Arduino Pin to which the sender is connected to
  */
-void RCSwitch::enableTransmit(int32_t nTransmitterPin) {
-  this->nTransmitterPin = nTransmitterPin;
+void RCSwitch::enableTransmit(int32_t transmitterPin) {
+  nTransmitterPin = transmitterPin;
   pinMode(this->nTransmitterPin, OUTPUT);
 }
 

@@ -13,7 +13,7 @@ CanOta::~CanOta() {
   }
 }
 
-CanOta::OtaStartErrorType CanOta::startOta(const char* fileName, uint16_t storageNumber, OtaImageInfo* image) {
+CanOta::OtaStartErrorType CanOta::startOta(const char* fileName, uint16_t storageSlot, OtaImageInfo* image) {
   ErrorState<OtaStartError, OtaStartErrorType> otaStartErrState;
   if(isOtaInProgress()) {
     otaStartErrState.setError(OtaStartError::ALREADY_IN_PROGRESS);
@@ -45,7 +45,7 @@ CanOta::OtaStartErrorType CanOta::startOta(const char* fileName, uint16_t storag
     return otaStartErrState.getRawErrorState();
   }
   frameNumber = 0U;
-  this->storageNumber = storageNumber;
+  storageNumber = storageSlot;
   transferState = TransferState::START;
   crc16.reset();
   sharedImage = image;
