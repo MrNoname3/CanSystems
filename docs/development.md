@@ -134,9 +134,11 @@ All PlatformIO platform/package/lib deps are pinned **exact** in `platformio.ini
 
 Bumps come from **Renovate on the Gitea side** (`renovate.json`): the pip and GitHub Actions
 ecosystems, the urboot build image (`bootloader/urboot.Dockerfile`), the CI toolchain image's base,
-and the `atmelavr` and pioarduino ESP32 platform pins through custom managers. Patch/pin/digest
-automerge after a 3-day soak (plus minor for Actions); everything else waits on the dashboard. The
-other PlatformIO pins stay manual. Not automerged:
+and through custom managers the `platformio.ini` pins: the `atmelavr` and pioarduino ESP32 platforms
+from their GitHub releases, and the ESP8266 platform, the `platformio/` tools and frameworks and the
+`lib_deps` libraries from the PlatformIO registry. The pins given as a git or download URL stay
+manual. Patch/pin/digest automerge after a 3-day soak (plus minor for Actions); everything else
+waits on the dashboard. Not automerged:
 
 - the urboot image — the bootloader `.hex` files are committed, so a base-image change wants a
   rebuild and a diff (`URBOOT_OUT_DIR=/tmp/x scripts/build_urboot.sh`);
