@@ -55,6 +55,16 @@
       "schedule": [
         "* * 3 * *"
       ]
+    },
+    {
+      "description": "The library pattern also matches the platformio/ tools in platform_packages; the tool manager looks those up",
+      "matchDatasources": [
+        "custom.platformio"
+      ],
+      "matchPackageNames": [
+        "/^platformio/library//"
+      ],
+      "enabled": false
     }
   ],
   "customManagers": [
@@ -83,6 +93,51 @@
       "depNameTemplate": "pioarduino/platform-espressif32",
       "datasourceTemplate": "github-releases",
       "versioningTemplate": "regex:^(?<major>\\d{2})\\.\\d{2}\\.(?<minor>\\d)(?<patch>\\d+)(?:-(?<build>\\d+))?$"
+    },
+    {
+      "customType": "regex",
+      "description": "PlatformIO tools and frameworks pinned in platform_packages, from the PlatformIO registry",
+      "managerFilePatterns": [
+        "/^platformio\\.ini$/"
+      ],
+      "matchStrings": [
+        "[ \\t](?<depName>platformio/(?:tool|framework)-[A-Za-z0-9_.-]+)@(?<currentValue>[0-9][^\\s;]*)"
+      ],
+      "packageNameTemplate": "{{{replace 'platformio/' 'platformio/tool/' depName}}}",
+      "datasourceTemplate": "custom.platformio"
+    },
+    {
+      "customType": "regex",
+      "description": "PlatformIO libraries pinned in lib_deps as owner/name@version, an alias= in front or not, from the PlatformIO registry",
+      "managerFilePatterns": [
+        "/^platformio\\.ini$/"
+      ],
+      "matchStrings": [
+        "[ \\t=](?<depName>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@(?<currentValue>[0-9][^\\s;]*)"
+      ],
+      "packageNameTemplate": "{{{replace '/' '/library/' depName}}}",
+      "datasourceTemplate": "custom.platformio"
+    },
+    {
+      "customType": "regex",
+      "description": "The ESP8266 platform, pinned by its PlatformIO registry version",
+      "managerFilePatterns": [
+        "/^platformio\\.ini$/"
+      ],
+      "matchStrings": [
+        "platform\\s*=\\s*(?<depName>espressif8266)@(?<currentValue>[0-9][^\\s;]*)"
+      ],
+      "packageNameTemplate": "platformio/platform/{{{depName}}}",
+      "datasourceTemplate": "custom.platformio"
     }
-  ]
+  ],
+  "customDatasources": {
+    "platformio": {
+      "description": "The PlatformIO registry, by owner/type/name: its API lists every release of a platform, tool or library",
+      "defaultRegistryUrlTemplate": "https://api.registry.platformio.org/v3/packages/{{packageName}}",
+      "transformTemplates": [
+        "{\"releases\": [versions.{\"version\": name, \"releaseTimestamp\": released_at}]}"
+      ]
+    }
+  }
 }
