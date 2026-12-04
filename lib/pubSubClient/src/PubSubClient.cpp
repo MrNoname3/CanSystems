@@ -860,41 +860,41 @@ bool PubSubClient::connected() {
   return this->connectionState == State::CONNECTED;
 }
 
-PubSubClient& PubSubClient::setServer(const IPAddress& ip, uint16_t port) {
-  this->ip = ip;
-  this->port = port;
+PubSubClient& PubSubClient::setServer(const IPAddress& serverIp, uint16_t serverPort) {
+  this->ip = serverIp;
+  this->port = serverPort;
   this->domain = nullptr;
   return *this;
 }
 
-PubSubClient& PubSubClient::setServer(const uint8_t* ip, uint16_t port) {
-  IPAddress addr(ip[0], ip[1], ip[2], ip[3]);
-  return setServer(addr, port);
+PubSubClient& PubSubClient::setServer(const uint8_t* serverIp, uint16_t serverPort) {
+  IPAddress addr(serverIp[0], serverIp[1], serverIp[2], serverIp[3]);
+  return setServer(addr, serverPort);
 }
 
-PubSubClient& PubSubClient::setServer(const char* domain, uint16_t port) {
-  this->domain = domain;
-  this->port = port;
+PubSubClient& PubSubClient::setServer(const char* serverDomain, uint16_t serverPort) {
+  this->domain = serverDomain;
+  this->port = serverPort;
   return *this;
 }
 
-PubSubClient& PubSubClient::setCallback(MqttCallback callback) {
-  this->callback = std::move(callback);
+PubSubClient& PubSubClient::setCallback(MqttCallback messageCallback) {
+  this->callback = std::move(messageCallback);
   return *this;
 }
 
-PubSubClient& PubSubClient::setKeepAlive(uint16_t keepAlive) {
-  this->keepAlive = keepAlive;
+PubSubClient& PubSubClient::setKeepAlive(uint16_t seconds) {
+  this->keepAlive = seconds;
   // Whichever order the two are set in, the ping stays inside what the broker was told to wait for.
   // The cap is applied to what was asked for rather than to the capped value, so a keep-alive
   // raised again gives the ping interval back instead of leaving it where a lower one pushed it.
-  this->pingInterval = (this->wantedPingInterval > keepAlive) ? keepAlive : this->wantedPingInterval;
+  this->pingInterval = (this->wantedPingInterval > seconds) ? seconds : this->wantedPingInterval;
   return *this;
 }
 
-PubSubClient& PubSubClient::setPingInterval(uint16_t pingInterval) {
-  this->wantedPingInterval = pingInterval;
-  this->pingInterval = (pingInterval > this->keepAlive) ? this->keepAlive : pingInterval;
+PubSubClient& PubSubClient::setPingInterval(uint16_t seconds) {
+  this->wantedPingInterval = seconds;
+  this->pingInterval = (seconds > this->keepAlive) ? this->keepAlive : seconds;
   return *this;
 }
 

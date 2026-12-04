@@ -13,7 +13,7 @@ CanOta::~CanOta() {
   }
 }
 
-CanOta::OtaStartErrorType CanOta::startOta(const char* fileName, uint16_t storageNumber, OtaImageInfo* image) {
+CanOta::OtaStartErrorType CanOta::startOta(const char* fileName, uint16_t storageSlot, OtaImageInfo* image) {
   ErrorState<OtaStartError, OtaStartErrorType> otaStartErrState;
   if(isOtaInProgress()) {
     otaStartErrState.setError(OtaStartError::ALREADY_IN_PROGRESS);
@@ -45,7 +45,7 @@ CanOta::OtaStartErrorType CanOta::startOta(const char* fileName, uint16_t storag
     return otaStartErrState.getRawErrorState();
   }
   frameNumber = 0U;
-  this->storageNumber = storageNumber;
+  storageNumber = storageSlot;
   transferState = TransferState::START;
   crc16.reset();
   sharedImage = image;
@@ -237,7 +237,7 @@ void CanMqttGateway::buildCanTopics() {
   const char* sender = MqttBase::getSenderTopicStr();
   const char* sub = MqttBase::getSubtopic();
   const char* client = MqttBase::getClientNameStr();
-  if(sender == nullptr || sub == nullptr || client == nullptr) { return; }
+  if(sender == nullptr || client == nullptr) { return; }
   if(sender[0] == '\0' || sub[0] == '\0' || client[0] == '\0') { return; }
 
   // Build base: senderTopic + subtopic + "/" — used as %s argument for the topic templates.

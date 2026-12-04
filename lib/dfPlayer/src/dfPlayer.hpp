@@ -78,9 +78,9 @@ public:
   using DFPlayerMiniFast::printError;
 
   /// @brief Adds a callback invoked when a track could not be started at all.
-  /// @param playFailedCallback Function pointer taking the track number that was given up on.
+  /// @param callback Function pointer taking the track number that was given up on.
   /// @note Called once per abandoned track, after the re-sends and the power cycle have failed.
-  void addPlayFailedCallback(void (*playFailedCallback)(uint16_t track));
+  void addPlayFailedCallback(void (*callback)(uint16_t track));
 
   DFPlayer(const DFPlayer&) = delete;                       // Define copy constructor.
   DFPlayer& operator=(const DFPlayer&) = delete;            // Define copy assignment operator.

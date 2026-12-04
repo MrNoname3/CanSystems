@@ -39,7 +39,7 @@ bool test_connect_properly_formatted() {
   ShimClient shimClient;
 
   shimClient.setAllowConnect(true);
-  uint8_t expectServer[] = { 172U, 16U, 0U, 2U };
+  const uint8_t expectServer[] = { 172U, 16U, 0U, 2U };
   shimClient.expectConnect(expectServer, 1883);
   const uint8_t connect[] = { 0x10U, 0x18U, 0x0U, 0x4U, 0x4dU, 0x51U, 0x54U, 0x54U, 0x4U, 0x2U, 0x0U, 0xfU, 0x0U, 0xcU, 0x63U, 0x6cU, 0x69U, 0x65U, 0x6eU, 0x74U, 0x5fU, 0x74U, 0x65U, 0x73U, 0x74U, 0x31U };
   const uint8_t connack[] = { 0x20U, 0x02U, 0x00U, 0x00U };
@@ -100,7 +100,7 @@ bool test_connect_non_clean_session() {
   ShimClient shimClient;
 
   shimClient.setAllowConnect(true);
-  uint8_t expectServer[] = { 172U, 16U, 0U, 2U };
+  const uint8_t expectServer[] = { 172U, 16U, 0U, 2U };
   shimClient.expectConnect(expectServer, 1883);
   const uint8_t connect[] = { 0x10U, 0x18U, 0x0U, 0x4U, 0x4dU, 0x51U, 0x54U, 0x54U, 0x4U, 0x0U, 0x0U, 0xfU, 0x0U, 0xcU, 0x63U, 0x6cU, 0x69U, 0x65U, 0x6eU, 0x74U, 0x5fU, 0x74U, 0x65U, 0x73U, 0x74U, 0x31U };
   const uint8_t connack[] = { 0x20U, 0x02U, 0x00U, 0x00U };
@@ -234,7 +234,7 @@ bool test_connect_disconnect_connect() {
   ShimClient shimClient;
 
   shimClient.setAllowConnect(true);
-  uint8_t expectServer[] = { 172U, 16U, 0U, 2U };
+  const uint8_t expectServer[] = { 172U, 16U, 0U, 2U };
   shimClient.expectConnect(expectServer, 1883);
   const uint8_t connect[] = { 0x10U, 0x18U, 0x0U, 0x4U, 0x4dU, 0x51U, 0x54U, 0x54U, 0x4U, 0x2U, 0x0U, 0xfU, 0x0U, 0xcU, 0x63U, 0x6cU, 0x69U, 0x65U, 0x6eU, 0x74U, 0x5fU, 0x74U, 0x65U, 0x73U, 0x74U, 0x31U };
   const uint8_t connack[] = { 0x20U, 0x02U, 0x00U, 0x00U };
@@ -282,7 +282,7 @@ bool test_connect_custom_keepalive() {
   ShimClient shimClient;
 
   shimClient.setAllowConnect(true);
-  uint8_t expectServer[] = { 172U, 16U, 0U, 2U };
+  const uint8_t expectServer[] = { 172U, 16U, 0U, 2U };
   shimClient.expectConnect(expectServer, 1883U);
 
   // Set keepalive to 300secs == 0x01 0x2c

@@ -79,6 +79,7 @@ void SPIFlash::readUniqueId(uint8_t (&buf)[8]) {
   SPI.transfer(0U);
   SPI.transfer(0U);
   for(uint8_t& value : buf) {
+    // cppcheck-suppress useStlAlgorithm
     value = SPI.transfer(0U);
   }
   unselect();

@@ -145,45 +145,45 @@ public:
   PubSubClient& operator=(PubSubClient&&) = delete;       // Delete move assignment operator.
 
   /// @brief Sets the MQTT server by IP address.
-  /// @param ip Server IP address.
-  /// @param port Server port number.
+  /// @param serverIp Server IP address.
+  /// @param serverPort Server port number.
   /// @return Reference to this instance for method chaining.
-  PubSubClient& setServer(const IPAddress& ip, uint16_t port);
+  PubSubClient& setServer(const IPAddress& serverIp, uint16_t serverPort);
 
   /// @brief Sets the MQTT server by IP byte array.
-  /// @param ip Pointer to a 4-byte array holding the server IP address.
-  /// @param port Server port number.
+  /// @param serverIp Pointer to a 4-byte array holding the server IP address.
+  /// @param serverPort Server port number.
   /// @return Reference to this instance for method chaining.
-  PubSubClient& setServer(const uint8_t* ip, uint16_t port);
+  PubSubClient& setServer(const uint8_t* serverIp, uint16_t serverPort);
 
   /// @brief Sets the MQTT server by domain name.
-  /// @param domain Null-terminated server domain name.
-  /// @param port Server port number.
+  /// @param serverDomain Null-terminated server domain name.
+  /// @param serverPort Server port number.
   /// @return Reference to this instance for method chaining.
-  PubSubClient& setServer(const char* domain, uint16_t port);
+  PubSubClient& setServer(const char* serverDomain, uint16_t serverPort);
 
   /// @brief Sets the callback invoked when an MQTT message is received.
   /// @details Runs with the message still in the packet buffer, from loop() or from whichever call
   /// had to finish a part-read message. Publishing from it is allowed: the buffer is the callback's
   /// to overwrite by then. Calling loop() from it is not.
-  /// @param callback Function to call on message arrival.
+  /// @param messageCallback Function to call on message arrival.
   /// @return Reference to this instance for method chaining.
-  PubSubClient& setCallback(MqttCallback callback);
+  PubSubClient& setCallback(MqttCallback messageCallback);
 
   /// @brief Sets the MQTT keep-alive interval - what the broker is told to wait for.
   /// @details The ping interval is capped by the new value, and released back up to what it was
   /// asked for when the cap allows it again.
-  /// @param keepAlive Keep-alive interval in seconds.
+  /// @param seconds Keep-alive interval in seconds.
   /// @return Reference to this instance for method chaining.
-  PubSubClient& setKeepAlive(uint16_t keepAlive);
+  PubSubClient& setKeepAlive(uint16_t seconds);
 
   /// @brief Sets how long a quiet link waits before proving itself with a PINGREQ.
   /// @details Separate from the keep-alive: that is the broker's patience, this is how often the
   /// client shows it is there. The gap between them is what a lost ping can be asked again in.
-  /// @param pingInterval Quiet time before a ping is due, in seconds; held at the keep-alive when
+  /// @param seconds Quiet time before a ping is due, in seconds; held at the keep-alive when
   /// it is asked to go above it.
   /// @return Reference to this instance for method chaining.
-  PubSubClient& setPingInterval(uint16_t pingInterval);
+  PubSubClient& setPingInterval(uint16_t seconds);
 
   /// @brief Sets the socket read timeout.
   /// @param timeout Socket timeout in seconds.

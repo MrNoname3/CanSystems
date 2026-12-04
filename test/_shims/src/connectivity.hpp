@@ -64,12 +64,12 @@ public:
     (void)config;
     return true;
   }
-  [[nodiscard]] bool doPublishSubDeviceEntityDiscovery(const char* subtopic,
+  [[nodiscard]] bool doPublishSubDeviceEntityDiscovery(const char* entitySubtopic,
                                                        const HADiscovery::EntityConfig& config,
                                                        const HADiscovery::SubDeviceConfig& subDevConfig) {
     (void)config;
     (void)subDevConfig;
-    subDeviceDiscoverySubtopics.emplace_back(subtopic);
+    subDeviceDiscoverySubtopics.emplace_back(entitySubtopic);
     return true;
   }
   [[nodiscard]] bool sendRetainedSubtopic(const char* subSubTopic, const char* payload) {

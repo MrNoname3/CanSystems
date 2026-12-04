@@ -421,14 +421,14 @@ public:
   }
 
   /// @brief Publishes a HA discovery config for an entity of a device this one speaks for.
-  /// @param subtopic     Entity subtopic (e.g. "temperature").
-  /// @param config       Entity discovery configuration.
-  /// @param subDevConfig Sub-device identification and availability data.
+  /// @param entitySubtopic Entity subtopic (e.g. "temperature").
+  /// @param config         Entity discovery configuration.
+  /// @param subDevConfig   Sub-device identification and availability data.
   /// @return `true` if published successfully; otherwise, `false`.
-  [[nodiscard]] bool doPublishSubDeviceEntityDiscovery(const char* subtopic,
+  [[nodiscard]] bool doPublishSubDeviceEntityDiscovery(const char* entitySubtopic,
                                                        const HADiscovery::EntityConfig& config,
                                                        const HADiscovery::SubDeviceConfig& subDevConfig) {
-    return connectivity.publishSubDeviceEntityDiscovery(subtopic, config, subDevConfig);
+    return connectivity.publishSubDeviceEntityDiscovery(entitySubtopic, config, subDevConfig);
   }
 
   /// @brief Publishes the offline availability status and disconnects from the MQTT broker.

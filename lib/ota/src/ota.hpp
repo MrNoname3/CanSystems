@@ -56,10 +56,10 @@ public:
 
   /// @brief Initializes the OTA process.
   /// @param flashBlockNumber Flash block number to store the firmware.
-  /// @param fwSize Size of the firmware in bytes.
-  /// @param fwCrc Expected CRC16 checksum of the firmware.
+  /// @param imageSize Size of the firmware in bytes.
+  /// @param imageCrc Expected CRC16 checksum of the firmware.
   /// @return `true` if the OTA process starts successfully, `false` otherwise.
-  [[nodiscard]] bool start(uint16_t flashBlockNumber, uint32_t fwSize, uint16_t fwCrc);
+  [[nodiscard]] bool start(uint16_t flashBlockNumber, uint32_t imageSize, uint16_t imageCrc);
 
   /// @brief Stores the next firmware chunk.
   /// @param sequence Low byte of the offset the sender believes this chunk belongs at; a chunk

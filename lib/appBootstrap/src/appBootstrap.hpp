@@ -46,16 +46,16 @@ namespace AppBootstrap {
   }
 
   /// @brief Brings the node up: banner, task initialisation and the startup timing report.
-  /// @param taskHandler Task handler holding the node's task list.
-  /// @param debugLed Debug LED, blinked for the duration of the startup.
-  /// @param performance Round-time tracker, whose baseline is taken once the startup is done.
+  /// @param tasks Task handler holding the node's task list.
+  /// @param startupLed Debug LED, blinked for the duration of the startup.
+  /// @param roundTimer Round-time tracker, whose baseline is taken once the startup is done.
   /// @note Does not return when a watchdog or task initialisation fails: it restarts the MCU.
   template<uint8_t taskNumber, bool fullRoundRobin>
-  [[gnu::always_inline]] inline void runSetup(TaskHandler<taskNumber, fullRoundRobin>& taskHandler, DebugLedHandler& debugLed, Performance& performance) {
+  [[gnu::always_inline]] inline void runSetup(TaskHandler<taskNumber, fullRoundRobin>& tasks, DebugLedHandler& startupLed, Performance& roundTimer) {
     const uint32_t initTime = millis();
     const bool wdtEnabled = armWatchdog();
     Serial.begin(MONITOR_BAUD);
-    debugLed.startTicker(500U);
+    startupLed.startTicker(500U);
     delay(1U);
     Logger::get()->printf_P(PSTR("\r\n%s\r\nStarting...\r\n"), Str::getSectionSeparator());
     Build::printBuildInfo();
@@ -67,7 +67,7 @@ namespace AppBootstrap {
       ResetHandler::restartMCU();
     }
 
-    const uint32_t initResult = taskHandler.initTasks();
+    const uint32_t initResult = tasks.initTasks();
     const bool initSuccess = (initResult == 0U);
     Logger::get()->printf_P(PSTR("Init: %s\r\n"), Str::getStateStr(initSuccess));
     if(!initSuccess) {
@@ -79,19 +79,19 @@ namespace AppBootstrap {
     Logger::get()->printf_P(PSTR("Init time: %lums\r\n"), (millis() - initTime));
     Logger::get()->printf_P(PSTR("%s\r\nLoop starting...\r\n"), Str::getSectionSeparator());
     BootProgress::set(BootStage::Running);
-    debugLed.stopTicker();
-    performance.resetTimer();
+    startupLed.stopTicker();
+    roundTimer.resetTimer();
   }
 
   /// @brief One pass of the main loop: feed the watchdog, then run the tasks.
-  /// @param taskHandler Task handler holding the node's task list.
+  /// @param tasks Task handler holding the node's task list.
   template<uint8_t taskNumber, bool fullRoundRobin>
-  [[gnu::always_inline]] inline void runLoop(TaskHandler<taskNumber, fullRoundRobin>& taskHandler) {
+  [[gnu::always_inline]] inline void runLoop(TaskHandler<taskNumber, fullRoundRobin>& tasks) {
     // cppcheck-suppress knownConditionTrueFalse ; only the ESP32 can fail to feed it
     if(!feedWatchdog()) {
       Logger::get()->printf_P(PSTR("WDT reset failed!\r\n"));
     }
-    (void)taskHandler.runTasks();
+    (void)tasks.runTasks();
 #ifdef ESP32
     taskYIELD();
 #endif

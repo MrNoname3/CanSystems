@@ -304,6 +304,7 @@ uint8_t MCP2515::filter(uint16_t id, uint16_t mask) {
   }
 
   writeRegister(regCanCtrl, 0x00U);
+  // cppcheck-suppress knownConditionTrueFalse ; readRegister() is const but reads the chip, which the write just changed
   if(readRegister(regCanCtrl) != 0x00U) { return 0U; }
 
   return 1U;
@@ -333,6 +334,7 @@ uint8_t MCP2515::filterExtended(uint32_t id, uint32_t mask) {
   }
 
   writeRegister(regCanCtrl, 0x00U);
+  // cppcheck-suppress knownConditionTrueFalse ; readRegister() is const but reads the chip, which the write just changed
   if(readRegister(regCanCtrl) != 0x00U) { return 0U; }
 
   return 1U;

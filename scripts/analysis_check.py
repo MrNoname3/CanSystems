@@ -62,8 +62,15 @@ TIDY_FLAGS = ("-ferror-limit=0", "-Wno-macro-redefined", "-Wno-builtin-macro-red
 TIDY_UNDEFINES = ("-U__FLT32_DIG__", "-U__FLT64_DIG__")
 
 # cstyleCast only ever fires inside avr-libc's register macros (_SFR_MEM8 and the like).
+# functionStatic is off for the reason clang-tidy's convert-member-functions-to-static is: a
+# library's member functions are its interface, whatever state they happen to touch today.
+# PROGMEM comes from a framework header, and only the project's own include directories are given.
+# Each test suite links into a program of its own, so a class name two suites share is no ODR
+# violation; cppcheck runs that check only with a single job, which is what a small CI runner gets.
 CPPCHECK_FLAGS = ("--enable=warning,style,performance,portability", "--inline-suppr",
-                  "--suppress=*:*.pio/*", "--suppress=cstyleCast", "--platform=unspecified")
+                  "--suppress=*:*.pio/*", "--suppress=cstyleCast", "--suppress=functionStatic",
+                  "--suppress=ctuOneDefinitionRuleViolation:*test/*", "-DPROGMEM=",
+                  "--platform=unspecified")
 CPPCHECK_REPORTED = ("error", "warning", "style", "performance", "portability")
 
 TIDY_DIAGNOSTIC = re.compile(r"^(\S+?):(\d+):\d+: (warning|error): (.*) \[([\w.,-]+)\]$")

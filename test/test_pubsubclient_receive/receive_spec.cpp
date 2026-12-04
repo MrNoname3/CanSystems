@@ -19,6 +19,7 @@ void reset_callback() {
   lastLength = 0U;
 }
 
+// cppcheck-suppress constParameterCallback ; the signature is PubSubClient's MqttCallback
 void callback(char* topic, uint8_t* payload, uint32_t length) {
   TRACE("Callback received topic=[" << topic << "] length=" << length << "\n")
   callback_called = true;

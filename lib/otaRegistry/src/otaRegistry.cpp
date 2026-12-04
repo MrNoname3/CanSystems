@@ -7,7 +7,7 @@ OtaImageInfo OtaRegistry::batchImage;
 RecursiveMutex OtaRegistry::mutex;
 
 void OtaRegistry::add(OtaTarget& target) {
-  for(OtaTarget* current = head; current != nullptr; current = current->next) {
+  for(const OtaTarget* current = head; current != nullptr; current = current->next) {
     if(current == &target) { return; }
   }
   target.next = nullptr;
@@ -45,7 +45,7 @@ bool OtaRegistry::claimStart(OtaTarget& target, OtaImageInfo& image) {
 bool OtaRegistry::isFileInUse(const char* fileName) {
   if(fileName == nullptr) { return false; }
   const LockGuard guard(mutex);
-  for(OtaTarget* current = head; current != nullptr; current = current->next) {
+  for(const OtaTarget* current = head; current != nullptr; current = current->next) {
     const char* targetFile = current->getFwFileName();
     if((targetFile == nullptr) || (strcmp_P(fileName, targetFile) != 0)) { continue; }
     if(current->otaQueued || current->isOtaInProgress()) { return true; }
@@ -59,7 +59,7 @@ void OtaRegistry::reportImage(const OtaImageInfo& image) {
 }
 
 bool OtaRegistry::anyInProgress() {
-  for(OtaTarget* current = head; current != nullptr; current = current->next) {
+  for(const OtaTarget* current = head; current != nullptr; current = current->next) {
     if(current->isOtaInProgress()) { return true; }
   }
   return false;
