@@ -5,7 +5,7 @@ The repository is mirrored to a public forge, so whatever a tracked file holds i
 guard looks for a private key block, an IPv4 address, a MAC address and a UUID, and for the private
 forge itself: the host of every git remote that is not a public forge, and the domain under it, read
 from the remotes so that nothing tracked has to name them. Allowed are the addresses reserved for
-documentation (RFC 5737, RFC 7042), loopback and the unspecified address, and a four-part version
+documentation (RFC 5737, RFC 7042) and the placeholder `aa:bb:cc:dd:ee:ff`, loopback and the unspecified address, and a four-part version
 pinned with `==`, which only looks like an address.
 
 Whatever else only this machine may know - a broker's name, another internal service - goes in the
@@ -39,6 +39,7 @@ ALLOWED_NETWORKS = tuple(ipaddress.ip_network(net) for net in (
     "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24",      # documentation (RFC 5737)
     "127.0.0.0/8", "0.0.0.0/32"))
 DOCUMENTATION_MAC = "00:00:5e:00:53:"                         # RFC 7042
+PLACEHOLDER_MAC = "aa:bb:cc:dd:ee:ff"                         # the shared rules' example
 HOSTNAME = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+")         # at least two labels
 
 
@@ -67,6 +68,7 @@ def line_kinds(line: str, hosts: Iterable[str], local: Iterable[re.Pattern[str]]
         ("private key", bool(PRIVATE_KEY.search(line))),
         ("IPv4 address", any(is_leaked_ipv4(line, match) for match in IPV4.finditer(line))),
         ("MAC address", any(not match.group().lower().startswith(DOCUMENTATION_MAC)
+                            and match.group().lower() != PLACEHOLDER_MAC
                             for match in MAC.finditer(line))),
         ("UUID", bool(UUID.search(line))),
         ("private forge host", any(host in lowered for host in hosts)),

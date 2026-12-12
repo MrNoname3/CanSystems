@@ -1,6 +1,85 @@
 # AGENTS.md
 
-The rules for working on this repo. Read only what the task needs:
+The rules for working on this repository. Reply in the language the user
+writes in; everything written into the repository is in English. The shared
+rules come first; this repository's own rules, and what to read for a task,
+follow below the line that closes them. [README.md](README.md) is the map of
+the repository.
+
+## Keep it publishable
+
+The repository is public: it may be
+mirrored, and history is forever. No secret, address, MAC, serial number,
+domain, user name, person's name or absolute home path goes into a commit,
+comment or document; use placeholders (`<your-forge>`, `<lan-subnet>`,
+`aa:bb:cc:dd:ee:ff`, `~/…`). The values live in untracked files, which are
+never printed, pasted or committed. Passwords and keys live in KeePassXC,
+never in the repository or in `work/`. `scripts/check.sh` fails on anything
+that looks like one; private patterns go in the untracked
+`.secret-patterns.local`.
+
+## Long runs stay visible
+
+Run what takes more than a minute or two as a background task, its output
+neither redirected nor filtered, so the user can follow it live and the
+session can still answer; read the output when it ends. Run output is not
+saved to files. Check that the task really started; a watcher reports
+silence and stalls as well as the end.
+
+## A check shows the result, not that something ran
+
+A change passes on the outcome it is for, compared with a known-good
+reference: a file against its expected contents, a service against an
+answer it gives. That a command exited 0 does not show it worked; what the
+user reports from a screen is a result too. Write "works" or "done" into the
+repository only from such a check.
+
+## Working files go in work/
+
+An agent's own temp directory may not be on the host's filesystem, so a path
+reported from there is one the user cannot open. Downloads, images and test
+harnesses go in `work/`: the directory is committed, its contents are
+gitignored, and anything in it can be deleted at any time. Secrets stay out
+of it. Nothing that must last (a key, state) goes in `/tmp`; say where such a
+file is. Open items, plans and dated checks go in `work/later.md`, in the
+language of the conversation; never a TODO file or a plans section in the
+repository. Files the work keeps needing go into the repository.
+
+## Commits
+
+Subject `<area>: <summary>` in lower case, body saying why. Commit as the work
+goes, straight to main unless several commits belong together; push only after
+the user has looked at it, unless they say otherwise. Add files by name and
+read `git diff --cached --stat` before committing, so no generated file goes
+in. No upstream issue or PR reference in a commit: a mirror would leave a
+trace in that project.
+
+## Comments and documents
+
+A comment says what the code does and why the tricky part is so, in a line or
+two. A fact has one home and the others link to it: a script's header
+describes the script, a document links to it rather than repeating it, and
+the README stays a map.
+
+## Scripts carry their extension
+
+A script is `NAME.sh` or `NAME.py`, a template of one `NAME.sh.j2`, so that
+the checks find it by its name; the command it is installed as may drop the
+extension. A file goes without one only where something requires the bare
+name: an initramfs hook, a `run-parts` directory, a file in an image's
+overlay tree.
+
+## Files the template manages
+
+Files that say "Managed by repo-template", and this file above the line that
+closes the shared rules, are overwritten by the template's next update:
+change them in repo-template.
+
+<!-- Managed by repo-template above this line; this repository's own rules follow. -->
+
+## This repository
+
+Read only what the task needs:
 
 | For | Read |
 |-----|------|
@@ -46,10 +125,8 @@ The build must stay **warning-clean under `-Wall -Wextra -Werror`**.
 - **Explicit types**, not `auto` (modernize-use-auto is deliberately suppressed; suppress it
   further rather than rewriting to `auto`). A lambda names its return type too — `[]() -> bool`,
   in tests as much as in production code.
-- **English** comments and identifiers only — even when the conversation is in Hungarian.
-- A comment says what the code does and why the tricky part of it is that way: the reasoning goes
-  in the `.cpp`, the contract in the header. Never describe something the code does not do, and
-  never put the story of a change here — that belongs in its commit message.
+- A comment's reasoning goes in the `.cpp`, the contract in the header. Never describe something
+  the code does not do, and never put the story of a change in a comment.
 - New headers open with `#pragma once`, and an `#ifndef` guard in a header you are editing anyway
   gets converted, so the old style retires without a churn commit. Watch for an `#endif` that
   closes a platform guard rather than the include guard: that one stays.
@@ -69,8 +146,7 @@ The build must stay **warning-clean under `-Wall -Wextra -Werror`**.
 ## Git workflow
 
 - Always merge with `git merge --no-ff` (never fast-forward).
-- A branch is for work that spans several commits — a single commit goes straight onto `master`
-  unless a branch is asked for. Merge a branch to `master` only when done, reviewed and CI-green,
+- The default branch is `master`. Merge a branch to it only when done, reviewed and CI-green,
   then delete it (local + remote) and push `master` to `origin` (the self-hosted Gitea, which
   push-mirrors to GitHub — no second remote).
 - CI's `check` job is the one status master requires. An environment added to `platformio.ini`
@@ -103,20 +179,12 @@ the ESP32 build before.
 - Per-deployment secrets live in the git-ignored `ota/secrets.yaml` — never commit or print its
   contents. The git-ignored `ota/mosq-ca.crt` is just the public CA bundle, regenerated from the
   system trust store when missing.
+- A flash dump carries the device's configuration: it stays out of `work/` too.
 - Cross-project reflash and CAN IDs in EEPROM: see README "Gotchas".
 
-## Working files go in work/
-
-An agent's own temp directory is not on the host's filesystem, so a path reported from there is
-one the user cannot open. Downloads, test harnesses, throwaway test firmware and captured logs go
-into `work/`: the directory is committed, its contents are gitignored, and anything in it can be
-deleted at any time. Secrets stay out of it, and so does a flash dump, which carries the device's
-configuration. Files the work keeps needing go into the repository.
-
-## Files the template manages
+## What the template provides here
 
 `.editorconfig`, `CLAUDE.md`, the `.gitea/` merge messages and the shared
-first part of `.gitignore` come from repo-template, whose next update
-overwrites them: change them there. This repository's own ignore lines sit
-below the shared part. The release gate is this repository's own; the
-template provides none of it here.
+first part of `.gitignore`; this repository's own ignore lines sit below the
+shared part. The release gate is this repository's own: the template provides
+none of it here.
