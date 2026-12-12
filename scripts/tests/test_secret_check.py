@@ -44,6 +44,7 @@ def test_what_only_looks_like_an_address_is_not() -> None:
 def test_a_mac_address_is_a_leak_unless_it_is_reserved_for_documentation() -> None:
     assert _kinds("mac: 3C:71:BF:12:34:56") == ["MAC address"]
     assert _kinds("mac: 00:00:5E:00:53:01") == []
+    assert _kinds("placeholders (`aa:bb:cc:dd:ee:ff`)") == []
 
 
 def test_a_uuid_and_a_private_key_are_leaks() -> None:
