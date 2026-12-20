@@ -20,6 +20,7 @@
 #include "wifiSecurityCrypto.hpp"
 #include "wifiSecurityIe.hpp"
 #include "wifiSecurityPmf.hpp"
+#include "wifiSecurityRandom.hpp"
 #include "wifiSecuritySae.hpp"
 #include "wifiSecuritySaeAuth.hpp"
 #include "wifiSecuritySupplicant.hpp"
@@ -125,6 +126,33 @@ wifiSecurityRunOnStack:
 #endif
 
 namespace WifiSecurity::Esp8266 {
+
+  // --- Randomness: HMAC-DRBG over the hardware generator -------------------------------
+
+  namespace {
+
+    void hardwareEntropy(uint8_t* out, size_t length) {
+      for(size_t i = 0U; i < length; i += 4U) {
+        const uint32_t word = RANDOM_REG32;
+        const size_t n = ((length - i) < 4U) ? (length - i) : 4U;
+        memcpy(out + i, &word, n);
+        delayMicroseconds(1);
+      }
+    }
+
+  }  // namespace
+
+  // Every request gets a generator seeded afresh, so no generator state outlives it.
+  void randomBytes(uint8_t* out, size_t length) {
+    uint8_t seed[64];
+    hardwareEntropy(seed, sizeof(seed));
+    br_hmac_drbg_context drbg;
+    br_hmac_drbg_init(&drbg, &br_sha256_vtable, seed, sizeof(seed));
+    br_hmac_drbg_generate(&drbg, out, length);
+    Crypto::secureZero(&drbg, sizeof(drbg));
+    Crypto::secureZero(seed, sizeof(seed));
+  }
+
   namespace {
 
     // --- 802.11 ---------------------------------------------------------------------------
@@ -304,28 +332,6 @@ namespace WifiSecurity::Esp8266 {
     uint8_t saePmk[32];
     uint8_t saePmkBssid[6];
     bool saePmkValid = false;
-
-    // --- Randomness: HMAC-DRBG over the hardware generator -------------------------------
-
-    void hardwareEntropy(uint8_t* out, size_t length) {
-      for(size_t i = 0U; i < length; i += 4U) {
-        const uint32_t word = RANDOM_REG32;
-        const size_t n = ((length - i) < 4U) ? (length - i) : 4U;
-        memcpy(out + i, &word, n);
-        delayMicroseconds(1);
-      }
-    }
-
-    // Every request gets a generator seeded afresh, so no generator state outlives it.
-    void randomBytes(uint8_t* out, size_t length) {
-      uint8_t seed[64];
-      hardwareEntropy(seed, sizeof(seed));
-      br_hmac_drbg_context drbg;
-      br_hmac_drbg_init(&drbg, &br_sha256_vtable, seed, sizeof(seed));
-      br_hmac_drbg_generate(&drbg, out, length);
-      Crypto::secureZero(&drbg, sizeof(drbg));
-      Crypto::secureZero(seed, sizeof(seed));
-    }
 
     bool derivedFor(Derived kind, const Config& config) {
       return (derived.kind == kind) && Crypto::constantTimeEqual(derived.digest, config.digest, sizeof(derived.digest));

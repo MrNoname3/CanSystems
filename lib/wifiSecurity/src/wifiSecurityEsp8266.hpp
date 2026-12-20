@@ -8,14 +8,12 @@
 /// @brief Station security for the ESP8266 NonOS SDK 2.2.x (NONOSDK22x_190703): WPA3-Personal
 /// (SAE, hash-to-element and hunting-and-pecking), WPA2-Personal with CCMP (PSK and PSK-SHA256),
 /// management frame protection, and a receive filter against plaintext injection, fragment and
-/// A-MSDU attacks and CCMP replays. It defines the station functions of the SDK's libwpa, so the
-/// linker takes none of libwpa's own supplicant, and it sees the frames through link-time wraps,
-/// so the firmware must link with these flags:
+/// A-MSDU attacks and CCMP replays. It defines the station and access point functions of the
+/// SDK's libwpa, so the linker takes none of libwpa's own supplicant or authenticator, and it sees
+/// the frames through link-time wraps, so the firmware must link with these flags:
 ///
 ///     -Wl,--wrap=sta_input -Wl,--wrap=ieee80211_send_mgmt -Wl,--wrap=ieee80211_getmgtframe
-///     -Wl,--wrap=ppTxPkt -Wl,--wrap=wpa_init -Wl,--wrap=hostapd_setup_wpa_psk
-///     -Wl,--wrap=wpa_auth_sta_init -Wl,--wrap=wpa_auth_sta_associated
-///     -Wl,--wrap=wpa_auth_sta_deinit -Wl,--wrap=wpa_validate_wpa_ie -Wl,--wrap=wpa_receive
+///     -Wl,--wrap=ppTxPkt
 ///
 /// The SSID and password come from the station configuration as usual (WiFi.begin()). Nothing
 /// here needs a call for the defaults; configure() changes the policy.
@@ -58,8 +56,9 @@ namespace WifiSecurity::Esp8266 {
 
   Status status();
 
-  /// @brief Links in the SDK's WPA2-PSK authenticator for a soft access point with a password.
-  /// Without this call an open access point works, and one with a password is stopped.
+  /// @brief Serves WPA2-PSK with CCMP on a soft access point with a password (WiFi.softAP()).
+  /// Without this call the authenticator stays out of the image: an open access point works,
+  /// and one with a password admits no station.
   void enableSoftApAuthenticator();
 
 #ifdef WIFISECURITY_DEBUG

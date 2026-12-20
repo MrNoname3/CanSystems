@@ -186,7 +186,9 @@ PRs would land where they cannot be merged.
     acknowledgement was lost;
   - `a` starts an open access point (`wsbench-open`) that a PC joins and gets an address from;
     `w` starts a WPA2 one (`wsbench-psk`, password from `WIFI_BENCH_AP_PASSWORD` at build time),
-    which stops at once with a message unless the build has `-DBENCH_SOFTAP_AUTHENTICATOR`, and
-    with it a PC joins; `x` stops the access point, `m` prints the mode and its station count.
+    which a PC joins only if the build has `-DBENCH_SOFTAP_AUTHENTICATOR`: without it the access
+    point comes up, prints a message and admits no station; a PC with the wrong password is sent
+    away with reason 15 after the handshake's retries; `x` stops the access point, `m` prints the
+    mode and its station count.
 - **urboot bootloader:** `scripts/build_urboot.sh [771|800|801]` (podman/docker); see
   [`bootloader/README.md`](../bootloader/README.md).
