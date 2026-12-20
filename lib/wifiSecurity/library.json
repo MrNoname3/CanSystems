@@ -1,0 +1,7 @@
+{
+  "name": "wifiSecurity",
+  "description": "WPA3-Personal and WPA2 CCMP station security for the ESP8266 NonOS SDK, in place of the SDK's libwpa station code.",
+  "build": {
+    "libArchive": false
+  }
+}

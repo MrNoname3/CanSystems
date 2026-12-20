@@ -28,7 +28,7 @@ extern "C" {
 #include <osapi.h>
 #include <user_interface.h>
 
-// The closed stack's own functions. Layouts used below (NONOSDK22x_190703):
+// The closed stack's own functions and data. Layouts used below (NONOSDK22x_190703):
 //  - g_ic + 0x10 -> the station interface `vif`: vif + 0 the netif, vif + 4 its connection
 //    timer (auth, assoc and handshake timeouts), vif + 0x90 the current BSS node (BSSID first,
 //    node + 0xe8 the index of its pairwise key in g_ic + 0x18c);
@@ -39,24 +39,57 @@ extern "C" {
 //    word 1 the frame; m + 0x16 the body length; m + 0x24 -> the transmit control words:
 //    word 0 bit 6 asks the hardware to encrypt, word 3 bits 0-7 the hardware key and 8-11 its
 //    cipher;
-//  - a pbuf: + 4 payload, + 10 length, + 13 flags (0x40 marks message 4 for the tx callback).
+//  - a pbuf: + 4 payload, + 10 length, + 13 flags (0x40 marks message 4 for the tx callback);
+//  - g_ic + 0x148 / 0x14c -> the WPA / RSN element of the association request, as a 16-bit
+//    length and the element; g_ic + 0x188 + 4 * entry -> the key entries ppInstallKey() keeps;
+//  - g_ic + 0x218 the SSID length, + 0x21c the SSID, + 0x2b6 the saved BSSID with its
+//    "BSSID set" flag at + 0x2b5, + 0x57c / + 0x580 the fast-reconnect state;
+//  - a BSS node: + 8 bit 0 "authorized", + 24 a retry count, + 120 -> its channel record
+//    (channel at + 6), + 233 the group key slot toggled per install, + 235 + n its slot per key;
+//  - a key entry (160 bytes): + 0 the hardware index + 1, + 0x90 the packet number,
+//    + 0x98 -> the cipher's operations.
 extern uint8_t g_ic[];
+extern uint8_t info[];                          // the static IP configuration, station's at + 0x0c
+extern void* event_cb;
+extern uint8_t no_ap_found_index;
+extern uint8_t dhcpc_flag;
+extern uint8_t sdkCipherTkip[] asm("tkip");      // each cipher's operations
+extern uint8_t sdkCipherCcmp[] asm("ccmp");
+extern uint8_t sdkCipherWep[] asm("wep");
 // The linker's --wrap fixes these names, so they cannot be anything else.
 // NOLINTBEGIN(bugprone-reserved-identifier)
 uint32_t __real_sta_input(void* vif, void* m, int rssi, int nf);
 int __real_ieee80211_send_mgmt(void* vif, int subtype, uint32_t argument);
 void* __real_ieee80211_getmgtframe(uint8_t** body, int headroom, int length);
 int __real_ppTxPkt(void* m);
-void __real_wpa_register(int unused, void* send, void* assocIe, void* installKey, void* getKey, void* deauthenticate, void* negotiationComplete);
-int __real_ppRegisterTxCallback(void* callback, int id);
 // NOLINTEND(bugprone-reserved-identifier)
 void ppRecycleRxPkt(void* m);
-int ppInstallKey(int algorithm, const uint8_t* address, int keyIndex, int setTx, const uint8_t* sequence, int sequenceLength, const uint8_t* key, int keyLength, int slot);
-void wpa_sm_set_state(int state);
+int ppRegisterTxCallback(void* callback, int id);
+int ic_set_key(int unused, int algorithm, int keyIndex, const uint8_t* address, int hardwareIndex, const uint8_t* key, int keyLength);
+void wDev_remove_KeyEntry(int hardwareIndex);
+void ieee80211_sta_new_state(void* ic, int state, int argument);
+void wifi_station_save_bssid(uint8_t* bssid);
+void system_station_got_ip_set(void* ip, void* mask, void* gateway);
 // The SDK-facing pbuf allocator of the lwIP glue (lwIP 1.4 layer and type numbering); lwIP 2's
 // cc.h renames the plain name to its own allocator by a macro, so it is bound by its symbol.
 void* sdkPbufAlloc(int layer, uint16_t length, int type) asm("pbuf_alloc");
 int ieee80211_output_pbuf(void* netif, void* p);
+int ieee80211_send_mgmt(void* vif, int subtype, uint32_t argument);
+// lwIP 2's cc.h renames these to its own functions too; the SDK's versions take its netif.
+void sdkNetifSetAddr(void* netif, const void* ip, const void* mask, const void* gateway) asm("netif_set_addr");
+void sdkNetifSetUp(void* netif) asm("netif_set_up");
+int sdkDhcpStart(void* netif) asm("dhcp_start");
+// lwIP 2's gluedebug.h turns this one into newlib's printf, which would link all of stdio.
+int sdkPrintf(const char* format, ...) asm("os_printf_plus");
+
+// The station half of the SDK's libwpa, replaced by the definitions at the end of this file.
+int ppInstallKey(int algorithm, const uint8_t* address, int keyIndex, int setTx, const uint8_t* sequence, int sequenceLength, const uint8_t* key, int keyLength, int entry);
+void eagle_auth_done();
+void dhcp_bind_check();
+void wpa_attach(uint8_t* ic);
+void wpa_config_profile(void* config);
+void wpa_config_bss(uint8_t* ic, const uint8_t* bssid);
+int wpa_sm_rx_eapol(const uint8_t* source, uint8_t* frame, size_t length);
 
 // Runs fn(arg) with the stack pointer at `top` (Xtensa call0 ABI).
 void wifiSecurityRunOnStack(void (*fn)(void*), void* arg, void* top);
@@ -122,8 +155,6 @@ namespace WifiSecurity::Esp8266 {
     constexpr uint16_t statusUnspecified = 1U;
     constexpr uint16_t algorithmOpen = 0U;
 
-    constexpr uint8_t stateFourWay = 7U;          // wpa_sm_set_state()
-    constexpr uint8_t stateCompleted = 9U;
     constexpr int pairwiseSlot = 5;               // ppInstallKey() slot of the pairwise key
     constexpr int algorithmCcmp = 3;
     constexpr int algorithmTkip = 2;
@@ -141,9 +172,6 @@ namespace WifiSecurity::Esp8266 {
     constexpr size_t bssCacheSize = 6U;
     constexpr size_t maxElement = 48U;             // longest RSN element or RSNXE joined
     constexpr size_t maxSaeFrame = 320U;
-
-    using DeauthenticateFn = void (*)(uint32_t reason);
-    using CompleteFn = void (*)();
 
     uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (static_cast<uint32_t>(p[1]) << 8U)); }
     void putLe16(uint8_t* p, uint16_t v) {
@@ -267,9 +295,6 @@ namespace WifiSecurity::Esp8266 {
     os_timer_t saeTimer;
     os_timer_t pmfTimer;
     bool pmfTimerArmed = false;
-
-    DeauthenticateFn blobDeauthenticate = nullptr;
-    CompleteFn blobComplete = nullptr;
 
     uint8_t* altStack = nullptr;
 
@@ -505,7 +530,11 @@ namespace WifiSecurity::Esp8266 {
 
     void deauthenticate(uint16_t reason) {
       counters.lastDeauthReason = reason;
-      if(blobDeauthenticate != nullptr) { blobDeauthenticate(reason); }
+      if(vif() == nullptr) { return; }
+      // The deauthentication goes out through ieee80211_send_mgmt(), wrapped below like every
+      // caller's, and the SDK's station state follows it.
+      (void)ieee80211_send_mgmt(vif(), subtypeDeauth, reason);
+      ieee80211_sta_new_state(g_ic, 2, static_cast<int>((static_cast<uint32_t>(reason) << 8) | subtypeDeauth));
     }
 
     // --- Supplicant callbacks -------------------------------------------------------------
@@ -524,7 +553,6 @@ namespace WifiSecurity::Esp8266 {
       memcpy(payload + ethernetHeader, frame, length);
       *reinterpret_cast<uint16_t*>(p + 10) = static_cast<uint16_t>(length + ethernetHeader);
       if(installAfter) { p[13] = static_cast<uint8_t>(p[13] | pbufFlagMessage4); }
-      if(!link.completed) { wpa_sm_set_state(stateFourWay); }
       ieee80211_output_pbuf(*reinterpret_cast<void**>(vif()), p);
       return true;
     }
@@ -587,8 +615,7 @@ namespace WifiSecurity::Esp8266 {
       if(link.completed) { return; }              // a later rekey
       link.completed = true;
       counters.completed = true;
-      wpa_sm_set_state(stateCompleted);
-      if(blobComplete != nullptr) { blobComplete(); }
+      eagle_auth_done();
     }
 
     void handshakeFailed(void* /*context*/, uint16_t reason) { deauthenticate(reason); }
@@ -1391,8 +1418,160 @@ int __wrap_ppTxPkt(void* m) {
   return result;
 }
 
-int __wrap_wpa_sm_rx_eapol(const uint8_t* source, uint8_t* frame, size_t length) {
-  // The SDK's own supplicant never sees a frame (CVE-2020-12638 and its kin).
+// NOLINTEND(bugprone-reserved-identifier)
+
+// --- The station half of libwpa ------------------------------------------------------------
+// The SDK's libnet80211 calls these by name; defined here, they keep the linker from taking
+// libwpa's station objects, whose own supplicant never ran. Each does what the SDK's did, as far
+// as the rest of the SDK can see.
+
+namespace {
+
+  constexpr int hardwareKeyEntries = 4;           // ppInstallKey() entries below this are group keys
+  constexpr uint32_t dhcpCheckMs = 15000U;
+  constexpr size_t keyEntrySize = 160U;
+  constexpr size_t keyEntryPn = 0x90U;
+  constexpr size_t keyEntryCipher = 0x98U;
+  constexpr int eventTaskPriority = 21;
+  constexpr size_t eventSize = 44U;
+
+  // RSN element of the association request, as g_ic + 0x14c points at it: 16-bit length first.
+  uint8_t assocRsn[2U + maxElement];
+
+  alignas(4) const char connectedFormat[] PROGMEM = "\nconnected with %s, channel %d\n";
+  alignas(4) const char dhcpFormat[] PROGMEM = "dhcp client start...\n";
+  alignas(4) const char staticIpFormat[] PROGMEM = "check your static ip!\n";
+
+  // A reconnection the SDK runs from its fast-connect state skips the DHCP check timer and the
+  // DHCP start.
+  bool fastReconnect() {
+    return (*reinterpret_cast<const uint32_t*>(g_ic + 0x57c) != 0U) && (*reinterpret_cast<const uint32_t*>(g_ic + 0x580) == 1U);
+  }
+
+}  // namespace
+
+int ppInstallKey(int algorithm, const uint8_t* address, int keyIndex, int /*setTx*/, const uint8_t* sequence, int sequenceLength, const uint8_t* key, int keyLength, int entry) {
+  uint8_t** slot = nullptr;
+  if(entry < hardwareKeyEntries) {
+    // Group keys alternate between two hardware entries, so the old key stays usable until the
+    // new one is in.
+    uint8_t* const node = *reinterpret_cast<uint8_t**>(vif() + 0x90);
+    const uint8_t previous = node[233];
+    const uint8_t toggled = ((previous == 0xffU) || (previous == 1U)) ? 0U : 1U;
+    node[233] = toggled;
+    node[235 + entry] = toggled;
+    wDev_remove_KeyEntry(toggled + 2);
+    (void)ic_set_key(0, algorithm, keyIndex, address, toggled + 2, key, keyLength);
+    slot = reinterpret_cast<uint8_t**>(g_ic + 0x18c + toggled * 4U);
+    if(*slot == nullptr) { *slot = static_cast<uint8_t*>(malloc(keyEntrySize)); }
+  } else {
+    (void)ic_set_key(0, algorithm, keyIndex, address, entry + 1, key, keyLength);
+    slot = reinterpret_cast<uint8_t**>(g_ic + 0x188 + static_cast<uint32_t>(entry) * 4U);
+    free(*slot);
+    *slot = static_cast<uint8_t*>(malloc(keyEntrySize));
+  }
+  uint8_t* const keyEntry = *slot;
+  if(keyEntry == nullptr) { return 0; }
+  memset(keyEntry, 0, keyEntrySize);
+  void* cipher = nullptr;
+  if(algorithm == algorithmTkip) {
+    cipher = sdkCipherTkip;
+  } else if(algorithm == algorithmCcmp) {
+    cipher = sdkCipherCcmp;
+  } else if((algorithm == 1) || (algorithm == 5)) {
+    cipher = sdkCipherWep;
+  }
+  if(cipher != nullptr) { *reinterpret_cast<void**>(keyEntry + keyEntryCipher) = cipher; }
+  *reinterpret_cast<uint16_t*>(keyEntry) = static_cast<uint16_t>(entry + 1);
+  const size_t sequenceBytes = (sequenceLength < 8) ? static_cast<size_t>(sequenceLength) : 8U;
+  memcpy(keyEntry + keyEntryPn, sequence, sequenceBytes);
+  // The address of the packet number, as the SDK's returned it: non-zero on success. Pointers
+  // and int are both 32 bits wide on the ESP8266.
+  // cppcheck-suppress CastAddressToIntegerAtReturn
+  return static_cast<int>(reinterpret_cast<uintptr_t>(keyEntry + keyEntryPn));
+}
+
+void dhcp_bind_check() {
+  uint8_t* const v = vif();
+  const uint8_t phase = g_ic[0x180 + 190];
+  if((v[210] != 5U) && ((phase == 7U) || (phase == 8U))) { v[210] = 2U; }
+}
+
+// The 4-way handshake is done: the link is authorized, the application hears of it, and DHCP
+// (or the static address) takes over.
+void eagle_auth_done() {
+  uint8_t* const v = vif();
+  uint8_t* const node = *reinterpret_cast<uint8_t**>(v + 0x90);
+  if((*reinterpret_cast<uint32_t*>(node + 8) & 1U) != 0U) { return; }
+  const uint8_t channel = (*reinterpret_cast<uint8_t**>(node + 120))[6];
+  sdkPrintf(connectedFormat, g_ic + 0x21c, channel);
+  if(!fastReconnect()) {
+    ETSTimer* const timer = static_cast<ETSTimer*>(vifTimer(v));
+    ets_timer_disarm(timer);
+    ets_timer_setfn(timer, reinterpret_cast<ETSTimerFunc*>(dhcp_bind_check), nullptr);
+    ets_timer_arm_new(timer, dhcpCheckMs, 0, 1);
+  }
+  v[209] = 0U;
+  if(g_ic[0x280 + 53] != 1U) {
+    memcpy(g_ic + 0x280 + 54, node, 6);
+    wifi_station_save_bssid(g_ic + 0x280 + 54);
+  }
+  node[24] = 0U;
+  *reinterpret_cast<uint32_t*>(node + 8) |= 1U;
+  no_ap_found_index = 0U;
+  if(event_cb != nullptr) {
+    uint8_t* const event = static_cast<uint8_t*>(calloc(1U, eventSize));
+    if(event != nullptr) {
+      memcpy(event + 4, g_ic + 0x21c, 32);        // EVENT_STAMODE_CONNECTED: SSID, length, BSSID, channel
+      event[36] = g_ic[0x218];
+      memcpy(event + 37, v + 72, 6);
+      event[43] = channel;
+      if(ets_post(eventTaskPriority, 0, reinterpret_cast<ETSParam>(event))) { free(event); }
+    }
+  }
+  void* const netif = *reinterpret_cast<void**>(v);
+  if((static_cast<const uint8_t*>(netif)[57] & 0x08U) != 0U) { return; }   // its DHCP client already runs
+  if(dhcpc_flag != 0U) {
+    if(!fastReconnect()) {
+      sdkPrintf(dhcpFormat);
+      (void)sdkDhcpStart(netif);
+    }
+    return;
+  }
+  if(*reinterpret_cast<const uint32_t*>(info + 0x0c) == 0U) {
+    sdkPrintf(staticIpFormat);
+    return;
+  }
+  uint32_t none[3] = { 0U, 0U, 0U };
+  sdkNetifSetAddr(netif, info + 0x0c, info + 0x10, info + 0x14);
+  sdkNetifSetUp(netif);
+  system_station_got_ip_set(&none[0], &none[1], &none[2]);
+}
+
+void wpa_attach(uint8_t* ic) {
+  *reinterpret_cast<uint8_t**>(ic + 0x180) = ic + 0x17c;
+  *reinterpret_cast<uint32_t*>(ic + 0x17c) = 0U;
+  (void)ppRegisterTxCallback(reinterpret_cast<void*>(eapolTxDone), eapolTxCallbackId);
+}
+
+// The SDK's profile only steered its own supplicant.
+void wpa_config_profile(void* /*config*/) {}
+
+// The RSN element the association request carries: the station's own, as the policy chose it
+// for this BSS. ppTxPkt() still checks the request as it leaves.
+void wpa_config_bss(uint8_t* /*ic*/, const uint8_t* bssid) {
+  const Bss* const bss = (bssid != nullptr) ? findBss(bssid) : nullptr;
+  OwnElements own;
+  size_t length = 0U;
+  if((bss != nullptr) && (bss->decision.verdict == Policy::Verdict::Rsn) && buildOwnElements(bss->decision, own)) {
+    memcpy(assocRsn + 2, own.rsn, own.rsnLength);
+    length = own.rsnLength;
+  }
+  putLe16(assocRsn, static_cast<uint16_t>(length));
+  *reinterpret_cast<uint8_t**>(g_ic + 0x14c) = assocRsn;
+}
+
+int wpa_sm_rx_eapol(const uint8_t* source, uint8_t* frame, size_t length) {
   if(link.active) {
     const Supplicant::Outcome outcome = supplicant()->receive(source, frame, length, link.eapolProtected);
     SECURITY_LOG("eapol in %u -> %u\n", length, static_cast<unsigned>(outcome));
@@ -1400,18 +1579,6 @@ int __wrap_wpa_sm_rx_eapol(const uint8_t* source, uint8_t* frame, size_t length)
   }
   return 0;
 }
-
-void __wrap_wpa_register(int unused, void* send, void* assocIe, void* installKey, void* getKey, void* deauth, void* complete) {
-  blobDeauthenticate = reinterpret_cast<DeauthenticateFn>(deauth);
-  blobComplete = reinterpret_cast<CompleteFn>(complete);
-  __real_wpa_register(unused, send, assocIe, installKey, getKey, deauth, complete);
-}
-
-int __wrap_ppRegisterTxCallback(void* callback, int id) {
-  if(id == eapolTxCallbackId) { return __real_ppRegisterTxCallback(reinterpret_cast<void*>(eapolTxDone), id); }
-  return __real_ppRegisterTxCallback(callback, id);
-}
-// NOLINTEND(bugprone-reserved-identifier)
 
 }  // extern "C"
 
