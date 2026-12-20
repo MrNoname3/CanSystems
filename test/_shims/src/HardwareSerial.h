@@ -1,4 +1,6 @@
 #pragma once
+#include <stddef.h>
+#include <stdint.h>
 #include "Print.h"
 
 class HardwareSerial : public Print {

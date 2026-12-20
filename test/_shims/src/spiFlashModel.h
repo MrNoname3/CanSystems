@@ -116,14 +116,29 @@ private:
     }
   }
 
+  /// @brief Takes the command byte; write enable and chip erase act on it alone.
+  void takeCommand(uint8_t out) {
+    command = out;
+    if(command == cmdWriteEnable) { writeEnabled = true; }
+    if(command == cmdEraseChip) {
+      memory.assign(memorySize, erasedByte);
+      writeEnabled = false;
+    }
+  }
+
+  /// @brief Takes one of address bytes 1-3; an erase or a program starts on the last.
+  void takeAddressByte(uint8_t out) {
+    address = (address << 8U) | out;
+    if(byteIndex != 3U) { return; }
+    if(command == cmdErase4K) { erase(4096U); }
+    if(command == cmdErase32K) { erase(32768U); }
+    if(command == cmdErase64K) { erase(65536U); }
+    if(command == cmdProgram) { programs.push_back(Program{ address, 0U }); }
+  }
+
   uint8_t decode(uint8_t out) {
     if(byteIndex == 0U) {
-      command = out;
-      if(command == cmdWriteEnable) { writeEnabled = true; }
-      if(command == cmdEraseChip) {
-        memory.assign(memorySize, erasedByte);
-        writeEnabled = false;
-      }
+      takeCommand(out);
       return 0U;
     }
     // Bytes 1-3 carry the address for every command that takes one.
@@ -131,13 +146,7 @@ private:
                               (command == cmdArrayReadLf) || (command == cmdErase4K) ||
                               (command == cmdErase32K) || (command == cmdErase64K);
     if(takesAddress && (byteIndex <= 3U)) {
-      address = (address << 8U) | out;
-      if(byteIndex == 3U) {
-        if(command == cmdErase4K) { erase(4096U); }
-        if(command == cmdErase32K) { erase(32768U); }
-        if(command == cmdErase64K) { erase(65536U); }
-        if(command == cmdProgram) { programs.push_back(Program{ address, 0U }); }
-      }
+      takeAddressByte(out);
       return 0U;
     }
     switch(command) {

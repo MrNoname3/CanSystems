@@ -55,7 +55,7 @@ public:
   enum class TxBehaviour : uint8_t {
     Completes,   // The frame goes out: TX complete is reported straight away.
     NeverEnds,   // Nothing on the bus acknowledges: TX complete never appears.
-    BusOff       // The error counter runs over: the controller drops into bus-off.
+    BusOff,      // The error counter runs over: the controller drops into bus-off.
   };
 
   /// @brief Clears the register file and puts the peripheral in its powered-up state.
@@ -87,7 +87,7 @@ public:
       static_cast<uint8_t>(id >> 3U),
       static_cast<uint8_t>(id << 5U),
       ((dlc > 0U) && (data != nullptr)) ? data[0] : static_cast<uint8_t>(0U),
-      ((dlc > 1U) && (data != nullptr)) ? data[1] : static_cast<uint8_t>(0U)
+      ((dlc > 1U) && (data != nullptr)) ? data[1] : static_cast<uint8_t>(0U),
     };
     if(!accepts(candidate)) { return; }
     registers[regSff] = dlc & 0x0FU;
@@ -106,7 +106,7 @@ public:
       static_cast<uint8_t>(id >> 21U),
       static_cast<uint8_t>(id >> 13U),
       static_cast<uint8_t>(id >> 5U),
-      static_cast<uint8_t>(id << 3U)
+      static_cast<uint8_t>(id << 3U),
     };
     if(!accepts(candidate)) { return; }
     registers[regSff] = static_cast<uint32_t>(0x80U | (dlc & 0x0FU));
@@ -165,7 +165,7 @@ private:
   /// @return `true` when the controller would take the frame.
   [[nodiscard]] bool accepts(const uint8_t (&candidate)[4]) {
     for(uint8_t i = 0U; i < 4U; i++) {
-      if(((candidate[i] ^ acceptanceCode[i]) & static_cast<uint8_t>(~acceptanceMask[i])) != 0U) {
+      if(((static_cast<uint32_t>(candidate[i]) ^ acceptanceCode[i]) & ~static_cast<uint32_t>(acceptanceMask[i])) != 0U) {
         ++filteredFrames;
         return false;
       }

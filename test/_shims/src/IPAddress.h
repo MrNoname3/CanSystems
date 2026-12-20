@@ -25,6 +25,8 @@
 
 #pragma once
 
+#include <stdint.h>
+
 // A class to make it easier to handle and pass around IP addresses
 
 class IPAddress {

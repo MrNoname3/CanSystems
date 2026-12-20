@@ -19,13 +19,16 @@
 
 #pragma once
 
+#include <stddef.h>
+#include <stdint.h>
+
 class Print {
 public:
   virtual size_t write(uint8_t) = 0;
   virtual size_t write(const uint8_t* buffer, size_t size) {
     size_t n = 0;
-    while(size--) {
-      n += write(*buffer++);
+    for(size_t i = 0; i < size; i++) {
+      n += write(buffer[i]);
     }
     return n;
   }
