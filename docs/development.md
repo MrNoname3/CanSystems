@@ -146,6 +146,12 @@ waits on the dashboard. Not automerged:
   gate and a bench test, a serial upload to an ESP8266 among them (the ESP8266 builds flash with
   that platform's esptool).
 
+The ESP8266 core is a manual git pin, and a bump of it needs one more check. `lib/wifiSecurity`
+reads the internals of the core's NonOS SDK build (NONOSDK22x_190703), and it refuses to compile
+under any other SDK. A core bump that keeps the SDK still wants the Wi-Fi bench run before it
+merges: a WPA3 and a WPA2 network, an SA Query, and an AP restart. The steps are under
+[Bench tools](#bench-tools).
+
 Dependabot is deliberately not used: it only runs on GitHub, which is a push mirror here, so its
 PRs would land where they cannot be merged.
 
@@ -160,5 +166,20 @@ PRs would land where they cannot be merged.
 - **MQTT trace/fault proxy:** `python scripts/mqtt_proxy.py [--drop client:PINGREQ:3] [--inject ...]`
   sits between a device and a **plaintext** broker, prints every packet both ways, and loses,
   injects or cuts on command. `--help` carries the spec grammar.
+- **Wi-Fi security bench:** `pio run -e esp8266_wifi_bench -t upload`, then `pio device monitor`,
+  runs `lib/wifiSecurity` on its own and prints its status every 3 s: the AKM (8 SAE, 6 PSK-SHA256,
+  2 PSK), PMF, H2E, and what the frame filter dropped. It joins the device's configured network,
+  or a test AP named at build time in `WIFI_BENCH_SSID` / `WIFI_BENCH_PASSWORD`. A hotspot on a PC
+  can be the test AP: with NetworkManager it is a `wifi` connection in `ap` mode with `key-mgmt sae`
+  and `pmf 3`. Then:
+  - on a WPA3 and a WPA2/WPA3 network: AKM 8 with PMF and H2E; on a WPA2-only one, AKM 2 without PMF;
+  - `q` makes the stack ask the AP with an SA Query. `mgmt d0 consumed` is the AP's answer, and the
+    link stays up;
+  - `d` disconnects: the AP logs the station leaving. `r` joins again without a rejection
+    (association status 30 would mean the AP never took the protected deauthentication);
+  - stopping and starting the AP: the station disconnects at once, without waiting for beacon loss,
+    and is back within seconds of the AP;
+  - all along, `drop plain` and `replay` stay near zero; a replay or two is a retransmission whose
+    acknowledgement was lost.
 - **urboot bootloader:** `scripts/build_urboot.sh [771|800|801]` (podman/docker); see
   [`bootloader/README.md`](../bootloader/README.md).

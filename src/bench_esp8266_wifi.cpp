@@ -1,0 +1,98 @@
+// Bench sketch for lib/wifiSecurity on an ESP8266: joins a network, keeps traffic going, prints
+// the stack's status every few seconds and takes one-letter commands on the serial port. The
+// steps and what each should show are in docs/development.md, "Bench tools".
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <ESP8266WiFi.h>
+#include <LittleFS.h>
+#include <WiFiUdp.h>
+
+#include "wifiSecurityEsp8266.hpp"
+
+namespace {
+
+  constexpr uint32_t reportIntervalMs = 3000U;
+  constexpr uint16_t discardPort = 9U;            // the keepalive goes to the gateway's discard port
+
+  bool keepalive = true;
+
+  // The network given at build time, or else the one the device is configured for.
+  bool begin() {
+    static const char benchSsid[] = BENCH_SSID;
+    static const char benchPassword[] = BENCH_PASSWORD;
+    if(benchSsid[0] != '\0') {
+      Serial.printf("bench: joining the build-time network %s\n", benchSsid);
+      WiFi.begin(benchSsid, benchPassword);
+      return true;
+    }
+    if(!LittleFS.begin()) { return false; }
+    File file = LittleFS.open("/config/server.json", "r");
+    if(!file) { return false; }
+    JsonDocument config;
+    const DeserializationError error = deserializeJson(config, file);
+    file.close();
+    if(error || !config["ssid"].is<const char*>() || !config["password"].is<const char*>()) { return false; }
+    Serial.printf("bench: joining the configured network %s\n", config["ssid"].as<const char*>());
+    WiFi.begin(config["ssid"].as<const char*>(), config["password"].as<const char*>());
+    return true;
+  }
+
+  void report() {
+    const WifiSecurity::Esp8266::Status s = WifiSecurity::Esp8266::status();
+    Serial.printf("t=%lu wifi %d ip %s akm %u pmf %d h2e %d done %d sae %lums/%u deauth %u drop plain %lu replay %lu frag %lu rejected %lu stack %u heap %lu\n",
+                  static_cast<unsigned long>(millis() / 1000U), static_cast<int>(WiFi.status()), WiFi.localIP().toString().c_str(), s.akm, s.pmf ? 1 : 0, s.h2e ? 1 : 0,
+                  s.completed ? 1 : 0, static_cast<unsigned long>(s.saeMs), s.lastSaeStatus, s.lastDeauthReason, static_cast<unsigned long>(s.droppedUnprotected),
+                  static_cast<unsigned long>(s.droppedReplays), static_cast<unsigned long>(s.droppedFragments), static_cast<unsigned long>(s.rejectedBss),
+                  s.altStackPeak, static_cast<unsigned long>(ESP.getFreeHeap()));
+  }
+
+  void command(int key) {
+    switch(key) {
+      case 'q':
+        Serial.println("bench: SA Query");
+        WifiSecurity::Esp8266::debugStartSaQuery();
+        break;
+      case 'd':
+        Serial.println("bench: disconnect");
+        WiFi.disconnect();
+        break;
+      case 'r':
+        Serial.println("bench: reconnect");
+        if(!begin()) { Serial.println("bench: no network to join"); }
+        break;
+      case 'k':
+        keepalive = !keepalive;
+        Serial.printf("bench: keepalive %s\n", keepalive ? "on" : "off");
+        break;
+      case 's':
+        report();
+        break;
+      default:
+        break;
+    }
+  }
+
+}  // namespace
+
+void setup() {
+  Serial.begin(115200);
+  Serial.setDebugOutput(true);
+  Serial.println("\nwifiSecurity bench: q SA Query, d disconnect, r reconnect, k keepalive, s status");
+  WiFi.persistent(false);
+  WiFi.mode(WIFI_STA);
+  if(!begin()) { Serial.println("bench: no network to join"); }
+}
+
+void loop() {
+  if(Serial.available() > 0) { command(Serial.read()); }
+  static uint32_t last = 0U;
+  if(millis() - last < reportIntervalMs) { return; }
+  last = millis();
+  report();
+  if(keepalive && (WiFi.status() == WL_CONNECTED)) {
+    static WiFiUDP udp;
+    udp.beginPacket(WiFi.gatewayIP(), discardPort);
+    udp.write("ka", 2U);
+    udp.endPacket();
+  }
+}
