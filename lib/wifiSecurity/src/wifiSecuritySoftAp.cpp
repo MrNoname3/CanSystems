@@ -11,9 +11,11 @@
 
 #include <new>
 
+#include "wifiSecurityApCipher.hpp"
 #include "wifiSecurityAuthenticator.hpp"
 #include "wifiSecurityEsp8266.hpp"
 #include "wifiSecurityRandom.hpp"
+#include "wifiSecuritySoftApHooks.hpp"
 
 extern "C" {
 #include <osapi.h>
@@ -24,13 +26,13 @@ extern "C" {
 //    management frame goes to, + 144 the node it is sent as, + 152 the node table (0: broadcast);
 //  - g_ic + 0x1de, while set the SDK sends no deauthentication; g_ic + 0x344 the station limit;
 //  - g_ic + 0x321 the PMK the SDK derived from the access point's password;
-//  - g_ic + 0x188 + 4 * entry -> the key entries, as for the station (wifiSecurityEsp8266.cpp);
+//  - g_ic + 0x188 + 4 * entry -> the key entries, as for the station (wifiSecurityEsp8266.cpp):
+//    the SDK writes the CCMP header from them, ApCipher encrypts;
 //  - a station node: + 0 its MAC, + 8 bit 0 "authorized", + 24 is 1 while only EAPOL may pass,
 //    + 232 its pairwise key slot; the broadcast node: + 233 the group key slot.
 extern uint8_t g_ic[];
 extern uint8_t sdkCipherCcmp[] asm("ccmp");
 void* cnx_node_search(const uint8_t* address);
-int ic_set_key(int interface, int algorithm, int keyIndex, const uint8_t* address, int hardwareIndex, const uint8_t* key, int keyLength);
 void ieee80211_send_mgmt(void* interface, int subtype, int argument);
 void cnx_node_leave(void* interface, void* node);
 void* sdkPbufAlloc(int layer, uint16_t length, int type) asm("pbuf_alloc");
@@ -50,6 +52,7 @@ extern ETSTimer resend_eapol;
 
 namespace {
 
+  using WifiSecurity::ApCipher;
   using WifiSecurity::Authenticator;
 
   // What the SDK reads of libwpa's struct wpa_authenticator: it frees group and wpaElement
@@ -65,8 +68,6 @@ namespace {
   };
   static_assert(offsetof(Placeholder, wpaElement) == 80U, "the SDK reads the element at + 80");
 
-  constexpr int algorithmCcmp = 3;
-  constexpr int interfaceAccessPoint = 1;
   constexpr size_t keyEntrySize = 160U;
   constexpr size_t keyEntryCipher = 0x98U;
   constexpr size_t keyEntryPacketNumber = 0x90U;
@@ -85,6 +86,7 @@ namespace {
     explicit Server(const Authenticator::Callbacks& callbacks) :
       authenticator(callbacks) {}
     Authenticator authenticator;
+    ApCipher cipher;
     uint8_t address[6] = { 0U };
     struct Deauth {
       uint8_t address[6];
@@ -103,7 +105,9 @@ namespace {
     return reinterpret_cast<uint8_t**>(g_ic + 0x188 + 4U * entry);
   }
 
-  // The key entry the SDK keeps beside each hardware key, filled as libwpa's wpa_auth_set_key() does.
+  // The key entry the SDK keeps for each key, filled as libwpa's wpa_auth_set_key() does. The
+  // hardware gets no key: one there turns on the access point's hardware CCMP, which then also
+  // stops the station's software-protected frames from leaving.
   bool storeKeyEntry(size_t entry, int hardwareIndex) {
     uint8_t** const slot = keyEntry(entry);
     free(*slot);
@@ -171,19 +175,15 @@ namespace {
 
   bool installPairwise(void* /*context*/, const Authenticator::Station& station, const uint8_t tk[16]) {
     const size_t entry = static_cast<size_t>(nodeOf(station)[232]) + 1U;
-    const int hardwareIndex = static_cast<int>(entry) + 1;
-    (void)ic_set_key(interfaceAccessPoint, algorithmCcmp, 0, station.address(), hardwareIndex, tk, 16);
-    return storeKeyEntry(entry, hardwareIndex);
+    return server->cipher.setPairwise(station.address(), tk) && storeKeyEntry(entry, static_cast<int>(entry) + 1);
   }
 
   bool installGroup(void* /*context*/, uint8_t keyId, const uint8_t gtk[Authenticator::gtkLength]) {
     uint8_t* const node = static_cast<uint8_t*>(cnx_node_search(broadcast));
     if(node == nullptr) { return false; }
     const size_t entry = static_cast<size_t>(keyId) + 2U;
-    const int hardwareIndex = static_cast<int>(entry) + 1;
     node[233] = static_cast<uint8_t>(keyId + 1U);
-    (void)ic_set_key(interfaceAccessPoint, algorithmCcmp, keyId, broadcast, hardwareIndex, gtk, static_cast<int>(Authenticator::gtkLength));
-    return storeKeyEntry(entry, hardwareIndex);
+    return server->cipher.setGroup(keyId, gtk) && storeKeyEntry(entry, static_cast<int>(entry) + 1);
   }
 
   void groupSequence(void* /*context*/, uint8_t rsc[6]) {
@@ -279,7 +279,10 @@ namespace {
   void stationDeinit(void* machine) {
     Authenticator::Station* const station = static_cast<Authenticator::Station*>(machine);
     if(station == nullptr) { return; }
-    if(server != nullptr) { server->authenticator.remove(*station); }
+    if(server != nullptr) {
+      server->authenticator.remove(*station);
+      server->cipher.removeStation(station->address());
+    }
     delete station;
   }
 
@@ -289,13 +292,23 @@ namespace {
     (void)server->authenticator.receive(*station, data, length, millis());
   }
 
+  // --- The frame path's CCMP ------------------------------------------------------------
+
+  bool cipherReceive(uint8_t* frame, size_t length) { return (server != nullptr) && server->cipher.receive(frame, length); }
+
+  bool cipherAdmitsPlain(const uint8_t* frame, size_t length) { return (server == nullptr) || server->cipher.admitsPlain(frame, length); }
+
+  size_t cipherTransmit(uint8_t* frame, size_t length) { return (server != nullptr) ? server->cipher.transmit(frame, length) : 0U; }
+
 }  // namespace
 
 namespace WifiSecurity::Esp8266 {
 
   void enableSoftApAuthenticator() {
     static const EntryPoints own = { startServing, stationInit, validate, associated, stationDeinit, receive };
+    static const SoftApCipherHooks hooks = { cipherReceive, cipherAdmitsPlain, cipherTransmit };
     entryPoints = &own;
+    setSoftApCipherHooks(&hooks);
   }
 
 }  // namespace WifiSecurity::Esp8266

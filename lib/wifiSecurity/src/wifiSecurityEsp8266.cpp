@@ -25,6 +25,7 @@
 #include "wifiSecurityRandom.hpp"
 #include "wifiSecuritySae.hpp"
 #include "wifiSecuritySaeAuth.hpp"
+#include "wifiSecuritySoftApHooks.hpp"
 #include "wifiSecuritySupplicant.hpp"
 
 extern "C" {
@@ -65,6 +66,7 @@ uint32_t __real_sta_input(void* vif, void* m, int rssi, int nf);
 int __real_ieee80211_send_mgmt(void* vif, int subtype, uint32_t argument);
 void* __real_ieee80211_getmgtframe(uint8_t** body, int headroom, int length);
 int __real_ppTxPkt(void* m);
+uint32_t __real_hostap_input(void* vif, void* m, int rssi, int nf);
 // NOLINTEND(bugprone-reserved-identifier)
 void ppRecycleRxPkt(void* m);
 int ppRegisterTxCallback(void* callback, int id);
@@ -192,6 +194,9 @@ namespace WifiSecurity::Esp8266 {
     constexpr uint32_t txControlHardwareEncrypt = 0x40U;   // word 0
     constexpr uint32_t txControlKeyMask = 0xfffU;           // word 3: key and cipher
     constexpr uint32_t txControlNoKey = 0x80U;
+    constexpr uint32_t apTxCallbackId = 7U;                // ESP-NOW's, which this firmware does not link
+    constexpr size_t apTxSlots = 8U;
+    constexpr size_t ccmpMicLength = 8U;
 
     constexpr size_t frameSlack = 32U;            // extra room in every management frame
     constexpr uint32_t blobTimerHoldMs = 2500U;   // the SDK's auth timer while SAE runs
@@ -597,6 +602,16 @@ namespace WifiSecurity::Esp8266 {
 
     void managementCryptoToSoftware() {
       if(link.decision.pmf) { *cryptoConfStation = *cryptoConfStation & ~cryptoConfManagementByHardware; }
+    }
+
+    // The access point's: with these bits the hardware takes protected frames itself and, holding
+    // no key for them (ApCipher has the keys), hands on their headers with stale bodies.
+    volatile uint32_t* const cryptoConfAccessPoint = reinterpret_cast<volatile uint32_t*>(0x3ff20804U);
+    constexpr uint32_t cryptoConfDataByHardware = 0x10000U;
+
+    void accessPointCryptoToSoftware() {
+      constexpr uint32_t byHardware = cryptoConfDataByHardware | cryptoConfManagementByHardware;
+      if((*cryptoConfAccessPoint & byHardware) != 0U) { *cryptoConfAccessPoint = *cryptoConfAccessPoint & ~byHardware; }
     }
 
     bool installPairwise(void* /*context*/, const uint8_t tk[16]) {
@@ -1220,6 +1235,77 @@ namespace WifiSecurity::Esp8266 {
       control[3] = (control[3] & ~txControlKeyMask) | txControlNoKey;
     }
 
+    // --- The soft access point's CCMP ---------------------------------------------------------
+
+    const SoftApCipherHooks* softApCipher = nullptr;
+    bool apTxCallbackRegistered = false;
+
+    // An access point data frame encrypted into a copy with room for the MIC: the descriptor
+    // points at the copy until the frame has left, then back at the SDK's buffer.
+    struct ApTxCopy {
+      void* m;
+      uint8_t* copy;
+      uint32_t original;
+    };
+    ApTxCopy apTxCopies[apTxSlots] = {};
+
+    uint32_t* txDescriptor(void* m) { return *reinterpret_cast<uint32_t**>(static_cast<uint8_t*>(m) + 4); }
+
+    void releaseApTxCopy(ApTxCopy& slot) {
+      txDescriptor(slot.m)[1] = slot.original;
+      free(slot.copy);
+      slot = {};
+    }
+
+    void apTxDone(const void* m) {
+      for(ApTxCopy& slot : apTxCopies) {
+        if(slot.m == m) { releaseApTxCopy(slot); }
+      }
+    }
+
+    void setTxLength(void* m, size_t length, size_t newLength) {
+      uint32_t* const descriptor = txDescriptor(m);
+      descriptor[0] = (descriptor[0] & ~(0xfffU << 12)) | (static_cast<uint32_t>(newLength) << 12);
+      uint16_t* const bodyLength = reinterpret_cast<uint16_t*>(static_cast<uint8_t*>(m) + 0x16);
+      *bodyLength = static_cast<uint16_t>(*bodyLength + newLength - length);
+    }
+
+    // Encrypts an access point data frame the SDK marked for the hardware's CCMP. A frame that
+    // cannot be encrypted leaves as null data, never as plaintext.
+    void encryptAccessPointData(void* m) {
+      uint32_t* const descriptor = txDescriptor(m);
+      uint8_t* const frame = reinterpret_cast<uint8_t*>(descriptor[1]);
+      const size_t length = (descriptor[0] >> 12) & 0xfffU;
+      ApTxCopy* vacant = nullptr;
+      for(ApTxCopy& slot : apTxCopies) {
+        if(slot.m == m) {                         // its tx-done never came; the descriptor is the SDK's again
+          free(slot.copy);
+          slot = {};
+        }
+        if((slot.m == nullptr) && (vacant == nullptr)) { vacant = &slot; }
+      }
+      uint8_t* const copy = (apTxCallbackRegistered && (vacant != nullptr)) ? static_cast<uint8_t*>(malloc(length + ccmpMicLength)) : nullptr;
+      size_t newLength = 0U;
+      if(copy != nullptr) {
+        memcpy(copy, frame, length);
+        newLength = softApCipher->transmit(copy, length);
+      }
+      if(newLength == 0U) {
+        free(copy);
+        SECURITY_LOG("ap tx %02x%02x %u not encrypted\n", frame[0], frame[1], static_cast<unsigned>(length));
+        frame[0] = 0x48U;
+        frame[1] = static_cast<uint8_t>(frame[1] & ~static_cast<uint32_t>(flagProtected));
+        setTxLength(m, length, headerLength);
+      } else {
+        *vacant = { m, copy, descriptor[1] };
+        descriptor[1] = reinterpret_cast<uint32_t>(copy);
+        setTxLength(m, length, newLength);
+        uint32_t* const control = *reinterpret_cast<uint32_t**>(static_cast<uint8_t*>(m) + 0x24);
+        control[4] |= static_cast<uint32_t>(1U) << apTxCallbackId;
+      }
+      sendWithoutHardwareKey(m);
+    }
+
     // --- Transmit -------------------------------------------------------------------------
 
     void* ownFrames[4] = { nullptr, nullptr, nullptr, nullptr };
@@ -1290,6 +1376,12 @@ namespace WifiSecurity::Esp8266 {
   }  // namespace
 
   void configure(const Settings& newSettings) { settings = newSettings; }
+
+  void setSoftApCipherHooks(const SoftApCipherHooks* hooks) {
+    if(!apTxCallbackRegistered) { apTxCallbackRegistered = ppRegisterTxCallback(reinterpret_cast<void*>(apTxDone), static_cast<int>(apTxCallbackId)) == 0; }
+    accessPointCryptoToSoftware();
+    softApCipher = hooks;
+  }
 
   void onTransitionDisable(TransitionDisableHandler handler) { transitionHandler = handler; }
 
@@ -1396,10 +1488,39 @@ void* __wrap_ieee80211_getmgtframe(uint8_t** body, int headroom, int length) {
   return m;
 }
 
+// The access point's protected frames from its stations, decrypted here; and their plaintext
+// data, dropped once the station has its key.
+uint32_t __wrap_hostap_input(void* vifArg, void* m, int rssi, int nf) {
+  if((m == nullptr) || (softApCipher == nullptr)) { return __real_hostap_input(vifArg, m, rssi, nf); }
+  uint8_t* const frame = rxFrame(m);
+  const size_t received = rxLength(m);
+  if(received < headerLength + fcsLength) { return __real_hostap_input(vifArg, m, rssi, nf); }
+  const size_t length = received - fcsLength;
+  accessPointCryptoToSoftware();
+  bool pass = true;
+  if((frame[1] & flagProtected) != 0U) {
+    pass = softApCipher->receive(frame, length);
+  } else {
+    pass = softApCipher->admitsPlain(frame, length);
+  }
+  if(!pass) {
+    SECURITY_LOG("ap rx %02x%02x dropped\n", frame[0], frame[1]);
+    ppRecycleRxPkt(m);
+    return 0U;
+  }
+  return __real_hostap_input(vifArg, m, rssi, nf);
+}
+
 int __wrap_ppTxPkt(void* m) {
   uint32_t* const descriptor = *reinterpret_cast<uint32_t**>(static_cast<uint8_t*>(m) + 4);
   uint8_t* const frame = reinterpret_cast<uint8_t*>(descriptor[1]);
-  if((frame[0] & typeMask) != typeManagement) { return __real_ppTxPkt(m); }
+  if((frame[0] & typeMask) != typeManagement) {
+    const uint32_t* const control = *reinterpret_cast<uint32_t* const*>(static_cast<uint8_t*>(m) + 0x24);
+    if((softApCipher != nullptr) && ((frame[0] & typeMask) == typeData) && ((frame[1] & (flagFromDs | flagToDs)) == flagFromDs) && ((control[0] & txControlHardwareEncrypt) != 0U)) {
+      encryptAccessPointData(m);
+    }
+    return __real_ppTxPkt(m);
+  }
   const bool own = takeOwnFrame(m);
   const size_t length = (descriptor[0] >> 12) & 0xfffU;
   size_t newLength = length;
@@ -1433,11 +1554,7 @@ int __wrap_ppTxPkt(void* m) {
     newLength = headerLength;
     frame[0] = 0x48U;                            // null data without a body is dropped by the AP
   }
-  if(newLength != length) {
-    descriptor[0] = (descriptor[0] & ~(0xfffU << 12)) | (static_cast<uint32_t>(newLength) << 12);
-    uint16_t* const bodyLength = reinterpret_cast<uint16_t*>(static_cast<uint8_t*>(m) + 0x16);
-    *bodyLength = static_cast<uint16_t>(*bodyLength + newLength - length);
-  }
+  if(newLength != length) { setTxLength(m, length, newLength); }
   if(protectedHere) { sendWithoutHardwareKey(m); }
   const int result = __real_ppTxPkt(m);
   if(teardown) { endLink(); }
