@@ -369,7 +369,11 @@ namespace WifiSecurity::Esp8266 {
 
     void onAltStack(void (*fn)(void*), void* arg) {
       uint8_t* const top = reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(altStack + altStackSize) & ~static_cast<uintptr_t>(15U));
+#ifdef WIFISECURITY_DEBUG
+      const uint32_t startedUs = system_get_time();
+#endif
       wifiSecurityRunOnStack(fn, arg, top);
+      SECURITY_LOG("sae step %lu us\n", static_cast<unsigned long>(system_get_time() - startedUs));
     }
 
     // --- Configuration --------------------------------------------------------------------
