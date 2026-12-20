@@ -75,7 +75,6 @@ void system_station_got_ip_set(void* ip, void* mask, void* gateway);
 // cc.h renames the plain name to its own allocator by a macro, so it is bound by its symbol.
 void* sdkPbufAlloc(int layer, uint16_t length, int type) asm("pbuf_alloc");
 int ieee80211_output_pbuf(void* netif, void* p);
-int ieee80211_send_mgmt(void* vif, int subtype, uint32_t argument);
 // lwIP 2's cc.h renames these to its own functions too; the SDK's versions take its netif.
 void sdkNetifSetAddr(void* netif, const void* ip, const void* mask, const void* gateway) asm("netif_set_addr");
 void sdkNetifSetUp(void* netif) asm("netif_set_up");
@@ -537,9 +536,9 @@ namespace WifiSecurity::Esp8266 {
     void deauthenticate(uint16_t reason) {
       counters.lastDeauthReason = reason;
       if(vif() == nullptr) { return; }
-      // The deauthentication goes out through ieee80211_send_mgmt(), wrapped below like every
-      // caller's, and the SDK's station state follows it.
-      (void)ieee80211_send_mgmt(vif(), subtypeDeauth, reason);
+      // Straight to the SDK: the wrap passes a deauthentication through, and a call to the wrapped
+      // name from this file, which defines the wrap, is linked to a wrong address.
+      (void)__real_ieee80211_send_mgmt(vif(), subtypeDeauth, reason);
       ieee80211_sta_new_state(g_ic, 2, static_cast<int>((static_cast<uint32_t>(reason) << 8) | subtypeDeauth));
     }
 
