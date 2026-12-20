@@ -24,7 +24,6 @@ namespace WifiSecurity {
     using Eapol::replayLength;
 
     constexpr uint8_t eapolVersion = 2U;            // 802.1X-2004, hostapd's default
-    constexpr uint8_t akm = Ie::akmPsk;
 
     constexpr uint16_t reasonUnspecified = 1U;
     constexpr uint16_t reasonHandshakeTimeout = 15U;
@@ -32,7 +31,9 @@ namespace WifiSecurity {
 
     // GTK KDE: 0xdd, length, 00-0F-AC, type 1, key ID octet, reserved octet, the key.
     constexpr size_t gtkKdeLength = 8U + Authenticator::gtkLength;
-    constexpr size_t maxPlainKeyData = ((Authenticator::maxRsnLength + gtkKdeLength + 1U + 7U) / 8U) * 8U;
+    // IGTK KDE: 0xdd, length, 00-0F-AC, type 9, key ID (2), IPN (6), the key.
+    constexpr size_t igtkKdeLength = 14U + Authenticator::gtkLength;
+    constexpr size_t maxPlainKeyData = ((Authenticator::maxRsnLength + Authenticator::rsnxLength + gtkKdeLength + igtkKdeLength + 1U + 7U) / 8U) * 8U;
     constexpr size_t maxKeyData = maxPlainKeyData + 8U;
     constexpr size_t maxFrameLength = headerLength + keyHeaderLength + maxKeyData;
 
@@ -72,27 +73,43 @@ namespace WifiSecurity {
   void Authenticator::Station::wipe() {
     secureZero(&ptk, sizeof(ptk));
     secureZero(anonce, sizeof(anonce));
+    secureZero(pmk, sizeof(pmk));
   }
 
   Authenticator::Authenticator(const Callbacks& callbacks) :
     callbacks(callbacks) {}
 
-  bool Authenticator::begin(const uint8_t address[addressLength], const uint8_t key[pmkLength]) {
+  bool Authenticator::begin(const uint8_t address[addressLength], const Config& settings, const uint8_t* pskPmk) {
     end();
     if((callbacks.send == nullptr) || (callbacks.installPairwise == nullptr) || (callbacks.installGroup == nullptr) ||
        (callbacks.authorize == nullptr) || (callbacks.deauthenticate == nullptr) || (callbacks.random == nullptr)) {
       return false;
     }
+    const bool pmfOn = settings.pmf != Pmf::Disabled;
+    // SAE needs PMF (WPA3 2.2), and only transition mode may leave it optional.
+    if((!settings.psk && !settings.sae) || (settings.psk && (pskPmk == nullptr)) || (settings.sae && !pmfOn) || (settings.sae && !settings.psk && (settings.pmf != Pmf::Required)) ||
+       (settings.sae && (callbacks.saePmk == nullptr)) || (pmfOn && (callbacks.installIntegrityGroup == nullptr))) {
+      return false;
+    }
+    config = settings;
     Ie::RsnSelection selection;
     selection.groupCipher = Ie::cipherCcmp;
     selection.pairwiseCipher = Ie::cipherCcmp;
-    selection.akm = akm;
-    ownRsnLength = Ie::buildRsn(selection, ownRsn, sizeof(ownRsn));
-    if(ownRsnLength == 0U) { return false; }
+    selection.akm = settings.psk ? Ie::akmPsk : Ie::akmSae;
+    selection.secondAkm = (settings.psk && settings.sae) ? Ie::akmSae : 0U;
+    selection.capabilities = static_cast<uint16_t>((pmfOn ? Ie::capabilityMfpc : 0U) | ((settings.pmf == Pmf::Required) ? Ie::capabilityMfpr : 0U));
+    ownRsnLength = Ie::buildRsn(selection, ownElements, maxRsnLength);
+    ownRsnxLength = settings.sae ? Ie::buildRsnxH2e(ownElements + ownRsnLength, rsnxLength) : 0U;
+    if((ownRsnLength == 0U) || (settings.sae && (ownRsnxLength == 0U))) { return false; }
     memcpy(ownAddress, address, addressLength);
-    memcpy(pmk, key, pmkLength);
+    if(settings.psk) { memcpy(pmk, pskPmk, pmkLength); }
     callbacks.random(gtk, gtkLength);
-    if(!callbacks.installGroup(callbacks.context, groupKeyId, gtk)) {
+    bool installed = callbacks.installGroup(callbacks.context, groupKeyId, gtk);
+    if(installed && pmfOn) {
+      callbacks.random(igtk, gtkLength);
+      installed = callbacks.installIntegrityGroup(callbacks.context, integrityGroupKeyId, igtk);
+    }
+    if(!installed) {
       end();
       return false;
     }
@@ -103,6 +120,7 @@ namespace WifiSecurity {
   void Authenticator::end() {
     secureZero(pmk, sizeof(pmk));
     secureZero(gtk, sizeof(gtk));
+    secureZero(igtk, sizeof(igtk));
     while(pending != nullptr) { unlink(*pending); }
     serving = false;
   }
@@ -115,11 +133,35 @@ namespace WifiSecurity {
     Ie::Rsn rsn;
     if(!Ie::parseRsn(element, elementLength, rsn)) { return false; }
     // An association request names exactly one pairwise suite and one AKM.
-    if((rsn.groupCipher != Ie::cipherCcmp) || (rsn.pairwise != Ie::suiteBit(Ie::cipherCcmp)) || (rsn.akms != Ie::suiteBit(akm))) { return false; }
-    if((rsn.capabilities & Ie::capabilityMfpr) != 0U) { return false; }
+    const bool psk = config.psk && (rsn.akms == Ie::suiteBit(Ie::akmPsk));
+    const bool sae = config.sae && (rsn.akms == Ie::suiteBit(Ie::akmSae));
+    if((rsn.groupCipher != Ie::cipherCcmp) || (rsn.pairwise != Ie::suiteBit(Ie::cipherCcmp)) || (!psk && !sae)) { return false; }
+    // Protection: what one side requires the other must support (12.6.3), and SAE has it always.
+    const bool capable = (rsn.capabilities & Ie::capabilityMfpc) != 0U;
+    const bool required = (rsn.capabilities & Ie::capabilityMfpr) != 0U;
+    const bool pmfOn = config.pmf != Pmf::Disabled;
+    if((required && !pmfOn) || ((config.pmf == Pmf::Required) && !capable) || (sae && !capable)) { return false; }
+    const bool pmf = pmfOn && capable;
+    if(pmf && (rsn.groupMgmtCipher != Ie::cipherBipCmac128)) { return false; }
+    const uint8_t* key = pmk;
+    if(sae && !saeKey(station, rsn.pmkids, rsn.pmkidCount, &key)) { return false; }
+    memcpy(station.pmk, key, pmkLength);
+    station.stationAkm = sae ? Ie::akmSae : Ie::akmPsk;
+    station.pmf = pmf;
     elementDigest(element, elementLength, station.elementDigest);
     station.state = Station::State::Admitted;
     return true;
+  }
+
+  // The PMK of the station's accepted SAE exchange; a PMKID the station names must be its.
+  bool Authenticator::saeKey(const Station& station, const uint8_t* pmkids, uint16_t pmkidCount, const uint8_t** key) const {
+    const uint8_t* pmkid = nullptr;
+    if(!callbacks.saePmk(callbacks.context, station, key, &pmkid)) { return false; }
+    bool named = pmkidCount == 0U;
+    for(uint16_t i = 0U; i < pmkidCount; i++) {
+      if(memcmp(pmkids + static_cast<size_t>(i) * Ie::pmkidLength, pmkid, Ie::pmkidLength) == 0) { named = true; }
+    }
+    return named;
   }
 
   bool Authenticator::start(Station& station, uint32_t nowMs) {
@@ -151,7 +193,7 @@ namespace WifiSecurity {
     if(rsc != nullptr) { memcpy(key + offRsc, rsc, 6U); }
     putBe16(key + offDataLength, static_cast<uint16_t>(keyDataLength));
     if(keyDataLength > 0U) { memcpy(key + keyHeaderLength, keyData, keyDataLength); }
-    if(withMic) { Eapol::writeMic(akm, station.ptk.kck, frame, length); }
+    if(withMic) { Eapol::writeMic(station.stationAkm, station.ptk.kck, frame, length); }
     station.attempts++;
     const bool sent = callbacks.send(callbacks.context, station, frame, length);
     secureZero(frame, length);
@@ -159,16 +201,16 @@ namespace WifiSecurity {
   }
 
   bool Authenticator::sendMessage1(Station& station) {
-    const uint16_t info = static_cast<uint16_t>(Eapol::descriptorVersion(akm) | Eapol::infoPairwise | Eapol::infoAck);
+    const uint16_t info = static_cast<uint16_t>(Eapol::descriptorVersion(station.stationAkm) | Eapol::infoPairwise | Eapol::infoAck);
     return sendKey(station, info, nullptr, nullptr, 0U, false);
   }
 
   bool Authenticator::sendMessage3(Station& station) {
-    // Key data: the own RSN element, the GTK KDE, then 0xdd and zeros up to a multiple of 8.
+    // Key data: the own RSN element and RSNXE as beacons carry them, the GTK KDE, with PMF the
+    // IGTK KDE, then 0xdd and zeros up to a multiple of 8.
     uint8_t plain[maxPlainKeyData] = { 0U };
-    size_t length = 0U;
-    memcpy(plain, ownRsn, ownRsnLength);
-    length += ownRsnLength;
+    size_t length = beaconElementsLength();
+    memcpy(plain, ownElements, length);
     uint8_t* const kde = plain + length;
     kde[0] = Ie::elementVendor;
     kde[1] = static_cast<uint8_t>(gtkKdeLength - 2U);
@@ -180,6 +222,20 @@ namespace WifiSecurity {
     kde[7] = 0U;
     memcpy(kde + 8, gtk, gtkLength);
     length += gtkKdeLength;
+    if(station.pmf) {
+      uint8_t* const integrity = plain + length;
+      integrity[0] = Ie::elementVendor;
+      integrity[1] = static_cast<uint8_t>(igtkKdeLength - 2U);
+      integrity[2] = 0x00U;
+      integrity[3] = 0x0fU;
+      integrity[4] = 0xacU;
+      integrity[5] = 9U;
+      integrity[6] = static_cast<uint8_t>(integrityGroupKeyId & 0xffU);
+      integrity[7] = static_cast<uint8_t>(integrityGroupKeyId >> 8);
+      if(callbacks.integrityGroupSequence != nullptr) { callbacks.integrityGroupSequence(callbacks.context, integrity + 8); }
+      memcpy(integrity + 14, igtk, gtkLength);
+      length += igtkKdeLength;
+    }
     if((length % 8U) != 0U) {
       plain[length] = Ie::elementVendor;
       length = ((length / 8U) + 1U) * 8U;
@@ -191,7 +247,7 @@ namespace WifiSecurity {
 
     uint8_t rsc[6] = { 0U };
     if(callbacks.groupSequence != nullptr) { callbacks.groupSequence(callbacks.context, rsc); }
-    const uint16_t info = static_cast<uint16_t>(Eapol::descriptorVersion(akm) | Eapol::infoPairwise | Eapol::infoInstall | Eapol::infoAck | Eapol::infoMic |
+    const uint16_t info = static_cast<uint16_t>(Eapol::descriptorVersion(station.stationAkm) | Eapol::infoPairwise | Eapol::infoInstall | Eapol::infoAck | Eapol::infoMic |
                                                 Eapol::infoSecure | Eapol::infoEncrypted);
     const bool sent = sendKey(station, info, rsc, wrapped, length + 8U, true);
     secureZero(wrapped, sizeof(wrapped));
@@ -210,7 +266,7 @@ namespace WifiSecurity {
 
     const uint16_t info = be16(key + offInfo);
     constexpr uint32_t forbidden = Eapol::infoAck | Eapol::infoInstall | Eapol::infoRequest | Eapol::infoError | Eapol::infoSmk | Eapol::infoIndexMask;
-    if(((info & Eapol::infoVersionMask) != Eapol::descriptorVersion(akm)) || ((info & forbidden) != 0U)) { return Outcome::Ignored; }
+    if(((info & Eapol::infoVersionMask) != Eapol::descriptorVersion(station.stationAkm)) || ((info & forbidden) != 0U)) { return Outcome::Ignored; }
     if(((info & Eapol::infoPairwise) == 0U) || ((info & Eapol::infoMic) == 0U)) { return Outcome::Ignored; }
     // Only an answer to a frame of the message in flight counts.
     const uint64_t counter = be64(key + offReplay);
@@ -227,8 +283,8 @@ namespace WifiSecurity {
   Authenticator::Outcome Authenticator::processMessage2(Station& station, uint8_t* frame, size_t frameLength, uint32_t nowMs) {
     const uint8_t* const key = frame + headerLength;
     Eapol::Ptk ptk;
-    Eapol::derivePtk(akm, pmk, ownAddress, station.stationAddress, station.anonce, key + offNonce, ptk);
-    const bool micOk = Eapol::micMatches(akm, ptk.kck, frame, frameLength);
+    Eapol::derivePtk(station.stationAkm, station.pmk, ownAddress, station.stationAddress, station.anonce, key + offNonce, ptk);
+    const bool micOk = Eapol::micMatches(station.stationAkm, ptk.kck, frame, frameLength);
     if(!micOk) {
       // A wrong password looks the same: the station gets no answer and times out.
       secureZero(&ptk, sizeof(ptk));
@@ -255,7 +311,7 @@ namespace WifiSecurity {
   }
 
   Authenticator::Outcome Authenticator::processMessage4(Station& station, uint8_t* frame, size_t frameLength) {
-    if(!Eapol::micMatches(akm, station.ptk.kck, frame, frameLength)) { return Outcome::Ignored; }
+    if(!Eapol::micMatches(station.stationAkm, station.ptk.kck, frame, frameLength)) { return Outcome::Ignored; }
     // The key goes in once; nothing after this message reaches the station's state again.
     if(!callbacks.installPairwise(callbacks.context, station, station.ptk.tk)) { return fail(station, reasonUnspecified); }
     station.wipe();

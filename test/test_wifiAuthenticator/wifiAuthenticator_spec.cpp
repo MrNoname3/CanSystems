@@ -36,6 +36,12 @@ namespace {
     int deauths = 0;
     uint16_t reason = 0U;
     bool failGroupInstall = false;
+    int integrityInstalls = 0;
+    uint16_t integrityKeyId = 0U;
+    Bytes igtk;
+    bool saeAccepted = true;                        // what saePmk() answers
+    uint8_t saePmk[32] = { 0U };
+    uint8_t saePmkid[16] = { 0U };
   };
   ApRecord ap;
 
@@ -60,6 +66,21 @@ namespace {
     const uint8_t value[6] = { 0x2a, 0x01, 0, 0, 0, 0 };
     memcpy(rsc, value, 6U);
   }
+  bool apIntegrity(void*, uint16_t keyId, const uint8_t igtk[16]) {
+    ap.integrityInstalls++;
+    ap.integrityKeyId = keyId;
+    ap.igtk.assign(igtk, igtk + 16);
+    return true;
+  }
+  void apIntegritySequence(void*, uint8_t ipn[6]) {
+    const uint8_t value[6] = { 0x07, 0, 0, 0, 0, 0 };
+    memcpy(ipn, value, 6U);
+  }
+  bool apSaePmk(void*, const Authenticator::Station&, const uint8_t** pmk, const uint8_t** pmkid) {
+    *pmk = ap.saePmk;
+    *pmkid = ap.saePmkid;
+    return ap.saeAccepted;
+  }
   void apAuthorize(void*, const Authenticator::Station&) {
     ap.authorizations++;
   }
@@ -78,6 +99,9 @@ namespace {
     c.installPairwise = apPairwise;
     c.installGroup = apGroup;
     c.groupSequence = apSequence;
+    c.installIntegrityGroup = apIntegrity;
+    c.integrityGroupSequence = apIntegritySequence;
+    c.saePmk = apSaePmk;
     c.authorize = apAuthorize;
     c.deauthenticate = apDeauth;
     c.random = apRandom;
@@ -92,6 +116,9 @@ namespace {
     Bytes gtk;
     uint8_t gtkId = 0U;
     Bytes rsc;
+    Bytes igtk;
+    uint16_t igtkId = 0U;
+    Bytes ipn;
     int completions = 0;
     int deauths = 0;
   };
@@ -112,6 +139,12 @@ namespace {
     sta.rsc.assign(rsc, rsc + 6);
     return true;
   }
+  bool staIntegrity(void*, uint16_t keyId, const uint8_t ipn[6], const uint8_t igtk[16]) {
+    sta.igtk.assign(igtk, igtk + 16);
+    sta.igtkId = keyId;
+    sta.ipn.assign(ipn, ipn + 6);
+    return true;
+  }
   void staCompleted(void*) {
     sta.completions++;
   }
@@ -128,6 +161,7 @@ namespace {
     c.send = staSend;
     c.installPairwise = staPairwise;
     c.installGroup = staGroup;
+    c.installIntegrityGroup = staIntegrity;
     c.completed = staCompleted;
     c.deauthenticate = staDeauth;
     c.random = staRandom;
@@ -135,11 +169,12 @@ namespace {
   }
 
   // --- The two ends ------------------------------------------------------------------------
-  Bytes rsnElement(uint8_t pairwise = Ie::cipherCcmp, uint8_t akm = Ie::akmPsk, uint16_t capabilities = 0U) {
+  Bytes rsnElement(uint8_t pairwise = Ie::cipherCcmp, uint8_t akm = Ie::akmPsk, uint16_t capabilities = 0U, const uint8_t* pmkid = nullptr) {
     Ie::RsnSelection s;
     s.pairwiseCipher = pairwise;
     s.akm = akm;
     s.capabilities = capabilities;
+    s.pmkid = pmkid;
     uint8_t buf[64];
     return Bytes(buf, buf + Ie::buildRsn(s, buf, sizeof(buf)));
   }
@@ -149,6 +184,9 @@ namespace {
     uint8_t staPmk[32];
     Bytes assocRsn = rsnElement();                  // what the association request carried
     Bytes staRsn = rsnElement();                    // what message 2 carries
+    Authenticator::Config config;
+    uint8_t staAkm = Ie::akmPsk;
+    bool staPmf = false;
     Authenticator authenticator{ apCallbacks() };
     Authenticator::Station station{ staAddress, nullptr };
     Supplicant supplicant{ staCallbacks() };
@@ -160,16 +198,19 @@ namespace {
     }
 
     bool begin() {
-      if(!authenticator.begin(apAddress, apPmk)) { return false; }
+      if(!authenticator.begin(apAddress, config, apPmk)) { return false; }
       Supplicant::Association a;
       memcpy(a.ownAddress, staAddress, 6U);
       memcpy(a.apAddress, apAddress, 6U);
-      a.akm = Ie::akmPsk;
+      a.akm = staAkm;
+      a.pmf = staPmf;
       a.groupCipher = Ie::cipherCcmp;
       memcpy(a.pmk, staPmk, sizeof(a.pmk));
       a.ownRsn = staRsn.data();
       a.ownRsnLength = staRsn.size();
-      Supplicant::apElementsDigest(authenticator.rsnElement(), authenticator.rsnElementLength(), nullptr, 0U, a.apElements);
+      const size_t rsnxLength = authenticator.beaconElementsLength() - authenticator.rsnElementLength();
+      const uint8_t* const rsnx = (rsnxLength > 0U) ? authenticator.beaconElements() + authenticator.rsnElementLength() : nullptr;
+      Supplicant::apElementsDigest(authenticator.rsnElement(), authenticator.rsnElementLength(), rsnx, rsnxLength, a.apElements);
       return supplicant.begin(a);
     }
 
@@ -301,7 +342,7 @@ bool test_message2_element_mismatch_fails() {
 }
 
 bool test_admit_refuses_other_suites() {
-  IT("admits only PSK with CCMP and no MFP requirement");
+  IT("admits a WPA2 access point only PSK with CCMP and no MFP requirement");
   fresh();
   Pair p;
   IS_TRUE(p.begin());
@@ -479,6 +520,151 @@ bool test_removed_station_is_not_retried() {
   END_IT
 }
 
+// A WPA3 transition access point and a station of the given AKM and protection, the SAE
+// station's PMK being the one its exchange left.
+void transition(Pair& p, uint8_t akm, uint16_t capabilities) {
+  p.config.psk = true;
+  p.config.sae = true;
+  p.config.pmf = Authenticator::Pmf::Capable;
+  p.staAkm = akm;
+  p.staPmf = (capabilities & Ie::capabilityMfpc) != 0U;
+  p.assocRsn = rsnElement(Ie::cipherCcmp, akm, capabilities);
+  p.staRsn = p.assocRsn;
+  if(akm == Ie::akmSae) {
+    memset(ap.saePmk, 0x3c, sizeof(ap.saePmk));
+    memset(p.staPmk, 0x3c, sizeof(p.staPmk));
+  }
+}
+
+bool test_transition_elements() {
+  IT("advertises PSK and SAE with MFP capable, followed by an RSNXE with hash-to-element");
+  fresh();
+  Pair p;
+  transition(p, Ie::akmSae, Ie::capabilityMfpc);
+  IS_TRUE(p.begin());
+  const Bytes expected = { 0x30, 0x18, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x04, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x04, 0x02, 0x00, 0x00, 0x0f, 0xac, 0x02, 0x00, 0x0f, 0xac, 0x08, 0x80, 0x00, 0xf4, 0x01, 0x20 };
+  IS_EQUAL(p.authenticator.beaconElementsLength(), expected.size());
+  IS_EQUAL(memcmp(p.authenticator.beaconElements(), expected.data(), expected.size()), 0);
+  IS_EQUAL(p.authenticator.rsnElementLength(), expected.size() - 3U);
+  IS_EQUAL(ap.integrityInstalls, 1);
+  IS_EQUAL(ap.integrityKeyId, 4U);
+  END_IT
+}
+
+bool test_sae_handshake_with_pmf() {
+  IT("completes SAE with the exchange's PMK and gives the station the IGTK with its IPN");
+  fresh();
+  Pair p;
+  transition(p, Ie::akmSae, Ie::capabilityMfpc);
+  memset(p.apPmk, 0x11, sizeof(p.apPmk));         // the PSK's PMK plays no part
+  IS_TRUE(p.begin());
+  IS_TRUE(p.associate());
+  IS_EQUAL(p.station.akm(), Ie::akmSae);
+  IS_TRUE(p.station.usesPmf());
+  p.pump();
+  IS_EQUAL(sta.completions, 1);
+  IS_EQUAL(ap.authorizations, 1);
+  IS_TRUE(ap.pairwiseTk == sta.tk);
+  IS_TRUE(sta.igtk == ap.igtk);
+  IS_EQUAL(sta.igtkId, 4U);
+  IS_EQUAL(sta.ipn[0], 0x07U);
+  IS_EQUAL(infoOf(ap.sent[0]) & 0x0007U, 0U);     // AKM-defined descriptor version
+  END_IT
+}
+
+bool test_psk_station_on_transition() {
+  IT("serves a PSK station on a transition access point, with PMF only when it is capable");
+  fresh();
+  Pair p;
+  transition(p, Ie::akmPsk, Ie::capabilityMfpc);
+  IS_TRUE(p.begin());
+  IS_TRUE(p.associate());
+  IS_TRUE(p.station.usesPmf());
+  p.pump();
+  IS_EQUAL(sta.completions, 1);
+  IS_TRUE(sta.igtk == ap.igtk);
+  fresh();
+  Pair q;
+  transition(q, Ie::akmPsk, 0U);
+  IS_TRUE(q.begin());
+  IS_TRUE(q.associate());
+  IS_FALSE(q.station.usesPmf());
+  q.pump();
+  IS_EQUAL(sta.completions, 1);
+  IS_TRUE(sta.igtk.empty());
+  END_IT
+}
+
+bool test_sae_admission() {
+  IT("admits SAE only with PMF, an accepted exchange and, when one is named, its PMKID");
+  fresh();
+  Pair p;
+  transition(p, Ie::akmSae, Ie::capabilityMfpc);
+  memset(ap.saePmkid, 0x77, sizeof(ap.saePmkid));
+  IS_TRUE(p.begin());
+  const Bytes noPmf = rsnElement(Ie::cipherCcmp, Ie::akmSae, 0U);
+  IS_FALSE(p.authenticator.admit(p.station, noPmf.data(), noPmf.size()));
+  uint8_t otherPmkid[16];
+  memset(otherPmkid, 0x78, sizeof(otherPmkid));
+  const Bytes wrongPmkid = rsnElement(Ie::cipherCcmp, Ie::akmSae, Ie::capabilityMfpc, otherPmkid);
+  IS_FALSE(p.authenticator.admit(p.station, wrongPmkid.data(), wrongPmkid.size()));
+  ap.saeAccepted = false;
+  const Bytes plain = rsnElement(Ie::cipherCcmp, Ie::akmSae, Ie::capabilityMfpc);
+  IS_FALSE(p.authenticator.admit(p.station, plain.data(), plain.size()));
+  ap.saeAccepted = true;
+  const Bytes rightPmkid = rsnElement(Ie::cipherCcmp, Ie::akmSae, Ie::capabilityMfpc, ap.saePmkid);
+  IS_TRUE(p.authenticator.admit(p.station, rightPmkid.data(), rightPmkid.size()));
+  END_IT
+}
+
+bool test_pmf_required() {
+  IT("refuses a station that cannot protect management frames when the access point requires it");
+  fresh();
+  Pair p;
+  p.config.pmf = Authenticator::Pmf::Required;
+  IS_TRUE(p.begin());
+  IS_EQUAL(p.authenticator.rsnElement()[20], 0xc0U);   // MFPC and MFPR
+  const Bytes unprotected = rsnElement(Ie::cipherCcmp, Ie::akmPsk, 0U);
+  IS_FALSE(p.authenticator.admit(p.station, unprotected.data(), unprotected.size()));
+  const Bytes capable = rsnElement(Ie::cipherCcmp, Ie::akmPsk, Ie::capabilityMfpc);
+  IS_TRUE(p.authenticator.admit(p.station, capable.data(), capable.size()));
+  IS_TRUE(p.station.usesPmf());
+  END_IT
+}
+
+bool test_configurations_refused() {
+  IT("refuses SAE without PMF, SAE alone with PMF optional, and missing callbacks");
+  fresh();
+  Authenticator::Config saeNoPmf;
+  saeNoPmf.sae = true;
+  Authenticator::Config saeAloneCapable;
+  saeAloneCapable.psk = false;
+  saeAloneCapable.sae = true;
+  saeAloneCapable.pmf = Authenticator::Pmf::Capable;
+  Authenticator::Config nothing;
+  nothing.psk = false;
+  uint8_t pmk[32] = { 0U };
+  Authenticator a{ apCallbacks() };
+  IS_FALSE(a.begin(apAddress, saeNoPmf, pmk));
+  IS_FALSE(a.begin(apAddress, saeAloneCapable, pmk));
+  IS_FALSE(a.begin(apAddress, nothing, pmk));
+  IS_FALSE(a.begin(apAddress, Authenticator::Config(), nullptr));
+  Authenticator::Callbacks noSae = apCallbacks();
+  noSae.saePmk = nullptr;
+  Authenticator b{ noSae };
+  Authenticator::Config transitionMode;
+  transitionMode.sae = true;
+  transitionMode.pmf = Authenticator::Pmf::Capable;
+  IS_FALSE(b.begin(apAddress, transitionMode, pmk));
+  Authenticator::Callbacks noIntegrity = apCallbacks();
+  noIntegrity.installIntegrityGroup = nullptr;
+  Authenticator c{ noIntegrity };
+  Authenticator::Config pskPmf;
+  pskPmf.pmf = Authenticator::Pmf::Capable;
+  IS_FALSE(c.begin(apAddress, pskPmf, pmk));
+  END_IT
+}
+
 bool test_begin_needs_the_group_key_in() {
   IT("refuses to serve when the group key cannot be installed");
   fresh();
@@ -503,5 +689,11 @@ int main() {
   test_only_counters_of_the_message_in_flight_count();
   test_removed_station_is_not_retried();
   test_begin_needs_the_group_key_in();
+  test_transition_elements();
+  test_sae_handshake_with_pmf();
+  test_psk_station_on_transition();
+  test_sae_admission();
+  test_pmf_required();
+  test_configurations_refused();
   FINISH
 }

@@ -125,7 +125,8 @@ namespace WifiSecurity::Ie {
   }
 
   size_t buildRsn(const RsnSelection& selection, uint8_t* out, size_t capacity) {
-    const size_t length = 2U + 2U + selectorLength + 2U + selectorLength + 2U + selectorLength + 2U + ((selection.pmkid != nullptr) ? (2U + pmkidLength) : 0U);
+    const size_t akmCount = (selection.secondAkm != 0U) ? 2U : 1U;
+    const size_t length = 2U + 2U + selectorLength + 2U + selectorLength + 2U + akmCount * selectorLength + 2U + ((selection.pmkid != nullptr) ? (2U + pmkidLength) : 0U);
     if(capacity < length) { return 0U; }
     uint8_t* p = out;
     *p++ = elementRsn;
@@ -135,8 +136,9 @@ namespace WifiSecurity::Ie {
     p = putSuite(p, selection.groupCipher);
     putLe16(p, 1U);
     p = putSuite(p + 2, selection.pairwiseCipher);
-    putLe16(p, 1U);
+    putLe16(p, static_cast<uint16_t>(akmCount));
     p = putSuite(p + 2, selection.akm);
+    if(selection.secondAkm != 0U) { p = putSuite(p, selection.secondAkm); }
     putLe16(p, selection.capabilities);
     p += 2;
     if(selection.pmkid != nullptr) {

@@ -6,13 +6,15 @@
 #include "wifiSecurityEapol.hpp"
 
 /// @brief The access point side of the RSN 4-way handshake (IEEE 802.11-2020 12.7.6) for
-/// WPA2-Personal: PSK (00-0F-AC:2) with CCMP-128 as pairwise and group cipher, without
-/// management frame protection. It follows the checks of hostap's ap/wpa_auth.c: a fresh ANonce
-/// for each handshake, a replay counter that grows with every frame sent and accepts only
-/// answers to frames of the current message, the station's RSN element in message 2 equal byte
-/// for byte to its association request's, the pairwise key installed once, after message 4, and
-/// the station's data let through only then. Message 3 carries the group key, drawn once by
-/// begin(), with its transmit sequence counter.
+/// WPA2-Personal (PSK, 00-0F-AC:2) and WPA3-Personal (SAE, 00-0F-AC:8, hash-to-element), alone
+/// or together as WPA3 transition mode, with CCMP-128 as pairwise and group cipher and management
+/// frame protection (BIP-CMAC-128) as configured; SAE always comes with it. It follows the checks
+/// of hostap's ap/wpa_auth.c: a fresh ANonce for each handshake, a replay counter that grows with
+/// every frame sent and accepts only answers to frames of the current message, the station's RSN
+/// element in message 2 equal byte for byte to its association request's, the pairwise key
+/// installed once, after message 4, and the station's data let through only then. Message 3
+/// carries the group key and, with PMF, the integrity group key, both drawn once by begin(),
+/// with their sequence counters.
 namespace WifiSecurity {
 
   class Authenticator final {
@@ -21,9 +23,23 @@ namespace WifiSecurity {
     static constexpr size_t pmkLength = Eapol::pmkLength;
     static constexpr size_t gtkLength = 16U;
     static constexpr uint8_t groupKeyId = 1U;
+    static constexpr uint16_t integrityGroupKeyId = 4U;
     static constexpr uint8_t maxAttempts = 4U;      ///< frames of one message before giving up
     static constexpr uint32_t retryMs = 1000U;      ///< between two frames of one message
-    static constexpr size_t maxRsnLength = 22U;     ///< the own RSN element
+    static constexpr size_t maxRsnLength = 26U;     ///< the own RSN element
+    static constexpr size_t rsnxLength = 3U;
+
+    enum class Pmf : uint8_t {
+      Disabled,
+      Capable,
+      Required,
+    };
+
+    struct Config {
+      bool psk = true;                              ///< offer WPA2-PSK
+      bool sae = false;                             ///< offer SAE with hash-to-element
+      Pmf pmf = Pmf::Disabled;                      ///< with SAE at least Capable
+    };
 
     class Station;
 
@@ -40,6 +56,12 @@ namespace WifiSecurity {
       /// Reads the group key's transmit sequence counter (6 octets, low first); without this
       /// callback stations are told zero.
       void (*groupSequence)(void* context, uint8_t rsc[6]) = nullptr;
+      /// Installs the integrity group key (BIP-CMAC-128); needed with PMF.
+      bool (*installIntegrityGroup)(void* context, uint16_t keyId, const uint8_t igtk[gtkLength]) = nullptr;
+      /// Reads the integrity group key's packet number, as groupSequence() does.
+      void (*integrityGroupSequence)(void* context, uint8_t ipn[6]) = nullptr;
+      /// The PMK and PMKID of the station's accepted SAE exchange, or false; needed with SAE.
+      bool (*saePmk)(void* context, const Station& station, const uint8_t** pmk, const uint8_t** pmkid) = nullptr;
       /// The handshake finished and the station's data may pass.
       void (*authorize)(void* context, const Station& station) = nullptr;
       /// The station failed and is to be sent away with this reason.
@@ -58,6 +80,9 @@ namespace WifiSecurity {
       [[nodiscard]] const uint8_t* address() const { return stationAddress; }
       [[nodiscard]] void* handle() const { return userHandle; }
       [[nodiscard]] bool isAuthorized() const { return state == State::Completed; }
+      [[nodiscard]] uint8_t akm() const { return stationAkm; }
+      /// @brief Whether management frames to and from the station are protected.
+      [[nodiscard]] bool usesPmf() const { return pmf; }
 
       Station(const Station&) = delete;
       Station& operator=(const Station&) = delete;
@@ -87,6 +112,9 @@ namespace WifiSecurity {
       uint64_t window = 0U;                         ///< first counter of the current message
       uint32_t deadline = 0U;
       uint8_t elementDigest[32] = { 0U };           ///< of the association request's RSN element
+      uint8_t stationAkm = 0U;
+      bool pmf = false;
+      uint8_t pmk[pmkLength] = { 0U };
       uint8_t anonce[Eapol::nonceLength] = { 0U };
       Eapol::Ptk ptk = {};
     };
@@ -101,20 +129,35 @@ namespace WifiSecurity {
     explicit Authenticator(const Callbacks& callbacks);
     ~Authenticator() { end(); }
 
-    /// @brief Starts serving: builds the own RSN element, draws the group key and installs it.
-    /// @return false when a callback is missing or the group key does not go in.
-    bool begin(const uint8_t address[addressLength], const uint8_t key[pmkLength]);
+    /// @brief Starts serving: builds the own RSN element and RSNXE, draws the group keys and
+    /// installs them.
+    /// @param pskPmk The PSK's PMK; may be nullptr without PSK.
+    /// @return false for a configuration that is not allowed, a missing callback, or a group key
+    /// that does not go in.
+    bool begin(const uint8_t address[addressLength], const Config& settings, const uint8_t* pskPmk);
+
+    /// @brief begin() for WPA2-PSK without PMF.
+    bool begin(const uint8_t address[addressLength], const uint8_t key[pmkLength]) { return begin(address, Config(), key); }
 
     /// @brief Stops serving and wipes every key. The stations are forgotten, not deauthenticated.
     void end();
 
     /// @brief The RSN element (header included) beacons and message 3 carry.
-    [[nodiscard]] const uint8_t* rsnElement() const { return ownRsn; }
+    [[nodiscard]] const uint8_t* rsnElement() const { return ownElements; }
     [[nodiscard]] size_t rsnElementLength() const { return ownRsnLength; }
 
-    /// @brief Checks the RSN element (header included) of a station's association request.
-    /// @return false when it asks for anything but PSK with CCMP, or requires MFP.
+    /// @brief What beacons carry: the RSN element, followed by the RSNXE with SAE.
+    [[nodiscard]] const uint8_t* beaconElements() const { return ownElements; }
+    [[nodiscard]] size_t beaconElementsLength() const { return ownRsnLength + ownRsnxLength; }
+
+    /// @brief Checks the RSN element (header included) of a station's association request and
+    /// picks the station's PMK.
+    /// @return false when it asks for a cipher or AKM not offered, for a protection the other side
+    /// does not support, for SAE without PMF or without an accepted exchange, or names a PMKID
+    /// other than that exchange's.
     bool admit(Station& station, const uint8_t* element, size_t length) const;
+
+    [[nodiscard]] const Config& configuration() const { return config; }
 
     /// @brief Starts the handshake of an admitted station: sends message 1.
     bool start(Station& station, uint32_t nowMs);
@@ -135,6 +178,7 @@ namespace WifiSecurity {
     Authenticator& operator=(Authenticator&&) = delete;
 
   private:
+    bool saeKey(const Station& station, const uint8_t* pmkids, uint16_t pmkidCount, const uint8_t** key) const;
     bool sendMessage1(Station& station);
     bool sendMessage3(Station& station);
     bool sendKey(Station& station, uint16_t info, const uint8_t* rsc, const uint8_t* keyData, size_t keyDataLength, bool withMic) const;
@@ -149,8 +193,11 @@ namespace WifiSecurity {
     uint8_t ownAddress[addressLength] = { 0U };
     uint8_t pmk[pmkLength] = { 0U };
     uint8_t gtk[gtkLength] = { 0U };
-    uint8_t ownRsn[maxRsnLength] = { 0U };
+    uint8_t igtk[gtkLength] = { 0U };
+    Config config;
+    uint8_t ownElements[maxRsnLength + rsnxLength] = { 0U };   ///< RSN element, then RSNXE
     size_t ownRsnLength = 0U;
+    size_t ownRsnxLength = 0U;
     Station* pending = nullptr;
   };
 

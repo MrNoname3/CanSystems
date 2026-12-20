@@ -67,6 +67,7 @@ namespace WifiSecurity::Ie {
     uint8_t groupCipher = cipherCcmp;
     uint8_t pairwiseCipher = cipherCcmp;
     uint8_t akm = akmPsk;
+    uint8_t secondAkm = 0U;                       ///< another AKM after `akm`, or 0
     uint16_t capabilities = 0U;
     const uint8_t* pmkid = nullptr;               ///< one PMKID, or nullptr
   };
