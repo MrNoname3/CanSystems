@@ -11,7 +11,6 @@ namespace WifiSecurity {
     constexpr uint16_t seqCommit = 1U;
     constexpr uint16_t seqConfirm = 2U;
     constexpr uint8_t elementExtension = 255U;
-    constexpr uint8_t extRejectedGroups = 92U;
     constexpr uint8_t extTokenContainer = 93U;
     constexpr uint16_t statusUnspecified = 1U;
 
@@ -22,27 +21,6 @@ namespace WifiSecurity {
     void putLe16(uint8_t* p, uint16_t value) {
       p[0] = static_cast<uint8_t>(value & 0xffU);
       p[1] = static_cast<uint8_t>(value >> 8);
-    }
-
-    // Finds the Rejected Groups element among the elements after the commit's own fields.
-    // @return false for a malformed element list, or for a list that names group 19: that one
-    //   is the station's own offer, so it could only be a downgrade (hostap).
-    bool findRejectedGroups(const uint8_t* p, const uint8_t* end, const uint8_t** salt, size_t* saltLength) {
-      while(end - p >= 2) {
-        const size_t elementLength = p[1];
-        if(static_cast<size_t>(end - p) < 2U + elementLength) { return false; }
-        if((p[0] == elementExtension) && (elementLength >= 1U) && (p[2] == extRejectedGroups)) {
-          const size_t listLength = elementLength - 1U;
-          if((listLength == 0U) || ((listLength % 2U) != 0U)) { return false; }
-          for(size_t i = 0U; i < listLength; i += 2U) {
-            if(le16(p + 3 + i) == Sae::group19) { return false; }
-          }
-          *salt = p + 3;
-          *saltLength = listLength;
-        }
-        p += 2U + elementLength;
-      }
-      return true;
     }
 
   }  // namespace
@@ -139,7 +117,7 @@ namespace WifiSecurity {
     // With hash-to-element, a Rejected Groups element salts the keyseed.
     const uint8_t* salt = nullptr;
     size_t saltLength = 0U;
-    if(h2e && !findRejectedGroups(element + Sae::elementLength, data + length, &salt, &saltLength)) { return fail(statusUnspecified); }
+    if(h2e && !Sae::findRejectedGroups(element + Sae::elementLength, data + length, &salt, &saltLength)) { return fail(statusUnspecified); }
     // A reflected commit, a bad scalar or an element off the curve is silently discarded
     // (12.4.5, processing a peer's commit); the retransmission timer then runs on.
     if(!exchange.processPeerCommit(scalar, element, salt, saltLength)) { return Outcome::Ignored; }

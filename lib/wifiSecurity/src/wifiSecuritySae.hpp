@@ -73,6 +73,11 @@ namespace WifiSecurity::Sae {
   /// @brief Hash-to-element PWE from PT and the two MAC addresses.
   bool derivePweFromPt(const uint8_t pt[pointLength], const uint8_t addr1[6], const uint8_t addr2[6], uint8_t pwe[pointLength]);
 
+  /// @brief Finds the Rejected Groups element among the elements after a commit's own fields.
+  /// @return false for a malformed element list, or for a list that names group 19: that is the
+  /// group in use, so the list could only be a downgrade (hostap).
+  bool findRejectedGroups(const uint8_t* elements, const uint8_t* end, const uint8_t** salt, size_t* saltLength);
+
   /// @brief The cryptographic state of one SAE exchange.
   class Exchange final {
   public:

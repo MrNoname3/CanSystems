@@ -596,6 +596,27 @@ namespace WifiSecurity::Sae {
 
   // --- Hash to element ---------------------------------------------------------------------
 
+  bool findRejectedGroups(const uint8_t* elements, const uint8_t* end, const uint8_t** salt, size_t* saltLength) {
+    constexpr uint8_t elementExtension = 255U;
+    constexpr uint8_t extRejectedGroups = 92U;
+    const uint8_t* p = elements;
+    while(end - p >= 2) {
+      const size_t size = p[1];
+      if(static_cast<size_t>(end - p) < 2U + size) { return false; }
+      if((p[0] == elementExtension) && (size >= 1U) && (p[2] == extRejectedGroups)) {
+        const size_t listLength = size - 1U;
+        if((listLength == 0U) || ((listLength % 2U) != 0U)) { return false; }
+        for(size_t i = 0U; i < listLength; i += 2U) {
+          if(static_cast<uint16_t>(p[3 + i] | (static_cast<uint32_t>(p[4 + i]) << 8U)) == group19) { return false; }
+        }
+        *salt = p + 3;
+        *saltLength = listLength;
+      }
+      p += 2U + size;
+    }
+    return true;
+  }
+
   bool derivePt(const uint8_t* ssid, size_t ssidLength, const uint8_t* password, size_t passwordLength, const uint8_t* identifier, size_t identifierLength, uint8_t pt[pointLength]) {
     if((ssidLength == 0U) || (passwordLength == 0U)) { return false; }
     const Field f;

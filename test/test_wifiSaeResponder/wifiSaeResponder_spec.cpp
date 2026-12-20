@@ -1,0 +1,315 @@
+#include <cstring>
+#include <vector>
+
+#include "BDDTest.h"
+#include "wifiSecurityCrypto.hpp"
+#include "wifiSecuritySae.hpp"
+#include "wifiSecuritySaeAuth.hpp"
+#include "wifiSecuritySaeResponder.hpp"
+
+// The station side is the library's own SaeAuth, whose frames test_wifiSaeAuth checks against
+// the IEEE 802.11 vectors.
+
+namespace {
+
+  using WifiSecurity::SaeAuth;
+  using WifiSecurity::SaeResponder;
+  namespace Sae = WifiSecurity::Sae;
+  namespace Crypto = WifiSecurity::Crypto;
+  using Bytes = std::vector<uint8_t>;
+
+  const uint8_t apAddress[6] = { 0x42, 0xf5, 0x20, 0x33, 0x76, 0x00 };
+  const uint8_t stationA[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0a };
+  const uint8_t stationB[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0b };
+  const uint8_t stationC[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0c };
+  const char* const ssid = "wsbench";
+  const char* const password = "correct horse battery";
+
+  uint32_t counter = 0U;
+  void random(uint8_t* out, size_t length) {
+    for(size_t i = 0U; i < length; i += Crypto::sha256Length) {
+      uint8_t block[Crypto::sha256Length];
+      counter++;
+      const Crypto::Chunk chunk = { reinterpret_cast<const uint8_t*>(&counter), sizeof(counter) };
+      Crypto::sha256(&chunk, 1U, block);
+      memcpy(out + i, block, ((length - i) < sizeof(block)) ? (length - i) : sizeof(block));
+    }
+  }
+
+  struct Sent {
+    uint8_t peer[6] = { 0U };
+    Bytes body;
+  };
+  std::vector<Sent> fromAp;
+  std::vector<Bytes> fromStation;
+
+  bool apSend(void* /*context*/, const uint8_t peer[6], const uint8_t* body, size_t length) {
+    Sent sent;
+    memcpy(sent.peer, peer, 6U);
+    sent.body.assign(body, body + length);
+    fromAp.push_back(sent);
+    return true;
+  }
+
+  bool stationSend(void* /*context*/, const uint8_t* body, size_t length) {
+    fromStation.emplace_back(body, body + length);
+    return true;
+  }
+
+  uint16_t le16(const Bytes& b, size_t at) { return static_cast<uint16_t>(b[at] | (b[at + 1U] << 8)); }
+
+  bool ptFor(const char* pass, uint8_t pt[Sae::pointLength]) {
+    return Sae::derivePt(reinterpret_cast<const uint8_t*>(ssid), strlen(ssid), reinterpret_cast<const uint8_t*>(pass), strlen(pass), nullptr, 0U, pt);
+  }
+
+  SaeResponder::Callbacks apCallbacks() {
+    SaeResponder::Callbacks callbacks;
+    callbacks.send = apSend;
+    callbacks.random = random;
+    return callbacks;
+  }
+
+  SaeAuth::Callbacks stationCallbacks() {
+    SaeAuth::Callbacks callbacks;
+    callbacks.send = stationSend;
+    callbacks.random = random;
+    return callbacks;
+  }
+
+  // A station of `address` with `pass` sends its first commit.
+  bool startStation(SaeAuth& station, const uint8_t address[6], const char* pass) {
+    uint8_t pt[Sae::pointLength];
+    uint8_t pwe[Sae::pointLength];
+    fromStation.clear();
+    return ptFor(pass, pt) && Sae::derivePweFromPt(pt, address, apAddress, pwe) && (station.start(pwe, true) == SaeAuth::Outcome::Sent);
+  }
+
+  bool beginAp(SaeResponder& ap) {
+    uint8_t pt[Sae::pointLength];
+    fromAp.clear();
+    return ptFor(password, pt) && ap.begin(apAddress, pt);
+  }
+
+  // Runs a whole exchange for a station; @return the responder's outcome for the station's confirm.
+  SaeResponder::Outcome exchange(SaeResponder& ap, SaeAuth& station, const uint8_t address[6], const char* pass, uint32_t nowMs) {
+    if(!startStation(station, address, pass)) { return SaeResponder::Outcome::Ignored; }
+    fromAp.clear();
+    if(ap.receive(address, fromStation[0].data(), fromStation[0].size(), nowMs) != SaeResponder::Outcome::Sent) { return SaeResponder::Outcome::Ignored; }
+    if(fromAp.size() != 2U) { return SaeResponder::Outcome::Ignored; }
+    fromStation.clear();
+    (void)station.receive(fromAp[0].body.data(), fromAp[0].body.size());
+    (void)station.receive(fromAp[1].body.data(), fromAp[1].body.size());
+    if(fromStation.size() != 1U) { return SaeResponder::Outcome::Ignored; }
+    return ap.receive(address, fromStation[0].data(), fromStation[0].size(), nowMs);
+  }
+
+}  // namespace
+
+bool test_exchange_accepted() {
+  IT("completes an exchange with a station: both hold the same PMK and PMKID");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  IS_TRUE(exchange(ap, station, stationA, password, 0U) == SaeResponder::Outcome::Accepted);
+  IS_TRUE(station.isAccepted());
+  const uint8_t* pmk = nullptr;
+  const uint8_t* pmkid = nullptr;
+  IS_TRUE(ap.pmkFor(stationA, &pmk, &pmkid));
+  IS_EQUAL(memcmp(pmk, station.pmk(), Sae::keyLength), 0);
+  IS_EQUAL(memcmp(pmkid, station.pmkid(), Sae::pmkidLength), 0);
+  IS_EQUAL(le16(fromAp[0].body, 4), SaeResponder::statusHashToElement);
+  IS_EQUAL(ap.openExchanges(), 0U);
+  END_IT
+}
+
+bool test_wrong_password() {
+  IT("gives a station with the wrong password no PMK: its confirm does not verify");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  IS_TRUE(exchange(ap, station, stationA, "wrong password", 0U) == SaeResponder::Outcome::Ignored);
+  const uint8_t* pmk = nullptr;
+  const uint8_t* pmkid = nullptr;
+  IS_FALSE(ap.pmkFor(stationA, &pmk, &pmkid));
+  END_IT
+}
+
+bool test_commit_filters() {
+  IT("ignores hunting-and-pecking and group addresses, and refuses another group with status 77");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  IS_TRUE(startStation(station, stationA, password));
+  Bytes commit = fromStation[0];
+  commit[4] = 0U;                                   // status 0: hunting-and-pecking
+  IS_TRUE(ap.receive(stationA, commit.data(), commit.size(), 0U) == SaeResponder::Outcome::Ignored);
+  const uint8_t group[6] = { 0x03, 0x00, 0x00, 0x00, 0x00, 0x0a };
+  IS_TRUE(ap.receive(group, fromStation[0].data(), fromStation[0].size(), 0U) == SaeResponder::Outcome::Ignored);
+  IS_EQUAL(fromAp.size(), 0U);
+  Bytes otherGroup = fromStation[0];
+  otherGroup[6] = 20U;
+  IS_TRUE(ap.receive(stationA, otherGroup.data(), otherGroup.size(), 0U) == SaeResponder::Outcome::Sent);
+  IS_EQUAL(fromAp.size(), 1U);
+  IS_EQUAL(le16(fromAp[0].body, 4), SaeResponder::statusUnsupportedGroup);
+  IS_EQUAL(ap.openExchanges(), 0U);
+  END_IT
+}
+
+bool test_anti_clogging() {
+  IT("asks for a token while another exchange is open, and takes the commit that echoes it");
+  SaeResponder ap(apCallbacks());
+  SaeAuth first(stationCallbacks());
+  SaeAuth second(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  IS_TRUE(startStation(first, stationA, password));
+  IS_TRUE(ap.receive(stationA, fromStation[0].data(), fromStation[0].size(), 0U) == SaeResponder::Outcome::Sent);
+  IS_EQUAL(ap.openExchanges(), 1U);
+  IS_TRUE(startStation(second, stationB, password));
+  fromAp.clear();
+  IS_TRUE(ap.receive(stationB, fromStation[0].data(), fromStation[0].size(), 2000U) == SaeResponder::Outcome::Sent);
+  IS_EQUAL(fromAp.size(), 1U);
+  IS_EQUAL(le16(fromAp[0].body, 4), SaeResponder::statusAntiClogging);
+  IS_EQUAL(ap.openExchanges(), 1U);
+  // A forged token is asked for again.
+  Bytes forged = fromAp[0].body;
+  forged[forged.size() - 1U] ^= 0x01U;
+  fromStation.clear();
+  IS_TRUE(second.receive(forged.data(), forged.size()) == SaeAuth::Outcome::Sent);
+  fromAp.clear();
+  IS_TRUE(ap.receive(stationB, fromStation[0].data(), fromStation[0].size(), 2000U) == SaeResponder::Outcome::Sent);
+  IS_EQUAL(le16(fromAp[0].body, 4), SaeResponder::statusAntiClogging);
+  // The real one is taken.
+  const Bytes request = fromAp[0].body;
+  fromStation.clear();
+  IS_TRUE(second.receive(request.data(), request.size()) == SaeAuth::Outcome::Sent);
+  fromAp.clear();
+  IS_TRUE(ap.receive(stationB, fromStation[0].data(), fromStation[0].size(), 2000U) == SaeResponder::Outcome::Sent);
+  IS_EQUAL(fromAp.size(), 2U);
+  IS_EQUAL(le16(fromAp[0].body, 4), SaeResponder::statusHashToElement);
+  IS_EQUAL(ap.openExchanges(), 2U);
+  END_IT
+}
+
+bool test_rate_limit() {
+  IT("computes at most two commits a second and drops the rest unanswered");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  const uint8_t* const peers[3] = { stationA, stationB, stationC };
+  for(size_t i = 0U; i < 3U; i++) {
+    IS_TRUE(startStation(station, peers[i], password));
+    fromAp.clear();
+    const SaeResponder::Outcome outcome = ap.receive(peers[i], fromStation[0].data(), fromStation[0].size(), 100U * i);
+    IS_TRUE(outcome == ((i < 2U) ? SaeResponder::Outcome::Sent : SaeResponder::Outcome::Ignored));
+    IS_EQUAL(fromAp.size(), (i < 2U) ? 2U : 0U);
+    ap.forget(peers[i]);                          // no exchange left open, so no token is asked for
+  }
+  IS_TRUE(startStation(station, stationC, password));
+  IS_TRUE(ap.receive(stationC, fromStation[0].data(), fromStation[0].size(), 1000U) == SaeResponder::Outcome::Sent);
+  END_IT
+}
+
+bool test_retransmissions() {
+  IT("answers a repeated commit with both frames and a silent peer with its confirm, up to the sync limit");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  IS_TRUE(startStation(station, stationA, password));
+  const Bytes commit = fromStation[0];
+  IS_TRUE(ap.receive(stationA, commit.data(), commit.size(), 0U) == SaeResponder::Outcome::Sent);
+  fromAp.clear();
+  IS_TRUE(ap.receive(stationA, commit.data(), commit.size(), 500U) == SaeResponder::Outcome::Sent);
+  IS_EQUAL(fromAp.size(), 2U);
+  IS_EQUAL(le16(fromAp[1].body, 6), 2U);           // send-confirm counts up
+  fromAp.clear();
+  IS_TRUE(ap.tick(1000U));
+  IS_EQUAL(fromAp.size(), 0U);                      // 500 ms since the last frame
+  IS_TRUE(ap.tick(1500U));
+  IS_EQUAL(fromAp.size(), 1U);
+  IS_EQUAL(le16(fromAp[0].body, 2), 2U);           // a confirm
+  uint32_t now = 1500U;
+  for(size_t i = 0U; i < SaeResponder::maxSync; i++) {
+    now += SaeResponder::retransmitMs;
+    (void)ap.tick(now);
+  }
+  IS_EQUAL(ap.openExchanges(), 0U);
+  END_IT
+}
+
+bool test_repeated_commit_limit() {
+  IT("stops answering a commit repeated past the sync limit");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  IS_TRUE(startStation(station, stationA, password));
+  const Bytes commit = fromStation[0];
+  IS_TRUE(ap.receive(stationA, commit.data(), commit.size(), 0U) == SaeResponder::Outcome::Sent);
+  for(size_t i = 0U; i < SaeResponder::maxSync; i++) {
+    IS_TRUE(ap.receive(stationA, commit.data(), commit.size(), 10U) == SaeResponder::Outcome::Sent);
+  }
+  IS_TRUE(ap.receive(stationA, commit.data(), commit.size(), 10U) == SaeResponder::Outcome::Ignored);
+  IS_EQUAL(ap.openExchanges(), 0U);
+  END_IT
+}
+
+bool test_restarted_station() {
+  IT("replaces a station's open exchange when it starts over, without asking it for a token");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  IS_TRUE(startStation(station, stationA, password));
+  IS_TRUE(ap.receive(stationA, fromStation[0].data(), fromStation[0].size(), 0U) == SaeResponder::Outcome::Sent);
+  IS_TRUE(exchange(ap, station, stationA, password, 1000U) == SaeResponder::Outcome::Accepted);
+  IS_EQUAL(ap.openExchanges(), 0U);
+  END_IT
+}
+
+bool test_accepted_pmk_survives_new_commit() {
+  IT("keeps an accepted PMK while a new exchange for the same address runs, and replaces it on success");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  IS_TRUE(exchange(ap, station, stationA, password, 0U) == SaeResponder::Outcome::Accepted);
+  uint8_t firstPmk[Sae::keyLength];
+  memcpy(firstPmk, station.pmk(), sizeof(firstPmk));
+  SaeAuth intruder(stationCallbacks());
+  IS_TRUE(exchange(ap, intruder, stationA, "wrong password", 2000U) == SaeResponder::Outcome::Ignored);
+  const uint8_t* pmk = nullptr;
+  const uint8_t* pmkid = nullptr;
+  IS_TRUE(ap.pmkFor(stationA, &pmk, &pmkid));
+  IS_EQUAL(memcmp(pmk, firstPmk, sizeof(firstPmk)), 0);
+  ap.forget(stationA);
+  IS_TRUE(exchange(ap, station, stationA, password, 4000U) == SaeResponder::Outcome::Accepted);
+  IS_TRUE(ap.pmkFor(stationA, &pmk, &pmkid));
+  IS_NOT_EQUAL(memcmp(pmk, firstPmk, sizeof(firstPmk)), 0);
+  ap.forget(stationA);
+  IS_FALSE(ap.pmkFor(stationA, &pmk, &pmkid));
+  END_IT
+}
+
+bool test_confirm_without_exchange() {
+  IT("ignores a confirm that belongs to no open exchange, also a replayed one");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  IS_TRUE(exchange(ap, station, stationA, password, 0U) == SaeResponder::Outcome::Accepted);
+  const Bytes confirm = fromStation[0];
+  IS_TRUE(ap.receive(stationA, confirm.data(), confirm.size(), 100U) == SaeResponder::Outcome::Ignored);
+  IS_TRUE(ap.receive(stationB, confirm.data(), confirm.size(), 100U) == SaeResponder::Outcome::Ignored);
+  END_IT
+}
+
+int main() {
+  SUITE("SaeResponder");
+  test_exchange_accepted();
+  test_wrong_password();
+  test_commit_filters();
+  test_anti_clogging();
+  test_rate_limit();
+  test_retransmissions();
+  test_repeated_commit_limit();
+  test_restarted_station();
+  test_accepted_pmk_survives_new_commit();
+  test_confirm_without_exchange();
+  FINISH
+}
