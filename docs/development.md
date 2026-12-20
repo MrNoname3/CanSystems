@@ -183,6 +183,10 @@ PRs would land where they cannot be merged.
   - stopping and starting the AP: the station disconnects at once, without waiting for beacon loss,
     and is back within seconds of the AP;
   - all along, `drop plain` and `replay` stay near zero; a replay or two is a retransmission whose
-    acknowledgement was lost.
+    acknowledgement was lost;
+  - `a` starts an open access point (`wsbench-open`) that a PC joins and gets an address from;
+    `w` starts a WPA2 one (`wsbench-psk`, password from `WIFI_BENCH_AP_PASSWORD` at build time),
+    which stops at once with a message unless the build has `-DBENCH_SOFTAP_AUTHENTICATOR`, and
+    with it a PC joins; `x` stops the access point, `m` prints the mode and its station count.
 - **urboot bootloader:** `scripts/build_urboot.sh [771|800|801]` (podman/docker); see
   [`bootloader/README.md`](../bootloader/README.md).

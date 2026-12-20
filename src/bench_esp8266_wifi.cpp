@@ -67,6 +67,24 @@ namespace {
       case 's':
         report();
         break;
+      case 'a':
+        Serial.printf("bench: open access point %d\n", WiFi.softAP("wsbench-open") ? 1 : 0);
+        break;
+      case 'w': {
+        static const char apPassword[] = BENCH_AP_PASSWORD;
+        if(apPassword[0] == '\0') {
+          Serial.println("bench: no access point password at build time");
+          break;
+        }
+        Serial.printf("bench: WPA2 access point %d\n", WiFi.softAP("wsbench-psk", apPassword) ? 1 : 0);
+        break;
+      }
+      case 'x':
+        Serial.printf("bench: access point off %d\n", WiFi.softAPdisconnect(true) ? 1 : 0);
+        break;
+      case 'm':
+        Serial.printf("bench: mode %d stations %d\n", static_cast<int>(WiFi.getMode()), WiFi.softAPgetStationNum());
+        break;
       default:
         break;
     }
@@ -77,7 +95,11 @@ namespace {
 void setup() {
   Serial.begin(115200);
   Serial.setDebugOutput(true);
-  Serial.println("\nwifiSecurity bench: q SA Query, d disconnect, r reconnect, k keepalive, s status");
+  Serial.println("\nwifiSecurity bench: q SA Query, d disconnect, r reconnect, k keepalive, s status, a open AP, w WPA2 AP, x AP off, m mode");
+#ifdef BENCH_SOFTAP_AUTHENTICATOR
+  WifiSecurity::Esp8266::enableSoftApAuthenticator();
+  Serial.println("bench: soft AP authenticator on");
+#endif
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   if(!begin()) { Serial.println("bench: no network to join"); }

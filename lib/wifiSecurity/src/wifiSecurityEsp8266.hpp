@@ -13,7 +13,9 @@
 /// so the firmware must link with these flags:
 ///
 ///     -Wl,--wrap=sta_input -Wl,--wrap=ieee80211_send_mgmt -Wl,--wrap=ieee80211_getmgtframe
-///     -Wl,--wrap=ppTxPkt
+///     -Wl,--wrap=ppTxPkt -Wl,--wrap=wpa_init -Wl,--wrap=hostapd_setup_wpa_psk
+///     -Wl,--wrap=wpa_auth_sta_init -Wl,--wrap=wpa_auth_sta_associated
+///     -Wl,--wrap=wpa_auth_sta_deinit -Wl,--wrap=wpa_validate_wpa_ie -Wl,--wrap=wpa_receive
 ///
 /// The SSID and password come from the station configuration as usual (WiFi.begin()). Nothing
 /// here needs a call for the defaults; configure() changes the policy.
@@ -55,6 +57,10 @@ namespace WifiSecurity::Esp8266 {
   };
 
   Status status();
+
+  /// @brief Links in the SDK's WPA2-PSK authenticator for a soft access point with a password.
+  /// Without this call an open access point works, and one with a password is stopped.
+  void enableSoftApAuthenticator();
 
 #ifdef WIFISECURITY_DEBUG
   /// @brief Bench aid: feeds the stack an unprotected deauthentication from the AP, which
