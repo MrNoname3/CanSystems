@@ -3,6 +3,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "wifiSecurityEapol.hpp"
+
 /// @brief The station side of the RSN 4-way and group key handshakes (IEEE 802.11-2020 12.7.6,
 /// 12.7.7) for PSK, PSK-SHA256 and SAE with CCMP-128, following the checks of hostap's
 /// rsn_supp/wpa.c: replay counters advance only on frames whose MIC verified, the PTK of message
@@ -97,20 +99,14 @@ namespace WifiSecurity {
       Completed,
     };
 
-    struct Ptk {
-      uint8_t kck[16];
-      uint8_t kek[16];
-      uint8_t tk[16];
-    };
+    using Ptk = Eapol::Ptk;
 
     [[nodiscard]] uint8_t descriptorVersion() const;
     void derivePtk(const uint8_t anonce[32], Ptk& out) const;
-    bool micMatches(const uint8_t kck[16], uint8_t* frame, size_t length) const;
     /// Checks the MIC of a received frame and takes its replay counter if it verifies.
     bool verifyMic(uint8_t* frame, size_t frameLength);
     bool decryptKeyData(uint16_t info, uint8_t* keyData, size_t& keyDataLength) const;
-    void writeMic(const uint8_t kck[16], uint8_t* frame, size_t length) const;
-    bool sendKey(const uint8_t* request, uint16_t keyInfo, const uint8_t* nonce, const uint8_t* keyData, size_t keyDataLength, const uint8_t kck[16], bool installAfter);
+    bool sendKey(const uint8_t* request, uint16_t keyInfo, const uint8_t* nonce, const uint8_t* keyData, size_t keyDataLength, const uint8_t kck[16], bool installAfter) const;
     Outcome processMessage1(const uint8_t* key, bool wasProtected);
     Outcome processMessage3(const uint8_t* key, const uint8_t* keyData, size_t keyDataLength);
     Outcome processGroup1(const uint8_t* key, const uint8_t* keyData, size_t keyDataLength);

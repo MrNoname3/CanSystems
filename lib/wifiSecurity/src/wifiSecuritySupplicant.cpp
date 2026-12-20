@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "wifiSecurityCrypto.hpp"
+#include "wifiSecurityEapol.hpp"
 #include "wifiSecurityIe.hpp"
 
 namespace WifiSecurity {
@@ -12,57 +13,41 @@ namespace WifiSecurity {
     using Crypto::Chunk;
     using Crypto::secureZero;
 
-    // 802.1X header, then the EAPOL-Key frame of 12.7.2 with a 16-octet MIC.
-    constexpr size_t eapolHeaderLength = 4U;
+    using Eapol::be16;
+    using Eapol::headerLength;
+    using Eapol::infoAck;
+    using Eapol::infoEncrypted;
+    using Eapol::infoError;
+    using Eapol::infoIndexMask;
+    using Eapol::infoInstall;
+    using Eapol::infoMic;
+    using Eapol::infoPairwise;
+    using Eapol::infoRequest;
+    using Eapol::infoSecure;
+    using Eapol::infoSmk;
+    using Eapol::infoVersionMask;
+    using Eapol::keyHeaderLength;
+    using Eapol::nonceLength;
+    using Eapol::offDataLength;
+    using Eapol::offInfo;
+    using Eapol::offKeyLength;
+    using Eapol::offNonce;
+    using Eapol::offReplay;
+    using Eapol::offRsc;
+    using Eapol::putBe16;
+    using Eapol::replayLength;
+    using Eapol::tkLength;
+
     constexpr uint8_t eapolVersion = 1U;            // hostap's default, accepted by every AP
-    constexpr uint8_t eapolTypeKey = 3U;
-    constexpr uint8_t descriptorRsn = 2U;
-    constexpr size_t offInfo = 1U;
-    constexpr size_t offKeyLength = 3U;
-    constexpr size_t offReplay = 5U;
-    constexpr size_t offNonce = 13U;
-    constexpr size_t offRsc = 61U;
-    constexpr size_t offMic = 77U;
-    constexpr size_t offDataLength = 93U;
-    constexpr size_t keyHeaderLength = 95U;
-    constexpr size_t micLength = 16U;
-    constexpr size_t nonceLength = 32U;
-    constexpr size_t replayLength = 8U;
-
-    constexpr uint32_t infoVersionMask = 0x0007U;
-    constexpr uint32_t infoPairwise = 0x0008U;
-    constexpr uint32_t infoIndexMask = 0x0030U;
-    constexpr uint32_t infoInstall = 0x0040U;
-    constexpr uint32_t infoAck = 0x0080U;
-    constexpr uint32_t infoMic = 0x0100U;
-    constexpr uint32_t infoSecure = 0x0200U;
-    constexpr uint32_t infoError = 0x0400U;
-    constexpr uint32_t infoRequest = 0x0800U;
-    constexpr uint32_t infoEncrypted = 0x1000U;
-    constexpr uint32_t infoSmk = 0x2000U;
-
-    constexpr uint16_t versionAkmDefined = 0U;
-    constexpr uint16_t versionSha1Aes = 2U;
-    constexpr uint16_t versionCmacAes = 3U;
 
     constexpr uint16_t reasonUnspecified = 1U;
     constexpr uint16_t reasonIeDiffers = 17U;      // IE in 4-way handshake differs
     constexpr uint16_t reasonInvalidGroupCipher = 18U;
 
-    constexpr size_t tkLength = 16U;
     constexpr size_t igtkKdeLength = 2U + 6U + 16U;
 
-    uint16_t be16(const uint8_t* p) {
-      return static_cast<uint16_t>((static_cast<uint32_t>(p[0]) << 8U) | p[1]);
-    }
-
-    void putBe16(uint8_t* p, uint16_t value) {
-      p[0] = static_cast<uint8_t>(value >> 8);
-      p[1] = static_cast<uint8_t>(value & 0xffU);
-    }
-
     // The longest frame sent: message 2 with the station's own elements as key data.
-    constexpr size_t maxFrameLength = eapolHeaderLength + keyHeaderLength + Supplicant::maxOwnElementsLength;
+    constexpr size_t maxFrameLength = headerLength + keyHeaderLength + Supplicant::maxOwnElementsLength;
 
   }  // namespace
 
@@ -121,67 +106,22 @@ namespace WifiSecurity {
   }
 
   uint8_t Supplicant::descriptorVersion() const {
-    if(association.akm == Ie::akmSae) { return versionAkmDefined; }
-    if(association.akm == Ie::akmPskSha256) { return versionCmacAes; }
-    return versionSha1Aes;
+    return Eapol::descriptorVersion(association.akm);
   }
 
   void Supplicant::derivePtk(const uint8_t nonce[32], Ptk& out) const {
-    // Min(AA, SPA) || Max(AA, SPA) || Min(ANonce, SNonce) || Max(ANonce, SNonce)
-    uint8_t data[2U * addressLength + 2U * nonceLength];
-    const bool ownLower = memcmp(association.ownAddress, association.apAddress, addressLength) < 0;
-    memcpy(data, ownLower ? association.ownAddress : association.apAddress, addressLength);
-    memcpy(data + addressLength, ownLower ? association.apAddress : association.ownAddress, addressLength);
-    const bool snonceLower = memcmp(snonce, nonce, nonceLength) < 0;
-    memcpy(data + 12, snonceLower ? snonce : nonce, nonceLength);
-    memcpy(data + 12 + nonceLength, snonceLower ? nonce : snonce, nonceLength);
-    uint8_t keys[sizeof(Ptk)];
-    if(association.akm == Ie::akmPsk) {
-      Crypto::prfSha1(association.pmk, pmkLength, "Pairwise key expansion", data, sizeof(data), keys, sizeof(keys));
-    } else {
-      Crypto::kdfSha256(association.pmk, pmkLength, "Pairwise key expansion", data, sizeof(data), keys, sizeof(keys));
-    }
-    memcpy(out.kck, keys, 16U);
-    memcpy(out.kek, keys + 16, 16U);
-    memcpy(out.tk, keys + 32, 16U);
-    secureZero(keys, sizeof(keys));
+    Eapol::derivePtk(association.akm, association.pmk, association.ownAddress, association.apAddress, snonce, nonce, out);
   }
 
-  // The MIC field must hold zeros when this runs.
-  void Supplicant::writeMic(const uint8_t kck[16], uint8_t* frame, size_t length) const {
-    uint8_t* const mic = frame + eapolHeaderLength + offMic;
-    const Chunk chunk = { frame, length };
-    if(association.akm == Ie::akmPsk) {
-      uint8_t full[Crypto::sha1Length];
-      Crypto::hmacSha1(kck, 16U, &chunk, 1U, full);
-      memcpy(mic, full, micLength);
-      secureZero(full, sizeof(full));
-    } else {
-      Crypto::aesCmac128(kck, &chunk, 1U, mic);
-    }
-  }
-
-  // Checks the MIC in place: the field is zeroed for the computation and keeps the computed value.
-  bool Supplicant::micMatches(const uint8_t kck[16], uint8_t* frame, size_t length) const {
-    uint8_t* const field = frame + eapolHeaderLength + offMic;
-    uint8_t received[micLength];
-    memcpy(received, field, micLength);
-    memset(field, 0, micLength);
-    writeMic(kck, frame, length);
-    const bool ok = Crypto::constantTimeEqual(received, field, micLength);
-    memcpy(field, received, micLength);
-    return ok;
-  }
-
-  bool Supplicant::sendKey(const uint8_t* request, uint16_t keyInfo, const uint8_t* nonce, const uint8_t* keyData, size_t keyDataLength, const uint8_t kck[16], bool installAfter) {
-    const size_t length = eapolHeaderLength + keyHeaderLength + keyDataLength;
+  bool Supplicant::sendKey(const uint8_t* request, uint16_t keyInfo, const uint8_t* nonce, const uint8_t* keyData, size_t keyDataLength, const uint8_t kck[16], bool installAfter) const {
+    const size_t length = headerLength + keyHeaderLength + keyDataLength;
     uint8_t frame[maxFrameLength] = { 0U };
     if(length > sizeof(frame)) { return false; }
     frame[0] = eapolVersion;
-    frame[1] = eapolTypeKey;
+    frame[1] = Eapol::typeKey;
     putBe16(frame + 2, static_cast<uint16_t>(keyHeaderLength + keyDataLength));
-    uint8_t* const key = frame + eapolHeaderLength;
-    key[0] = descriptorRsn;
+    uint8_t* const key = frame + headerLength;
+    key[0] = Eapol::descriptorRsn;
     putBe16(key + offInfo, keyInfo);
     // Message 2 repeats the key length of message 1; messages 4 and 2 of 2 carry zero (hostap).
     if(nonce != nullptr) {
@@ -191,7 +131,7 @@ namespace WifiSecurity {
     memcpy(key + offReplay, request + offReplay, replayLength);
     putBe16(key + offDataLength, static_cast<uint16_t>(keyDataLength));
     if(keyDataLength > 0U) { memcpy(key + keyHeaderLength, keyData, keyDataLength); }
-    writeMic(kck, frame, length);
+    Eapol::writeMic(association.akm, kck, frame, length);
     const bool sent = callbacks.send(callbacks.context, frame, length, installAfter);
     secureZero(frame, length);
     return sent;
@@ -201,7 +141,7 @@ namespace WifiSecurity {
     // The temporary PTK of the latest message 1 is tried first; it becomes the PTK once a
     // frame proves it, and a new SNonce is drawn for any later message 1 (hostap).
     bool ok = false;
-    if(tptkSet && micMatches(tptk.kck, frame, frameLength)) {
+    if(tptkSet && Eapol::micMatches(association.akm, tptk.kck, frame, frameLength)) {
       ok = true;
       memcpy(&ptk, &tptk, sizeof(ptk));
       secureZero(&tptk, sizeof(tptk));
@@ -210,9 +150,9 @@ namespace WifiSecurity {
       ptkInstalled = false;
       renewSnonce = true;
     }
-    if(!ok && ptkSet && micMatches(ptk.kck, frame, frameLength)) { ok = true; }
+    if(!ok && ptkSet && Eapol::micMatches(association.akm, ptk.kck, frame, frameLength)) { ok = true; }
     if(!ok) { return false; }
-    memcpy(replayCounter, frame + eapolHeaderLength + offReplay, replayLength);
+    memcpy(replayCounter, frame + headerLength + offReplay, replayLength);
     replayCounterSet = true;
     return true;
   }
@@ -228,12 +168,12 @@ namespace WifiSecurity {
   Supplicant::Outcome Supplicant::receive(const uint8_t source[addressLength], uint8_t* frame, size_t length, bool wasProtected) {
     if(state == State::Idle) { return Outcome::Ignored; }
     if(memcmp(source, association.apAddress, addressLength) != 0) { return Outcome::Ignored; }
-    if((length < eapolHeaderLength + keyHeaderLength) || (frame[1] != eapolTypeKey)) { return Outcome::Ignored; }
+    if((length < headerLength + keyHeaderLength) || (frame[1] != Eapol::typeKey)) { return Outcome::Ignored; }
     const size_t bodyLength = be16(frame + 2);
-    if((bodyLength < keyHeaderLength) || (bodyLength > length - eapolHeaderLength)) { return Outcome::Ignored; }
-    const size_t frameLength = eapolHeaderLength + bodyLength;   // trailing padding is not covered by the MIC
-    uint8_t* const key = frame + eapolHeaderLength;
-    if(key[0] != descriptorRsn) { return Outcome::Ignored; }
+    if((bodyLength < keyHeaderLength) || (bodyLength > length - headerLength)) { return Outcome::Ignored; }
+    const size_t frameLength = headerLength + bodyLength;   // trailing padding is not covered by the MIC
+    uint8_t* const key = frame + headerLength;
+    if(key[0] != Eapol::descriptorRsn) { return Outcome::Ignored; }
     size_t keyDataLength = be16(key + offDataLength);
     if(keyDataLength > bodyLength - keyHeaderLength) { return Outcome::Ignored; }
     if(replayCounterSet && (memcmp(key + offReplay, replayCounter, replayLength) <= 0)) { return Outcome::Ignored; }
