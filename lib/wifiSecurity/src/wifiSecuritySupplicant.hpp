@@ -14,9 +14,9 @@ namespace WifiSecurity {
   public:
     static constexpr size_t addressLength = 6U;
     static constexpr size_t pmkLength = 32U;
-    static constexpr size_t maxElementLength = 64U;   ///< largest RSN element or RSNXE kept
+    static constexpr size_t digestLength = 32U;
+    static constexpr size_t maxOwnElementsLength = 48U;   ///< own RSN element and RSNXE together
     static constexpr size_t maxKeyDataLength = 320U;
-    static constexpr size_t maxFrameLength = 4U + 95U + maxElementLength * 2U;
 
     /// @brief What the handshake needs from its surroundings. Every callback gets `context`.
     struct Callbacks {
@@ -52,11 +52,12 @@ namespace WifiSecurity {
       size_t ownRsnLength = 0U;
       const uint8_t* ownRsnx = nullptr;             ///< as sent, or nullptr
       size_t ownRsnxLength = 0U;
-      const uint8_t* apRsn = nullptr;               ///< as the AP advertised it
-      size_t apRsnLength = 0U;
-      const uint8_t* apRsnx = nullptr;              ///< as the AP advertised it, or nullptr
-      size_t apRsnxLength = 0U;
+      uint8_t apElements[digestLength] = { 0U };    ///< apElementsDigest() of what the AP advertised
     };
+
+    /// @brief The digest message 3's RSN element and RSNXE (headers included; `rsnx` may be
+    /// nullptr) are compared by, so the AP's elements need not be kept whole.
+    static void apElementsDigest(const uint8_t* rsn, size_t rsnLength, const uint8_t* rsnx, size_t rsnxLength, uint8_t out[digestLength]);
 
     enum class Outcome : uint8_t {
       Ignored,                                      ///< dropped: malformed, replayed, forged or unexpected
@@ -121,10 +122,8 @@ namespace WifiSecurity {
     Callbacks callbacks;
     State state = State::Idle;
     Association association;
-    uint8_t ownRsn[maxElementLength] = { 0U };
-    uint8_t ownRsnx[maxElementLength] = { 0U };
-    uint8_t apRsn[maxElementLength] = { 0U };
-    uint8_t apRsnx[maxElementLength] = { 0U };
+    uint8_t ownElements[maxOwnElementsLength] = { 0U };   ///< the key data of message 2
+    size_t ownElementsLength = 0U;
 
     uint8_t replayCounter[8] = { 0U };
     bool replayCounterSet = false;
@@ -150,8 +149,6 @@ namespace WifiSecurity {
     bool pendingIgtk = false;
     bool pendingTransitionDisable = false;
     uint8_t pendingTransitionBitmap = 0U;
-
-    uint8_t frameBuffer[maxFrameLength] = { 0U };
   };
 
 }  // namespace WifiSecurity

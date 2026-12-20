@@ -147,14 +147,11 @@ namespace {
       memcpy(a.pmk, pmk, sizeof(pmk));
       a.ownRsn = ownRsn.data();
       a.ownRsnLength = ownRsn.size();
-      a.apRsn = rsn.data();
-      a.apRsnLength = rsn.size();
       if(!rsnx.empty()) {
         a.ownRsnx = rsnx.data();
         a.ownRsnxLength = rsnx.size();
-        a.apRsnx = rsnx.data();
-        a.apRsnxLength = rsnx.size();
       }
+      Supplicant::apElementsDigest(rsn.data(), rsn.size(), rsnx.empty() ? nullptr : rsnx.data(), rsnx.size(), a.apElements);
       return a;
     }
 

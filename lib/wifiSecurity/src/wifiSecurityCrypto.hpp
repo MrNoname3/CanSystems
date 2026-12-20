@@ -22,7 +22,10 @@ namespace WifiSecurity::Crypto {
   constexpr size_t ccmpMicLength = 8U;
   constexpr size_t mmeLength = 18U;               // MME element: ID, length, key ID, IPN, MIC
 
-    /// @brief HMAC-SHA256 over the concatenated chunks.
+  /// @brief SHA-256 over the concatenated chunks.
+  void sha256(const Chunk* chunks, size_t count, uint8_t out[sha256Length]);
+
+  /// @brief HMAC-SHA256 over the concatenated chunks.
   void hmacSha256(const uint8_t* key, size_t keyLength, const Chunk* chunks, size_t count, uint8_t out[sha256Length]);
 
   /// @brief HMAC-SHA1 over the concatenated chunks.

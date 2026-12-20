@@ -188,10 +188,7 @@ namespace WifiSecurity::Esp8266 {
       bool valid{};
       uint8_t bssid[6]{};
       Policy::Decision decision{};
-      uint8_t rsn[maxElement]{};
-      size_t rsnLength{};
-      uint8_t rsnx[maxElement]{};
-      size_t rsnxLength{};
+      uint8_t apElements[Supplicant::digestLength]{};   // of its RSN element and RSNXE as advertised
     };
 
     // One association, from the association request to its end.
@@ -202,16 +199,7 @@ namespace WifiSecurity::Esp8266 {
       uint8_t bssid[6]{};
       uint8_t own[6]{};
       Policy::Decision decision{};
-      uint8_t ownRsn[maxElement]{};
-      size_t ownRsnLength{};
-      uint8_t ownRsnx[8]{};
-      size_t ownRsnxLength{};
-      uint8_t apRsn[maxElement]{};
-      size_t apRsnLength{};
-      uint8_t apRsnx[maxElement]{};
-      size_t apRsnxLength{};
-      uint8_t pmk[32]{};
-      bool pmkReady{};
+      uint8_t apElements[Supplicant::digestLength]{};
       bool pairwiseInstalled{};
       uint64_t unicastPn[17]{};                   // per TID, and [16] for non-QoS frames
       uint64_t groupPn[4]{};
@@ -241,6 +229,30 @@ namespace WifiSecurity::Esp8266 {
       uint32_t startedMs;
     };
 
+    // The elements the station sends in its association request; message 2 repeats them.
+    struct OwnElements {
+      uint8_t rsn[maxElement];
+      size_t rsnLength;
+      uint8_t rsnx[8];
+      size_t rsnxLength;
+    };
+
+    // A secret derived from the configured password, kept for the next attempt: the PSK, the
+    // H2E PT, or the hunting-and-pecking PWE (which also depends on the BSSID).
+    enum class Derived : uint8_t {
+      None,
+      Psk,
+      Pt,
+      Pwe,
+    };
+
+    struct DerivedCache {
+      Derived kind;
+      uint8_t digest[32];                         // Config::digest it was derived for
+      uint8_t bssid[6];
+      uint8_t value[Sae::pointLength];
+    };
+
     Settings settings;
     TransitionDisableHandler transitionHandler = nullptr;
     bool transitionOff = false;
@@ -251,7 +263,7 @@ namespace WifiSecurity::Esp8266 {
     Bss bssCache[bssCacheSize];
     size_t bssNext = 0U;
     Link link;
-    SaeRun sae;
+    SaeRun* sae = nullptr;                        // while an SAE exchange runs
     os_timer_t saeTimer;
     os_timer_t pmfTimer;
     bool pmfTimerArmed = false;
@@ -261,17 +273,7 @@ namespace WifiSecurity::Esp8266 {
 
     uint8_t* altStack = nullptr;
 
-    // Caches: the PSK PMK and the H2E PT by SSID and password, the H&P PWE by BSSID too.
-    uint8_t pskDigest[32];
-    uint8_t pskPmk[32];
-    bool pskValid = false;
-    uint8_t ptDigest[32];
-    uint8_t ptCache[Sae::pointLength];
-    bool ptValid = false;
-    uint8_t pweDigest[32];
-    uint8_t pweBssid[6];
-    uint8_t pweCache[Sae::pointLength];
-    bool pweValid = false;
+    DerivedCache derived;
 
     // The PMK of the last accepted SAE exchange, until the association it was made for.
     uint8_t saePmk[32];
@@ -279,9 +281,6 @@ namespace WifiSecurity::Esp8266 {
     bool saePmkValid = false;
 
     // --- Randomness: HMAC-DRBG over the hardware generator -------------------------------
-
-    br_hmac_drbg_context drbg;
-    bool drbgSeeded = false;
 
     void hardwareEntropy(uint8_t* out, size_t length) {
       for(size_t i = 0U; i < length; i += 4U) {
@@ -292,21 +291,24 @@ namespace WifiSecurity::Esp8266 {
       }
     }
 
-    void reseed() {
+    // Every request gets a generator seeded afresh, so no generator state outlives it.
+    void randomBytes(uint8_t* out, size_t length) {
       uint8_t seed[64];
       hardwareEntropy(seed, sizeof(seed));
-      if(!drbgSeeded) {
-        br_hmac_drbg_init(&drbg, &br_sha256_vtable, seed, sizeof(seed));
-        drbgSeeded = true;
-      } else {
-        br_hmac_drbg_update(&drbg, seed, sizeof(seed));
-      }
+      br_hmac_drbg_context drbg;
+      br_hmac_drbg_init(&drbg, &br_sha256_vtable, seed, sizeof(seed));
+      br_hmac_drbg_generate(&drbg, out, length);
+      Crypto::secureZero(&drbg, sizeof(drbg));
       Crypto::secureZero(seed, sizeof(seed));
     }
 
-    void randomBytes(uint8_t* out, size_t length) {
-      if(!drbgSeeded) { reseed(); }
-      br_hmac_drbg_generate(&drbg, out, length);
+    bool derivedFor(Derived kind, const Config& config) {
+      return (derived.kind == kind) && Crypto::constantTimeEqual(derived.digest, config.digest, sizeof(derived.digest));
+    }
+
+    void storeDerived(Derived kind, const Config& config) {
+      derived.kind = kind;
+      memcpy(derived.digest, config.digest, sizeof(derived.digest));
     }
 
     // --- The SAE stack --------------------------------------------------------------------
@@ -466,10 +468,7 @@ namespace WifiSecurity::Esp8266 {
       }
       Bss* const entry = storeBss(frame + 16);
       entry->decision = decision;
-      entry->rsnLength = rsnLength;
-      if(rsnLength > 0U) { memcpy(entry->rsn, rsn, rsnLength); }
-      entry->rsnxLength = rsnxLength;
-      if(rsnxLength > 0U) { memcpy(entry->rsnx, rsnx, rsnxLength); }
+      if(rsn != nullptr) { Supplicant::apElementsDigest(rsn, rsnLength, rsnx, rsnxLength, entry->apElements); }
       if((decision.verdict == Policy::Verdict::Rsn) && (rsn != nullptr)) {
         rewriteRsnForSdk(rsn);
         hideWpaElement(elements, elementsLength);
@@ -663,35 +662,37 @@ namespace WifiSecurity::Esp8266 {
 
     // A 64-digit hexadecimal password is the PSK itself (IEEE 802.11-2020 J.4.1).
     bool pskFor(const Config& config, uint8_t out[32]) {
-      if(pskValid && Crypto::constantTimeEqual(pskDigest, config.digest, sizeof(pskDigest))) {
-        memcpy(out, pskPmk, 32U);
+      if(derivedFor(Derived::Psk, config)) {
+        memcpy(out, derived.value, 32U);
         return true;
       }
       if(config.passwordLength == 64U) {
         for(size_t i = 0U; i < 32U; i++) {
           const int high = hexValue(config.password[2U * i]);
           const int low = hexValue(config.password[2U * i + 1U]);
-          if((high < 0) || (low < 0)) { return false; }
-          pskPmk[i] = static_cast<uint8_t>((static_cast<uint32_t>(high) << 4U) | static_cast<uint32_t>(low));
+          if((high < 0) || (low < 0)) {
+            Crypto::secureZero(out, 32U);
+            return false;
+          }
+          out[i] = static_cast<uint8_t>((static_cast<uint32_t>(high) << 4U) | static_cast<uint32_t>(low));
         }
       } else if((config.passwordLength >= 8U) && (config.passwordLength <= 63U)) {
-        Crypto::pbkdf2Sha1(config.password, config.passwordLength, config.ssid, config.ssidLength, pskPmk);
+        Crypto::pbkdf2Sha1(config.password, config.passwordLength, config.ssid, config.ssidLength, out);
       } else {
         return false;
       }
-      memcpy(pskDigest, config.digest, sizeof(pskDigest));
-      pskValid = true;
-      memcpy(out, pskPmk, 32U);
+      memcpy(derived.value, out, 32U);
+      storeDerived(Derived::Psk, config);
       return true;
     }
 
     // --- SAE ------------------------------------------------------------------------------
 
     bool saeSend(void* /*context*/, const uint8_t* body, size_t length) {
-      if(length > sizeof(sae.body)) { return false; }
-      memcpy(sae.body, body, length);
-      sae.bodyLength = length;
-      sae.bodyReady = true;
+      if((sae == nullptr) || (length > sizeof(sae->body))) { return false; }
+      memcpy(sae->body, body, length);
+      sae->bodyLength = length;
+      sae->bodyReady = true;
       return true;
     }
 
@@ -702,36 +703,41 @@ namespace WifiSecurity::Esp8266 {
       ets_timer_arm_new(static_cast<ETSTimer*>(timer), static_cast<int>(ms), 0, 1);
     }
 
+    bool saeSending() { return (sae != nullptr) && sae->sending; }
+
     bool saeTargetCurrent() {
       const uint8_t* const v = vif();
-      return (v != nullptr) && (vifBssid(v) != nullptr) && (memcmp(vifBssid(v), sae.bssid, 6) == 0);
+      return (sae != nullptr) && (v != nullptr) && (vifBssid(v) != nullptr) && (memcmp(vifBssid(v), sae->bssid, 6) == 0);
     }
 
     void saeFree() {
       os_timer_disarm(&saeTimer);
-      if(sae.hunt != nullptr) {
-        sae.hunt->clear();
-        delete sae.hunt;
-      }
-      delete sae.auth;
       releaseAltStack();
-      Crypto::secureZero(&sae, sizeof(sae));
+      if(sae == nullptr) { return; }
+      if(sae->hunt != nullptr) {
+        sae->hunt->clear();
+        delete sae->hunt;
+      }
+      delete sae->auth;
+      Crypto::secureZero(sae, sizeof(*sae));
+      delete sae;
+      sae = nullptr;
     }
 
     // Ends a failed exchange through the SDK's own auth timeout, which retries or gives up.
     void saeAbandon() {
-      if(sae.auth != nullptr) { counters.lastSaeStatus = sae.auth->failureStatus(); }
+      if((sae != nullptr) && (sae->auth != nullptr)) { counters.lastSaeStatus = sae->auth->failureStatus(); }
       const bool current = saeTargetCurrent();
       saeFree();
       if(current) { holdBlobTimer(1U); }
     }
 
     void saeTransmit() {
-      if(!sae.bodyReady || !saeTargetCurrent()) { return; }
-      sae.bodyReady = false;
-      sae.sending = true;
+      if(!sae->bodyReady || !saeTargetCurrent()) { return; }
+      sae->bodyReady = false;
+      sae->sending = true;
       (void)__real_ieee80211_send_mgmt(vif(), subtypeAuth, 1U);
-      sae.sending = false;
+      sae->sending = false;
       holdBlobTimer(blobTimerHoldMs);
     }
 
@@ -743,8 +749,8 @@ namespace WifiSecurity::Esp8266 {
     void huntSlice(void* arg) {
       HuntSlice* const slice = static_cast<HuntSlice*>(arg);
       const uint32_t start = millis();
-      while(!slice->done && ((millis() - start) < saeSliceMs)) { slice->done = sae.hunt->step(); }
-      if(slice->done) { slice->ok = sae.hunt->finish(sae.pwe); }
+      while(!slice->done && ((millis() - start) < saeSliceMs)) { slice->done = sae->hunt->step(); }
+      if(slice->done) { slice->ok = sae->hunt->finish(sae->pwe); }
     }
 
     struct HuntBegin {
@@ -755,7 +761,7 @@ namespace WifiSecurity::Esp8266 {
 
     void huntBegin(void* arg) {
       HuntBegin* const begin = static_cast<HuntBegin*>(arg);
-      begin->ok = sae.hunt->begin(begin->own, sae.bssid, begin->config->password, begin->config->passwordLength, randomBytes);
+      begin->ok = sae->hunt->begin(begin->own, sae->bssid, begin->config->password, begin->config->passwordLength, randomBytes);
     }
 
     struct H2eWork {
@@ -767,15 +773,12 @@ namespace WifiSecurity::Esp8266 {
     void h2eDerive(void* arg) {
       H2eWork* const work = static_cast<H2eWork*>(arg);
       work->ok = true;
-      if(!ptValid || !Crypto::constantTimeEqual(ptDigest, work->config->digest, sizeof(ptDigest))) {
-        ptValid = false;
-        work->ok = Sae::derivePt(work->config->ssid, work->config->ssidLength, work->config->password, work->config->passwordLength, nullptr, 0U, ptCache);
-        if(work->ok) {
-          memcpy(ptDigest, work->config->digest, sizeof(ptDigest));
-          ptValid = true;
-        }
+      if(!derivedFor(Derived::Pt, *work->config)) {
+        derived.kind = Derived::None;
+        work->ok = Sae::derivePt(work->config->ssid, work->config->ssidLength, work->config->password, work->config->passwordLength, nullptr, 0U, derived.value);
+        if(work->ok) { storeDerived(Derived::Pt, *work->config); }
       }
-      if(work->ok) { work->ok = Sae::derivePweFromPt(ptCache, work->own, sae.bssid, sae.pwe); }
+      if(work->ok) { work->ok = Sae::derivePweFromPt(derived.value, work->own, sae->bssid, sae->pwe); }
     }
 
     struct AuthCall {
@@ -793,13 +796,13 @@ namespace WifiSecurity::Esp8266 {
       AuthCall* const call = static_cast<AuthCall*>(arg);
       switch(call->kind) {
         case AuthCall::Kind::Start:
-          call->outcome = sae.auth->start(sae.pwe, sae.h2e);
+          call->outcome = sae->auth->start(sae->pwe, sae->h2e);
           break;
         case AuthCall::Kind::Receive:
-          call->outcome = sae.auth->receive(call->body, call->length);
+          call->outcome = sae->auth->receive(call->body, call->length);
           break;
         case AuthCall::Kind::Timeout:
-          call->outcome = sae.auth->timeout();
+          call->outcome = sae->auth->timeout();
           break;
       }
     }
@@ -815,7 +818,7 @@ namespace WifiSecurity::Esp8266 {
         return;
       }
       holdBlobTimer(blobTimerHoldMs);
-      switch(sae.stage) {
+      switch(sae->stage) {
         case SaeStage::Hunting: {
           HuntSlice slice = { false, false };
           onAltStack(huntSlice, &slice);
@@ -827,17 +830,16 @@ namespace WifiSecurity::Esp8266 {
             saeAbandon();
             return;
           }
-          sae.hunt->clear();
-          delete sae.hunt;
-          sae.hunt = nullptr;
+          sae->hunt->clear();
+          delete sae->hunt;
+          sae->hunt = nullptr;
           Config config;
           readConfig(config);
-          memcpy(pweDigest, config.digest, sizeof(pweDigest));
+          memcpy(derived.value, sae->pwe, Sae::pointLength);
+          memcpy(derived.bssid, sae->bssid, 6);
+          storeDerived(Derived::Pwe, config);
           wipeConfig(config);
-          memcpy(pweBssid, sae.bssid, 6);
-          memcpy(pweCache, sae.pwe, sizeof(pweCache));
-          pweValid = true;
-          sae.stage = SaeStage::Committing;
+          sae->stage = SaeStage::Committing;
           saeArm(1U);
           return;
         }
@@ -853,7 +855,7 @@ namespace WifiSecurity::Esp8266 {
             saeAbandon();
             return;
           }
-          sae.stage = SaeStage::Committing;
+          sae->stage = SaeStage::Committing;
           saeArm(1U);
           return;
         }
@@ -864,7 +866,7 @@ namespace WifiSecurity::Esp8266 {
             saeAbandon();
             return;
           }
-          sae.stage = SaeStage::Running;
+          sae->stage = SaeStage::Running;
           saeTransmit();
           saeArm(SaeAuth::retransmitMs);
           return;
@@ -889,28 +891,29 @@ namespace WifiSecurity::Esp8266 {
     // from the cache) in slices, then commit.
     bool saeStart(const Bss& bss) {
       saeFree();
-      reseed();
-      memcpy(sae.bssid, bss.bssid, 6);
-      sae.h2e = bss.decision.h2e;
-      sae.startedMs = millis();
+      sae = new(std::nothrow) SaeRun();
+      if(sae == nullptr) { return false; }
+      memcpy(sae->bssid, bss.bssid, 6);
+      sae->h2e = bss.decision.h2e;
+      sae->startedMs = millis();
       os_timer_setfn(&saeTimer, saeTick, nullptr);
       if(!acquireAltStack()) { return false; }
       SaeAuth::Callbacks callbacks;
       callbacks.send = saeSend;
       callbacks.random = randomBytes;
-      sae.auth = new(std::nothrow) SaeAuth(callbacks);
-      if(sae.auth == nullptr) { return false; }
+      sae->auth = new(std::nothrow) SaeAuth(callbacks);
+      if(sae->auth == nullptr) { return false; }
       Config config;
       readConfig(config);
       bool ok = config.passwordLength > 0U;
-      if(ok && sae.h2e) {
-        sae.stage = SaeStage::HashToElement;
-      } else if(ok && pweValid && (memcmp(pweBssid, sae.bssid, 6) == 0) && Crypto::constantTimeEqual(pweDigest, config.digest, sizeof(pweDigest))) {
-        memcpy(sae.pwe, pweCache, sizeof(sae.pwe));
-        sae.stage = SaeStage::Committing;
+      if(ok && sae->h2e) {
+        sae->stage = SaeStage::HashToElement;
+      } else if(ok && derivedFor(Derived::Pwe, config) && (memcmp(derived.bssid, sae->bssid, 6) == 0)) {
+        memcpy(sae->pwe, derived.value, sizeof(sae->pwe));
+        sae->stage = SaeStage::Committing;
       } else if(ok) {
-        sae.hunt = new(std::nothrow) Sae::HuntAndPeck();
-        ok = sae.hunt != nullptr;
+        sae->hunt = new(std::nothrow) Sae::HuntAndPeck();
+        ok = sae->hunt != nullptr;
         if(ok) {
           uint8_t own[6];
           wifi_get_macaddr(STATION_IF, own);
@@ -918,7 +921,7 @@ namespace WifiSecurity::Esp8266 {
           onAltStack(huntBegin, &begin);
           ok = begin.ok;
         }
-        sae.stage = SaeStage::Hunting;
+        sae->stage = SaeStage::Hunting;
       }
       wipeConfig(config);
       if(!ok) { return false; }
@@ -945,17 +948,17 @@ namespace WifiSecurity::Esp8266 {
           saeArm(SaeAuth::retransmitMs);
           return Delivery::Drop;
         case SaeAuth::Outcome::Accepted:
-          memcpy(saePmk, sae.auth->pmk(), sizeof(saePmk));
-          memcpy(saePmkBssid, sae.bssid, 6);
+          memcpy(saePmk, sae->auth->pmk(), sizeof(saePmk));
+          memcpy(saePmkBssid, sae->bssid, 6);
           saePmkValid = true;
-          counters.saeMs = millis() - sae.startedMs;
+          counters.saeMs = millis() - sae->startedMs;
           saeFree();
           putLe16(body, algorithmOpen);
           putLe16(body + 2, 2U);
           putLe16(body + 4, 0U);
           return Delivery::Pass;
         case SaeAuth::Outcome::Failed: {
-          const uint16_t failure = sae.auth->failureStatus();
+          const uint16_t failure = sae->auth->failureStatus();
           counters.lastSaeStatus = failure;
           saeFree();
           putLe16(body, algorithmOpen);
@@ -974,12 +977,25 @@ namespace WifiSecurity::Esp8266 {
     Delivery authReceive(uint8_t* frame, size_t length) {
       if(length < headerLength + 6U) { return Delivery::Drop; }
       const bool isSae = le16(frame + headerLength) == SaeAuth::algorithmSae;
-      if(sae.stage == SaeStage::Idle) { return isSae ? Delivery::Drop : Delivery::Pass; }
-      if(isSae && (sae.stage == SaeStage::Running) && (memcmp(frame + 10, sae.bssid, 6) == 0)) { return saeReceive(frame, length); }
+      if((sae == nullptr) || (sae->stage == SaeStage::Idle)) { return isSae ? Delivery::Drop : Delivery::Pass; }
+      if(isSae && (sae->stage == SaeStage::Running) && (memcmp(frame + 10, sae->bssid, 6) == 0)) { return saeReceive(frame, length); }
       return Delivery::Drop;
     }
 
     // --- Association request --------------------------------------------------------------
+
+    // The station's elements follow from the decision alone, so the association request and
+    // message 2 build the same bytes. @return false when they cannot be built.
+    bool buildOwnElements(const Policy::Decision& decision, OwnElements& out) {
+      Ie::RsnSelection selection;
+      selection.groupCipher = decision.groupCipher;
+      selection.pairwiseCipher = Ie::cipherCcmp;
+      selection.akm = decision.akm;
+      selection.capabilities = decision.ownCapabilities;
+      out.rsnLength = Ie::buildRsn(selection, out.rsn, sizeof(out.rsn));
+      out.rsnxLength = decision.h2e ? Ie::buildRsnxH2e(out.rsnx, sizeof(out.rsnx)) : 0U;
+      return out.rsnLength > 0U;
+    }
 
     // Replaces the SDK's RSN element with the one the policy chose and adds the RSNXE.
     // @return The new frame length, or 0 when the frame must not go out.
@@ -996,64 +1012,56 @@ namespace WifiSecurity::Esp8266 {
         return (sdkRsn == nullptr) && (bss != nullptr) ? length : 0U;
       }
       if(sdkRsn == nullptr) { return 0U; }
-      Ie::RsnSelection selection;
-      selection.groupCipher = bss->decision.groupCipher;
-      selection.pairwiseCipher = Ie::cipherCcmp;
-      selection.akm = bss->decision.akm;
-      selection.capabilities = bss->decision.ownCapabilities;
-      link.ownRsnLength = Ie::buildRsn(selection, link.ownRsn, sizeof(link.ownRsn));
-      link.ownRsnxLength = bss->decision.h2e ? Ie::buildRsnxH2e(link.ownRsnx, sizeof(link.ownRsnx)) : 0U;
-      if(link.ownRsnLength == 0U) { return 0U; }
+      OwnElements own;
+      if(!buildOwnElements(bss->decision, own)) { return 0U; }
       const size_t oldLength = 2U + sdkRsn[1];
-      const size_t newLength = length - oldLength + link.ownRsnLength + link.ownRsnxLength;
+      const size_t newLength = length - oldLength + own.rsnLength + own.rsnxLength;
       if(newLength > capacity) { return 0U; }
       uint8_t* const tail = sdkRsn + oldLength;
       const size_t tailLength = static_cast<size_t>((frame + length) - tail);
-      memmove(sdkRsn + link.ownRsnLength, tail, tailLength);
-      memcpy(sdkRsn, link.ownRsn, link.ownRsnLength);
-      if(link.ownRsnxLength > 0U) { memcpy(frame + newLength - link.ownRsnxLength, link.ownRsnx, link.ownRsnxLength); }
+      memmove(sdkRsn + own.rsnLength, tail, tailLength);
+      memcpy(sdkRsn, own.rsn, own.rsnLength);
+      if(own.rsnxLength > 0U) { memcpy(frame + newLength - own.rsnxLength, own.rsnx, own.rsnxLength); }
       link.pending = true;
       memcpy(link.bssid, bss->bssid, 6);
       wifi_get_macaddr(STATION_IF, link.own);
       link.decision = bss->decision;
-      memcpy(link.apRsn, bss->rsn, bss->rsnLength);
-      link.apRsnLength = bss->rsnLength;
-      memcpy(link.apRsnx, bss->rsnx, bss->rsnxLength);
-      link.apRsnxLength = bss->rsnxLength;
+      memcpy(link.apElements, bss->apElements, sizeof(link.apElements));
       return newLength;
     }
 
     // A successful association response: the 4-way handshake can start.
     void beginHandshake() {
+      Supplicant::Association association;
+      bool pmkReady = false;
       if(link.decision.akm == Ie::akmSae) {
-        link.pmkReady = saePmkValid && (memcmp(saePmkBssid, link.bssid, 6) == 0);
-        if(link.pmkReady) { memcpy(link.pmk, saePmk, sizeof(link.pmk)); }
+        pmkReady = saePmkValid && (memcmp(saePmkBssid, link.bssid, 6) == 0);
+        if(pmkReady) { memcpy(association.pmk, saePmk, sizeof(association.pmk)); }
         Crypto::secureZero(saePmk, sizeof(saePmk));
         saePmkValid = false;
       } else {
         Config config;
         readConfig(config);
-        link.pmkReady = pskFor(config, link.pmk);
+        pmkReady = pskFor(config, association.pmk);
         wipeConfig(config);
       }
-      if(!link.pmkReady) { return; }
-      Supplicant::Association association;
+      OwnElements own;
+      if(!pmkReady || !buildOwnElements(link.decision, own)) {
+        Crypto::secureZero(association.pmk, sizeof(association.pmk));
+        return;
+      }
       memcpy(association.ownAddress, link.own, 6);
       memcpy(association.apAddress, link.bssid, 6);
       association.akm = link.decision.akm;
       association.groupCipher = link.decision.groupCipher;
       association.pmf = link.decision.pmf;
-      memcpy(association.pmk, link.pmk, sizeof(association.pmk));
-      association.ownRsn = link.ownRsn;
-      association.ownRsnLength = link.ownRsnLength;
-      association.ownRsnx = (link.ownRsnxLength > 0U) ? link.ownRsnx : nullptr;
-      association.ownRsnxLength = link.ownRsnxLength;
-      association.apRsn = link.apRsn;
-      association.apRsnLength = link.apRsnLength;
-      association.apRsnx = (link.apRsnxLength > 0U) ? link.apRsnx : nullptr;
-      association.apRsnxLength = link.apRsnxLength;
+      association.ownRsn = own.rsn;
+      association.ownRsnLength = own.rsnLength;
+      association.ownRsnx = (own.rsnxLength > 0U) ? own.rsnx : nullptr;
+      association.ownRsnxLength = own.rsnxLength;
+      memcpy(association.apElements, link.apElements, sizeof(association.apElements));
       link.active = supplicant()->begin(association);
-      SECURITY_LOG("handshake akm %u pmf %d h2e %d rsn %u rsnx %u ap %u/%u -> %d\n", link.decision.akm, link.decision.pmf, link.decision.h2e, link.ownRsnLength, link.ownRsnxLength, link.apRsnLength, link.apRsnxLength, link.active);
+      SECURITY_LOG("handshake akm %u pmf %d h2e %d rsn %u rsnx %u -> %d\n", link.decision.akm, link.decision.pmf, link.decision.h2e, own.rsnLength, own.rsnxLength, link.active);
       Crypto::secureZero(association.pmk, sizeof(association.pmk));
       counters.akm = link.decision.akm;
       counters.pmf = link.decision.pmf;
@@ -1295,7 +1303,7 @@ uint32_t __wrap_sta_input(void* vifArg, void* m, int rssi, int nf) {
 }
 
 int __wrap_ieee80211_send_mgmt(void* vifArg, int subtype, uint32_t argument) {
-  if((subtype == subtypeAuth) && ((argument & 0xffffU) == 1U) && !sae.sending) {
+  if((subtype == subtypeAuth) && ((argument & 0xffffU) == 1U) && !saeSending()) {
     // A new connection attempt: whatever ran before is over.
     endLink();
     saeFree();
@@ -1326,7 +1334,7 @@ int __wrap_ieee80211_send_mgmt(void* vifArg, int subtype, uint32_t argument) {
 
 void* __wrap_ieee80211_getmgtframe(uint8_t** body, int headroom, int length) {
   int size = length + static_cast<int>(frameSlack);
-  if(sae.sending && (size < static_cast<int>(sae.bodyLength))) { size = static_cast<int>(sae.bodyLength); }
+  if(saeSending() && (size < static_cast<int>(sae->bodyLength))) { size = static_cast<int>(sae->bodyLength); }
   void* const m = __real_ieee80211_getmgtframe(body, headroom, size);
   if(m != nullptr) {
     ownFrames[ownFrameNext] = m;
@@ -1355,9 +1363,9 @@ int __wrap_ppTxPkt(void* m) {
       newLength = protectManagement(frame, headerLength + actionLength, capacity);
       protectedHere = newLength > 0U;
     }
-  } else if(sae.sending && (frame[0] == subtypeAuth) && own) {
-    memcpy(frame + headerLength, sae.body, sae.bodyLength);
-    newLength = headerLength + sae.bodyLength;
+  } else if(saeSending() && (frame[0] == subtypeAuth) && own) {
+    memcpy(frame + headerLength, sae->body, sae->bodyLength);
+    newLength = headerLength + sae->bodyLength;
   } else if((frame[0] == subtypeAssocRequest) || (frame[0] == subtypeReassocRequest)) {
     endLink();
     newLength = rewriteAssocRequest(frame, length, capacity);

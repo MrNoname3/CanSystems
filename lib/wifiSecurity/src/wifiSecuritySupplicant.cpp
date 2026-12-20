@@ -61,9 +61,8 @@ namespace WifiSecurity {
       p[1] = static_cast<uint8_t>(value & 0xffU);
     }
 
-    bool sameElement(const uint8_t* a, size_t aLength, const uint8_t* b, size_t bLength) {
-      return (aLength == bLength) && ((aLength == 0U) || (memcmp(a, b, aLength) == 0));
-    }
+    // The longest frame sent: message 2 with the station's own elements as key data.
+    constexpr size_t maxFrameLength = eapolHeaderLength + keyHeaderLength + Supplicant::maxOwnElementsLength;
 
   }  // namespace
 
@@ -74,31 +73,25 @@ namespace WifiSecurity {
     reset();
     const bool akmOk = (params.akm == Ie::akmPsk) || (params.akm == Ie::akmPskSha256) || (params.akm == Ie::akmSae);
     const bool groupOk = (params.groupCipher == Ie::cipherCcmp) || (params.groupCipher == Ie::cipherTkip);
-    if(!akmOk || !groupOk || (params.ownRsn == nullptr) || (params.apRsn == nullptr) ||
-       (params.ownRsnLength > maxElementLength) || (params.apRsnLength > maxElementLength) ||
-       (params.ownRsnxLength > maxElementLength) || (params.apRsnxLength > maxElementLength) ||
+    const size_t ownRsnxLength = (params.ownRsnx != nullptr) ? params.ownRsnxLength : 0U;
+    if(!akmOk || !groupOk || (params.ownRsn == nullptr) || (params.ownRsnLength + ownRsnxLength > maxOwnElementsLength) ||
        (callbacks.send == nullptr) || (callbacks.random == nullptr) || (callbacks.installPairwise == nullptr) || (callbacks.installGroup == nullptr)) {
       return false;
     }
     association = params;
-    memcpy(ownRsn, params.ownRsn, params.ownRsnLength);
-    association.ownRsn = ownRsn;
-    memcpy(apRsn, params.apRsn, params.apRsnLength);
-    association.apRsn = apRsn;
-    if(params.ownRsnx != nullptr) {
-      memcpy(ownRsnx, params.ownRsnx, params.ownRsnxLength);
-      association.ownRsnx = ownRsnx;
-    } else {
-      association.ownRsnxLength = 0U;
-    }
-    if(params.apRsnx != nullptr) {
-      memcpy(apRsnx, params.apRsnx, params.apRsnxLength);
-      association.apRsnx = apRsnx;
-    } else {
-      association.apRsnxLength = 0U;
-    }
+    memcpy(ownElements, params.ownRsn, params.ownRsnLength);
+    if(ownRsnxLength > 0U) { memcpy(ownElements + params.ownRsnLength, params.ownRsnx, ownRsnxLength); }
+    ownElementsLength = params.ownRsnLength + ownRsnxLength;
+    association.ownRsn = nullptr;                 // the caller's buffers need not outlive begin()
+    association.ownRsnx = nullptr;
     state = State::Handshake;
     return true;
+  }
+
+  void Supplicant::apElementsDigest(const uint8_t* rsn, size_t rsnLength, const uint8_t* rsnx, size_t rsnxLength, uint8_t out[digestLength]) {
+    // Each element carries its own length octet, so the concatenation cannot be split two ways.
+    const Chunk chunks[2] = { { rsn, rsnLength }, { rsnx, (rsnx != nullptr) ? rsnxLength : 0U } };
+    Crypto::sha256(chunks, 2U, out);
   }
 
   void Supplicant::reset() {
@@ -110,7 +103,8 @@ namespace WifiSecurity {
     secureZero(pendingGtkKde, sizeof(pendingGtkKde));
     secureZero(pendingIgtkKde, sizeof(pendingIgtkKde));
     secureZero(snonce, sizeof(snonce));
-    secureZero(frameBuffer, sizeof(frameBuffer));
+    memset(ownElements, 0, sizeof(ownElements));
+    ownElementsLength = 0U;
     memset(replayCounter, 0, sizeof(replayCounter));
     memset(anonce, 0, sizeof(anonce));
     state = State::Idle;
@@ -181,9 +175,8 @@ namespace WifiSecurity {
 
   bool Supplicant::sendKey(const uint8_t* request, uint16_t keyInfo, const uint8_t* nonce, const uint8_t* keyData, size_t keyDataLength, const uint8_t kck[16], bool installAfter) {
     const size_t length = eapolHeaderLength + keyHeaderLength + keyDataLength;
-    if(length > sizeof(frameBuffer)) { return false; }
-    uint8_t* const frame = frameBuffer;
-    memset(frame, 0, length);
+    uint8_t frame[maxFrameLength] = { 0U };
+    if(length > sizeof(frame)) { return false; }
     frame[0] = eapolVersion;
     frame[1] = eapolTypeKey;
     putBe16(frame + 2, static_cast<uint16_t>(keyHeaderLength + keyDataLength));
@@ -199,7 +192,9 @@ namespace WifiSecurity {
     putBe16(key + offDataLength, static_cast<uint16_t>(keyDataLength));
     if(keyDataLength > 0U) { memcpy(key + keyHeaderLength, keyData, keyDataLength); }
     writeMic(kck, frame, length);
-    return callbacks.send(callbacks.context, frame, length, installAfter);
+    const bool sent = callbacks.send(callbacks.context, frame, length, installAfter);
+    secureZero(frame, length);
+    return sent;
   }
 
   bool Supplicant::verifyMic(uint8_t* frame, size_t frameLength) {
@@ -277,15 +272,8 @@ namespace WifiSecurity {
     tptkSet = true;
     if(state != State::Completed) { state = State::Handshake; }
 
-    uint8_t keyData[2U * maxElementLength];
-    memcpy(keyData, association.ownRsn, association.ownRsnLength);
-    size_t keyDataLength = association.ownRsnLength;
-    if(association.ownRsnxLength > 0U) {
-      memcpy(keyData + keyDataLength, association.ownRsnx, association.ownRsnxLength);
-      keyDataLength += association.ownRsnxLength;
-    }
     const uint16_t info = static_cast<uint16_t>(descriptorVersion() | infoPairwise | infoMic);
-    if(!sendKey(key, info, snonce, keyData, keyDataLength, tptk.kck, false)) { return Outcome::Ignored; }
+    if(!sendKey(key, info, snonce, ownElements, ownElementsLength, tptk.kck, false)) { return Outcome::Ignored; }
     return Outcome::Answered;
   }
 
@@ -298,8 +286,10 @@ namespace WifiSecurity {
     Ie::KeyData kd;
     if(!Ie::parseKeyData(keyData, keyDataLength, kd)) { return fail(reasonUnspecified); }
     // Downgrade protection: the RSN element and RSNXE must be exactly what the AP advertised.
-    if((kd.rsn == nullptr) || !sameElement(kd.rsn, kd.rsnLength, association.apRsn, association.apRsnLength)) { return fail(reasonIeDiffers); }
-    if(!sameElement(kd.rsnx, kd.rsnxLength, association.apRsnx, association.apRsnxLength)) { return fail(reasonIeDiffers); }
+    if(kd.rsn == nullptr) { return fail(reasonIeDiffers); }
+    uint8_t digest[digestLength];
+    apElementsDigest(kd.rsn, kd.rsnLength, kd.rsnx, kd.rsnxLength, digest);
+    if(!Crypto::constantTimeEqual(digest, association.apElements, digestLength)) { return fail(reasonIeDiffers); }
     const size_t gtkKeyLength = (association.groupCipher == Ie::cipherTkip) ? 32U : 16U;
     if((kd.gtk == nullptr) || (kd.gtkLength != 2U + gtkKeyLength)) { return fail(reasonInvalidGroupCipher); }
     if(association.pmf && ((kd.igtk == nullptr) || (kd.igtkLength != igtkKdeLength))) { return fail(reasonUnspecified); }

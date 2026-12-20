@@ -92,6 +92,13 @@ namespace WifiSecurity::Crypto {
 
   }  // namespace
 
+  void sha256(const Chunk* chunks, size_t count, uint8_t out[sha256Length]) {
+    br_sha256_context context;
+    br_sha256_init(&context);
+    for(size_t i = 0U; i < count; i++) { br_sha256_update(&context, chunks[i].data, chunks[i].length); }
+    br_sha256_out(&context, out);
+  }
+
   void hmacSha256(const uint8_t* key, size_t keyLength, const Chunk* chunks, size_t count, uint8_t out[sha256Length]) {
     hmac(&br_sha256_vtable, key, keyLength, chunks, count, out);
   }
