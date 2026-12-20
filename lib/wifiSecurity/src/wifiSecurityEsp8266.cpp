@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
+#include <iterator>
 #include <new>
 
 #include <bearssl/bearssl.h>
@@ -391,6 +393,19 @@ namespace WifiSecurity::Esp8266 {
       return (length == otherLength) && (memcmp(ssid, other, length) == 0);
     }
 
+    int hexValue(uint8_t c) {
+      if((c >= '0') && (c <= '9')) { return c - '0'; }
+      if((c >= 'a') && (c <= 'f')) { return c - 'a' + 10; }
+      if((c >= 'A') && (c <= 'F')) { return c - 'A' + 10; }
+      return -1;
+    }
+
+    // Whether the password is a PSK rather than a passphrase (see pskFor()).
+    bool isHexPsk(const Config& config) {
+      if(config.passwordLength != 64U) { return false; }
+      return std::all_of(std::begin(config.password), std::end(config.password), [](uint8_t digit) -> bool { return hexValue(digit) >= 0; });
+    }
+
     Policy::Settings policyFor(const Config& config) {
       if(!sameSsid(config.ssid, config.ssidLength, transitionSsid, transitionSsidLength)) {
         memcpy(transitionSsid, config.ssid, config.ssidLength);
@@ -403,6 +418,7 @@ namespace WifiSecurity::Esp8266 {
       policy.allowTkipGroup = settings.allowTkipGroup;
       policy.transitionDisabled = transitionOff;
       policy.havePassword = config.passwordLength > 0U;
+      policy.pskOnly = isHexPsk(config);
       return policy;
     }
 
@@ -684,13 +700,6 @@ namespace WifiSecurity::Esp8266 {
     }
 
     // --- PMK for PSK ----------------------------------------------------------------------
-
-    int hexValue(uint8_t c) {
-      if((c >= '0') && (c <= '9')) { return c - '0'; }
-      if((c >= 'a') && (c <= 'f')) { return c - 'a' + 10; }
-      if((c >= 'A') && (c <= 'F')) { return c - 'A' + 10; }
-      return -1;
-    }
 
     // A 64-digit hexadecimal password is the PSK itself (IEEE 802.11-2020 J.4.1).
     bool pskFor(const Config& config, uint8_t out[32]) {

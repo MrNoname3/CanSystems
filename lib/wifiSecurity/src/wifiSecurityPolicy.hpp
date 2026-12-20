@@ -26,6 +26,7 @@ namespace WifiSecurity::Policy {
     bool allowTkipGroup = false;                  ///< join WPA/WPA2 mixed APs (CCMP pairwise, TKIP group)
     bool transitionDisabled = false;              ///< the AP turned off WPA2 for this SSID (WPA3 13)
     bool havePassword = true;
+    bool pskOnly = false;                         ///< the password is a 64-digit PSK, which SAE cannot use
   };
 
   enum class Verdict : uint8_t {

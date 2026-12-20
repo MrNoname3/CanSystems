@@ -7,8 +7,8 @@ namespace WifiSecurity::Policy {
     // SAE comes first, then PSK-SHA256, then PSK (WPA3 2.4: a transition station picks SAE).
     // SAE and PSK with SHA-256 are only joined with PMF, as WPA3 asks of SAE; a TKIP group
     // key is never combined with them. @return The AKM suite type, or 0 for none.
-    uint8_t chooseAkm(uint32_t akms, bool pmfUsable, bool wpa2Allowed) {
-      if(((akms & Ie::suiteBit(Ie::akmSae)) != 0U) && pmfUsable) { return Ie::akmSae; }
+    uint8_t chooseAkm(uint32_t akms, bool pmfUsable, bool wpa2Allowed, bool saeUsable) {
+      if(((akms & Ie::suiteBit(Ie::akmSae)) != 0U) && pmfUsable && saeUsable) { return Ie::akmSae; }
       if(!wpa2Allowed) { return 0U; }
       if(((akms & Ie::suiteBit(Ie::akmPskSha256)) != 0U) && pmfUsable) { return Ie::akmPskSha256; }
       if((akms & Ie::suiteBit(Ie::akmPsk)) != 0U) { return Ie::akmPsk; }
@@ -56,7 +56,7 @@ namespace WifiSecurity::Policy {
     if((settings.pmf == Pmf::Required) && !pmfPossible) { return decision; }
 
     const bool wpa2Allowed = (settings.mode == Mode::Auto) && !settings.transitionDisabled;
-    decision.akm = chooseAkm(ap.akms, pmfPossible && !tkipGroup, wpa2Allowed);
+    decision.akm = chooseAkm(ap.akms, pmfPossible && !tkipGroup, wpa2Allowed, !settings.pskOnly);
     if(decision.akm == 0U) { return decision; }
     if(decision.akm == Ie::akmSae) { decision.h2e = Ie::rsnxHasH2e(rsnx, (rsnx != nullptr) ? rsnxLength : 0U); }
     decision.verdict = Verdict::Rsn;

@@ -219,6 +219,17 @@ bool test_policy_psk_sha256() {
   END_IT
 }
 
+bool test_policy_raw_psk_skips_sae() {
+  IT("does not choose SAE with a 64-digit PSK, which SAE cannot run from");
+  Policy::Settings s;
+  s.pskOnly = true;
+  const Bytes transition = rsn(4U, { 4U }, { 2U, 6U, 8U }, mfpc);
+  IS_EQUAL(decide(s, transition, rsnxH2e).akm, Ie::akmPskSha256);
+  s.mode = Policy::Mode::Wpa3Only;
+  IS_TRUE(decide(s, transition, rsnxH2e).verdict == Policy::Verdict::Reject);
+  END_IT
+}
+
 // --- PMF -----------------------------------------------------------------------------------
 
 namespace {
@@ -539,6 +550,7 @@ int main() {
   test_policy_pmf_required_setting();
   test_policy_open_and_legacy();
   test_policy_psk_sha256();
+  test_policy_raw_psk_skips_sae();
   test_pmf_drops_unprotected_deauth_and_queries();
   test_pmf_sa_query_answered_keeps_association();
   test_pmf_sa_query_timeout_disconnects();
