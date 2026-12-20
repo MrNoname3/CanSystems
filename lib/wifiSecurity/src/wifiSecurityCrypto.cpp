@@ -55,28 +55,59 @@ namespace WifiSecurity::Crypto {
       k[aesBlock - 1U] = static_cast<uint8_t>((static_cast<uint32_t>(k[aesBlock - 1U]) << 1U) ^ ((carry != 0U) ? 0x87U : 0U));
     }
 
-    // The CCMP additional authentication data and nonce of a management frame (12.5.3.3.3-4).
-    void ccmpAadNonce(const uint8_t* frame, const uint8_t pn[6], uint8_t aad[22], uint8_t nonce[13]) {
-      aad[0] = frame[0];
-      aad[1] = static_cast<uint8_t>((frame[1] & ~(fcRetry | fcPowerManagement | fcMoreData)) | fcProtected);
+    constexpr uint32_t typeMask = 0x0cU;          // first frame-control octet
+    constexpr uint32_t typeData = 0x08U;
+    constexpr uint32_t subtypeQos = 0x80U;
+    constexpr uint32_t dataSubtypeMask = 0x70U;   // masked in a data frame's AAD
+    constexpr uint32_t fcToDs = 0x01U;            // second frame-control octet
+    constexpr uint32_t fcFromDs = 0x02U;
+    constexpr uint32_t fcOrder = 0x80U;
+    constexpr size_t maxAad = 30U;                // FC, A1-A3, SC, A4 and QC
+
+    bool isData(const uint8_t* frame) { return (frame[0] & typeMask) == typeData; }
+    bool hasQos(const uint8_t* frame) { return isData(frame) && ((frame[0] & subtypeQos) != 0U); }
+    bool hasFourthAddress(const uint8_t* frame) { return isData(frame) && ((frame[1] & (fcToDs | fcFromDs)) == (fcToDs | fcFromDs)); }
+
+    // The CCMP additional authentication data and nonce (12.5.3.3.3-4) of a data or management
+    // frame whose MAC header is `macHeader` bytes long. @return The AAD's length.
+    size_t ccmpAadNonce(const uint8_t* frame, size_t macHeader, const uint8_t pn[6], uint8_t aad[maxAad], uint8_t nonce[13]) {
+      const bool qos = hasQos(frame);
+      aad[0] = isData(frame) ? static_cast<uint8_t>(frame[0] & ~dataSubtypeMask) : frame[0];
+      uint8_t fc1 = static_cast<uint8_t>((frame[1] & ~(fcRetry | fcPowerManagement | fcMoreData)) | fcProtected);
+      if(qos) { fc1 = static_cast<uint8_t>(fc1 & ~fcOrder); }
+      aad[1] = fc1;
       memcpy(aad + 2, frame + 4, 18U);              // A1, A2, A3
       aad[20] = static_cast<uint8_t>(frame[22] & 0x0fU);   // fragment number only
       aad[21] = 0U;
-      nonce[0] = 0x10U;                             // management frame, priority 0
+      size_t length = 22U;
+      if(hasFourthAddress(frame)) {
+        memcpy(aad + length, frame + 24, 6U);
+        length += 6U;
+      }
+      uint8_t priority = 0U;
+      if(qos) {
+        const size_t qc = macHeader - (((frame[1] & fcOrder) != 0U) ? 6U : 2U);   // before an HT control field
+        priority = static_cast<uint8_t>(frame[qc] & 0x0fU);
+        aad[length] = priority;
+        aad[length + 1U] = 0U;
+        length += 2U;
+      }
+      nonce[0] = isData(frame) ? priority : 0x10U;  // 0x10: management frame
       memcpy(nonce + 1, frame + 10, 6U);            // A2
       for(size_t i = 0U; i < 6U; i++) {
         nonce[7U + i] = pn[5U - i];                 // PN5 first
       }
+      return length;
     }
 
-    bool ccmRun(const uint8_t tk[16], const uint8_t aad[22], const uint8_t nonce[13], uint8_t* data, size_t length, uint8_t* tag, bool encrypt) {
+    bool ccmRun(const uint8_t tk[16], const uint8_t* aad, size_t aadLength, const uint8_t nonce[13], uint8_t* data, size_t length, uint8_t* tag, bool encrypt) {
       br_aes_ct_ctrcbc_keys keys;
       br_ccm_context ccm;
       br_aes_ct_ctrcbc_init(&keys, tk, 16U);
       br_ccm_init(&ccm, &keys.vtable);
-      bool ok = br_ccm_reset(&ccm, nonce, 13U, 22U, length, ccmpMicLength) != 0;
+      bool ok = br_ccm_reset(&ccm, nonce, 13U, aadLength, length, ccmpMicLength) != 0;
       if(ok) {
-        br_ccm_aad_inject(&ccm, aad, 22U);
+        br_ccm_aad_inject(&ccm, aad, aadLength);
         br_ccm_flip(&ccm);
         br_ccm_run(&ccm, encrypt ? 1 : 0, data, length);
         if(encrypt) {
@@ -88,6 +119,22 @@ namespace WifiSecurity::Crypto {
       secureZero(&keys, sizeof(keys));
       secureZero(&ccm, sizeof(ccm));
       return ok;
+    }
+
+    // The PN of a CCMP header, PN0 first, or false without the ExtIV bit.
+    bool ccmpHeaderPn(const uint8_t* header, uint8_t pn[6]) {
+      if((header[3] & 0x20U) == 0U) { return false; }
+      const uint8_t bytes[6] = { header[0], header[1], header[4], header[5], header[6], header[7] };
+      memcpy(pn, bytes, sizeof(bytes));
+      return true;
+    }
+
+    uint64_t pnValue(const uint8_t pn[6]) {
+      uint64_t value = 0U;
+      for(size_t i = 0U; i < 6U; i++) {
+        value |= static_cast<uint64_t>(pn[i]) << (8U * i);
+      }
+      return value;
     }
 
   }  // namespace
@@ -314,56 +361,75 @@ namespace WifiSecurity::Crypto {
     return true;
   }
 
+  size_t macHeaderLength(const uint8_t* frame) {
+    size_t length = headerLength;
+    if(hasFourthAddress(frame)) { length += 6U; }
+    if(hasQos(frame)) {
+      length += 2U;
+      if((frame[1] & fcOrder) != 0U) { length += 4U; }
+    }
+    return length;
+  }
+
   size_t ccmpProtectManagement(const uint8_t tk[16], uint64_t pn, uint8_t keyId, uint8_t* frame, size_t frameLength) {
     if(frameLength < headerLength) { return 0U; }
     const size_t bodyLength = frameLength - headerLength;
-    uint8_t pnBytes[6];
-    for(size_t i = 0U; i < 6U; i++) {
-      pnBytes[i] = static_cast<uint8_t>(pn >> (8U * i));    // PN0 first
-    }
     uint8_t* const header = frame + headerLength;
     memmove(header + ccmpHeaderLength, header, bodyLength);
-    header[0] = pnBytes[0];
-    header[1] = pnBytes[1];
+    header[0] = static_cast<uint8_t>(pn);
+    header[1] = static_cast<uint8_t>(pn >> 8);
     header[2] = 0U;
     header[3] = static_cast<uint8_t>(0x20U | ((keyId & 3U) << 6));   // ExtIV
-    header[4] = pnBytes[2];
-    header[5] = pnBytes[3];
-    header[6] = pnBytes[4];
-    header[7] = pnBytes[5];
+    header[4] = static_cast<uint8_t>(pn >> 16);
+    header[5] = static_cast<uint8_t>(pn >> 24);
+    header[6] = static_cast<uint8_t>(pn >> 32);
+    header[7] = static_cast<uint8_t>(pn >> 40);
     frame[1] = static_cast<uint8_t>(frame[1] | fcProtected);
-    uint8_t aad[22];
-    uint8_t nonce[13];
-    ccmpAadNonce(frame, pnBytes, aad, nonce);
-    uint8_t* const body = header + ccmpHeaderLength;
-    (void)ccmRun(tk, aad, nonce, body, bodyLength, body + bodyLength, true);
-    return frameLength + ccmpHeaderLength + ccmpMicLength;
+    return ccmpEncrypt(tk, frame, frameLength + ccmpHeaderLength);
   }
 
   size_t ccmpUnprotectManagement(const uint8_t tk[16], uint8_t* frame, size_t frameLength, uint64_t* pn) {
-    if(frameLength < headerLength + ccmpHeaderLength + ccmpMicLength) { return 0U; }
-    if((frame[1] & fcProtected) == 0U) { return 0U; }
-    const uint8_t* const header = frame + headerLength;
-    if((header[3] & 0x20U) == 0U) { return 0U; }    // ExtIV must be set
-    const uint8_t pnBytes[6] = { header[0], header[1], header[4], header[5], header[6], header[7] };
-    uint64_t value = 0U;
-    for(size_t i = 0U; i < 6U; i++) {
-      value |= static_cast<uint64_t>(pnBytes[i]) << (8U * i);
-    }
-    uint8_t aad[22];
-    uint8_t nonce[13];
-    ccmpAadNonce(frame, pnBytes, aad, nonce);
+    if(!ccmpDecrypt(tk, frame, frameLength, pn)) { return 0U; }
     const size_t bodyLength = frameLength - headerLength - ccmpHeaderLength - ccmpMicLength;
-    uint8_t* const body = frame + headerLength + ccmpHeaderLength;
+    memmove(frame + headerLength, frame + headerLength + ccmpHeaderLength, bodyLength);
+    frame[1] = static_cast<uint8_t>(frame[1] & ~fcProtected);
+    return headerLength + bodyLength;
+  }
+
+  size_t ccmpEncrypt(const uint8_t tk[16], uint8_t* frame, size_t frameLength) {
+    if(frameLength < headerLength) { return 0U; }
+    const size_t macHeader = macHeaderLength(frame);
+    if(frameLength < macHeader + ccmpHeaderLength) { return 0U; }
+    uint8_t pnBytes[6];
+    if(!ccmpHeaderPn(frame + macHeader, pnBytes)) { return 0U; }
+    frame[1] = static_cast<uint8_t>(frame[1] | fcProtected);
+    uint8_t aad[maxAad];
+    uint8_t nonce[13];
+    const size_t aadLength = ccmpAadNonce(frame, macHeader, pnBytes, aad, nonce);
+    uint8_t* const body = frame + macHeader + ccmpHeaderLength;
+    const size_t bodyLength = frameLength - macHeader - ccmpHeaderLength;
+    (void)ccmRun(tk, aad, aadLength, nonce, body, bodyLength, body + bodyLength, true);
+    return frameLength + ccmpMicLength;
+  }
+
+  bool ccmpDecrypt(const uint8_t tk[16], uint8_t* frame, size_t frameLength, uint64_t* pn) {
+    if((frameLength < headerLength) || ((frame[1] & fcProtected) == 0U)) { return false; }
+    const size_t macHeader = macHeaderLength(frame);
+    if(frameLength < macHeader + ccmpHeaderLength + ccmpMicLength) { return false; }
+    uint8_t pnBytes[6];
+    if(!ccmpHeaderPn(frame + macHeader, pnBytes)) { return false; }
+    uint8_t aad[maxAad];
+    uint8_t nonce[13];
+    const size_t aadLength = ccmpAadNonce(frame, macHeader, pnBytes, aad, nonce);
+    uint8_t* const body = frame + macHeader + ccmpHeaderLength;
+    const size_t bodyLength = frameLength - macHeader - ccmpHeaderLength - ccmpMicLength;
     uint8_t tag[ccmpMicLength];
     memcpy(tag, body + bodyLength, sizeof(tag));
-    if(!ccmRun(tk, aad, nonce, body, bodyLength, tag, false)) {
-      return 0U;
+    if(!ccmRun(tk, aad, aadLength, nonce, body, bodyLength, tag, false)) {
+      return false;
     }
-    memmove(frame + headerLength, body, bodyLength);
-    frame[1] = static_cast<uint8_t>(frame[1] & ~fcProtected);
-    *pn = value;
-    return headerLength + bodyLength;
+    *pn = pnValue(pnBytes);
+    return true;
   }
 
   bool bipVerify(const uint8_t igtk[16], const uint8_t* frame, size_t frameLength, uint16_t* keyId, uint64_t* ipn) {

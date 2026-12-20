@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /// @brief Cryptographic building blocks of the WPA2/WPA3 station: the IEEE 802.11 key derivation
-/// functions, the EAPOL-Key MICs, AES key wrap, and CCMP/BIP for management frames. All of it runs
+/// functions, the EAPOL-Key MICs, AES key wrap, CCMP for data and management frames and BIP. All of it runs
 /// on BearSSL's constant-time AES (`aes_ct`) and its SHA/HMAC code.
 
 namespace WifiSecurity::Crypto {
@@ -69,6 +69,22 @@ namespace WifiSecurity::Crypto {
   /// @param pn Receives the frame's packet number.
   /// @return The new frame length, or 0 when the frame is malformed or its MIC fails.
   size_t ccmpUnprotectManagement(const uint8_t tk[16], uint8_t* frame, size_t frameLength, uint64_t* pn);
+
+  /// @brief The MAC header's length: 24 bytes, a data frame's fourth address, QoS control and
+  /// HT control included.
+  size_t macHeaderLength(const uint8_t* frame);
+
+  /// @brief CCMP-encrypts in place a data or management frame that carries its 8-byte CCMP
+  /// header after the MAC header already: the PN is taken from there. Sets the Protected bit and
+  /// appends the 8-byte MIC, so the buffer needs 8 bytes beyond `frameLength`.
+  /// @return The new frame length, or 0 for a frame too short or without the ExtIV bit.
+  size_t ccmpEncrypt(const uint8_t tk[16], uint8_t* frame, size_t frameLength);
+
+  /// @brief Verifies and decrypts in place a CCMP-protected data or management frame; the MAC
+  /// header, the CCMP header and the MIC stay where they are.
+  /// @param pn Receives the frame's packet number.
+  /// @return false when the frame is malformed or its MIC fails (the body is then garbage).
+  bool ccmpDecrypt(const uint8_t tk[16], uint8_t* frame, size_t frameLength, uint64_t* pn);
 
   /// @brief Checks the BIP-CMAC-128 MME that ends a group-addressed management frame (12.5.4).
   /// @param keyId Receives the MME's key ID; @param ipn its IGTK packet number.

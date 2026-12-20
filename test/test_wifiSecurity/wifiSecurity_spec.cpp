@@ -9,7 +9,8 @@
 // as hostap's crypto_module_tests.c carries them; the SAE vector of IEEE 802.11-2020 J.10 and the
 // hash-to-element case of hostap's common_module_tests.c. The CCMP and BIP management frame
 // outputs, for the inputs of IEEE 802.11-2012 M.9.1 and M.9.2, were computed with the Python
-// cryptography package's AES-CCM and AES-CMAC.
+// cryptography package's AES-CCM and AES-CMAC, as were the QoS and four-address data frames;
+// the plain data frame is IEEE 802.11-2016 M.6.4.
 
 namespace {
 
@@ -224,6 +225,52 @@ bool test_ccmp_ignores_retry_bit() {
   END_IT
 }
 
+bool ccmpEncryptsTo(const char* tkHex, const char* plainHex, const char* protectedHex) {
+  const std::vector<uint8_t> tk = hex(tkHex);
+  const std::vector<uint8_t> plain = hex(plainHex);
+  const std::vector<uint8_t> protectedFrame = hex(protectedHex);
+  std::vector<uint8_t> frame = plain;
+  frame.resize(plain.size() + 8U);
+  return (Crypto::ccmpEncrypt(tk.data(), frame.data(), plain.size()) == protectedFrame.size()) && same(frame.data(), protectedFrame);
+}
+
+const char* const dataTk = "c97c1f67ce371185514a8a19f2bdd52f";
+const char* const qosPlain = "880a000002000000000142f52033760042f520337600300025312a00002000000000aaaa030000000800450000";
+const char* const qosProtected = "884a000002000000000142f52033760042f520337600300025312a000020000000005af46abc8478aeb4e3a78f8dd605561f660a81";
+
+bool test_ccmp_data_vectors() {
+  IT("CCMP encrypts a data, a QoS data and a four-address data frame as the reference does");
+  IS_TRUE(ccmpEncryptsTo(dataTk, "0848c32c0fd2e128a57c5030f1844408abaea5b8fcba80330ce70020769703b5f8ba1a55d02f85ae967bb62fb6cda8eb7e78a050",
+                         "0848c32c0fd2e128a57c5030f1844408abaea5b8fcba80330ce70020769703b5f3d0a2fe9a3dbf2342a643e43246e80c3c04d0197845ce0b16f97623"));
+  IS_TRUE(ccmpEncryptsTo(dataTk, qosPlain, qosProtected));
+  IS_TRUE(ccmpEncryptsTo(dataTk, "0803000002000000000102000000000202000000000340000200000000040302006001000000aaaa0300000008060001",
+                         "0843000002000000000102000000000202000000000340000200000000040302006001000000cc84b86e25d05d9e52d1c85e87a6003a8275"));
+  END_IT
+}
+
+bool test_ccmp_data_decrypt() {
+  IT("CCMP decrypts a QoS data frame in place, refuses a changed TID, address or body, and ignores the masked fields");
+  const std::vector<uint8_t> tk = hex(dataTk);
+  std::vector<uint8_t> frame = hex(qosProtected);
+  uint64_t pn = 0U;
+  IS_TRUE(Crypto::ccmpDecrypt(tk.data(), frame.data(), frame.size(), &pn));
+  IS_EQUAL(pn, 0x2aU);
+  IS_TRUE(same(frame.data() + 34, hex("aaaa030000000800450000")));
+  const size_t positions[3] = { 24U, 16U, 40U };   // 24: the TID
+  // cppcheck-suppress useStlAlgorithm ; each position is its own assertion
+  for(const size_t position : positions) {
+    std::vector<uint8_t> changed = hex(qosProtected);
+    changed[position] ^= 0x01U;
+    IS_FALSE(Crypto::ccmpDecrypt(tk.data(), changed.data(), changed.size(), &pn));
+  }
+  std::vector<uint8_t> masked = hex(qosProtected);
+  masked[25] ^= 0xffU;                              // TXOP octet, outside the AAD
+  masked[24] ^= 0x20U;                              // ack policy
+  masked[0] ^= 0x10U;                               // QoS data + CF-Ack: subtype bits outside the AAD
+  IS_TRUE(Crypto::ccmpDecrypt(tk.data(), masked.data(), masked.size(), &pn));
+  END_IT
+}
+
 bool test_bip_verifies_broadcast_deauth() {
   IT("BIP accepts the independently computed MME and refuses changed frames");
   const std::vector<uint8_t> igtk = hex("4ea9543e09cf2b1eca66ffc58bdecbcf");
@@ -396,6 +443,8 @@ int main() {
   test_ccmp_management_roundtrip();
   test_ccmp_management_rejects_tampering();
   test_ccmp_ignores_retry_bit();
+  test_ccmp_data_vectors();
+  test_ccmp_data_decrypt();
   test_bip_verifies_broadcast_deauth();
   test_sae_hunt_and_peck_j10();
   test_sae_hunt_runs_forty_rounds();
