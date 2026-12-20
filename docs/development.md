@@ -173,9 +173,10 @@ PRs would land where they cannot be merged.
 - **Wi-Fi security bench:** `pio run -e esp8266_wifi_bench -t upload`, then `pio device monitor`,
   runs `lib/wifiSecurity` on its own and prints its status every 3 s: the AKM (8 SAE, 6 PSK-SHA256,
   2 PSK), PMF, H2E, and what the frame filter dropped. It joins the device's configured network,
-  or a test AP named at build time in `WIFI_BENCH_SSID` / `WIFI_BENCH_PASSWORD`. A hotspot on a PC
-  can be the test AP: with NetworkManager it is a `wifi` connection in `ap` mode with `key-mgmt sae`
-  and `pmf 3`. Then:
+  or a test AP named at build time in `WIFI_BENCH_SSID` / `WIFI_BENCH_PASSWORD`; an address in
+  `WIFI_BENCH_STATIC_IP` replaces DHCP, with the subnet's `.1` as gateway. A hotspot on a PC
+  can be the test AP: with NetworkManager it is a `wifi` connection in `ap` mode with `key-mgmt sae`,
+  `pmf 3` and `proto rsn` (without it the hotspot does not start). Then:
   - on a WPA3 and a WPA2/WPA3 network: AKM 8 with PMF and H2E; on a WPA2-only one, AKM 2 without PMF;
   - `q` makes the stack ask the AP with an SA Query. `mgmt d0 consumed` is the AP's answer, and the
     link stays up;

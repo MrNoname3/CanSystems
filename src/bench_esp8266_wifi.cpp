@@ -16,8 +16,19 @@ namespace {
 
   bool keepalive = true;
 
+  // A /24 address given at build time, its .1 the gateway, in place of DHCP.
+  void useStaticAddress() {
+    static const char benchStaticIp[] = BENCH_STATIC_IP;
+    IPAddress address;
+    if((benchStaticIp[0] == '\0') || !address.fromString(benchStaticIp)) { return; }
+    const IPAddress gateway(address[0], address[1], address[2], 1U);
+    (void)WiFi.config(address, gateway, IPAddress(255U, 255U, 255U, 0U), gateway);
+    Serial.printf("bench: static address %s\n", address.toString().c_str());
+  }
+
   // The network given at build time, or else the one the device is configured for.
   bool begin() {
+    useStaticAddress();
     static const char benchSsid[] = BENCH_SSID;
     static const char benchPassword[] = BENCH_PASSWORD;
     if(benchSsid[0] != '\0') {
