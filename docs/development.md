@@ -150,7 +150,10 @@ The ESP8266 core is a manual git pin, and a bump of it needs one more check. `li
 reads the internals of the core's NonOS SDK build (NONOSDK22x_190703), and it refuses to compile
 under any other SDK. A core bump that keeps the SDK still wants the Wi-Fi bench run before it
 merges: a WPA3 and a WPA2 network, an SA Query, and an AP restart. The steps are under
-[Bench tools](#bench-tools).
+[Bench tools](#bench-tools). The native suite tests the stack's crypto against its own copy of
+BearSSL, pinned in `env:native_test` to the commit the core's BearSSL submodule records; an ESP8266
+build stops when the two differ (`scripts/check_bearssl_pin.py`), so a core bump that moves BearSSL
+moves that pin too.
 
 Dependabot is deliberately not used: it only runs on GitHub, which is a push mirror here, so its
 PRs would land where they cannot be merged.
