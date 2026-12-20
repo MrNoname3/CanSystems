@@ -15,6 +15,7 @@ namespace {
   constexpr uint16_t discardPort = 9U;            // the keepalive goes to the gateway's discard port
 
   bool keepalive = true;
+  uint32_t longestGapMs = 0U;                     // the longest time loop() did not run, per report
 
   // A /24 address given at build time, its .1 the gateway, in place of DHCP.
   void useStaticAddress() {
@@ -55,6 +56,8 @@ namespace {
                   s.completed ? 1 : 0, static_cast<unsigned long>(s.saeMs), s.lastSaeStatus, s.lastDeauthReason, static_cast<unsigned long>(s.droppedUnprotected),
                   static_cast<unsigned long>(s.droppedReplays), static_cast<unsigned long>(s.droppedFragments), static_cast<unsigned long>(s.rejectedBss),
                   s.altStackPeak, static_cast<unsigned long>(ESP.getFreeHeap()));
+    Serial.printf("bench: loop gap %lu ms\n", static_cast<unsigned long>(longestGapMs));
+    longestGapMs = 0U;
   }
 
   void command(int key) {
@@ -68,6 +71,14 @@ namespace {
         huntingAndPecking = !huntingAndPecking;
         WifiSecurity::Esp8266::debugHuntingAndPecking(huntingAndPecking);
         Serial.printf("bench: hunting-and-pecking %d\n", huntingAndPecking ? 1 : 0);
+        break;
+      }
+      case 'n': {
+        const int found = WiFi.scanNetworks();
+        for(int i = 0; i < found; i++) {
+          Serial.printf("bench: scan %s ch %d enc %u\n", WiFi.SSID(i).c_str(), static_cast<int>(WiFi.channel(i)), static_cast<unsigned>(WiFi.encryptionType(i)));
+        }
+        WiFi.scanDelete();
         break;
       }
       case 'd':
@@ -113,7 +124,7 @@ namespace {
 void setup() {
   Serial.begin(115200);
   Serial.setDebugOutput(true);
-  Serial.println("\nwifiSecurity bench: q SA Query, h H&P, d disconnect, r reconnect, k keepalive, s status, a open AP, w WPA2 AP, x AP off, m mode");
+  Serial.println("\nwifiSecurity bench: q SA Query, h H&P, n scan, d disconnect, r reconnect, k keepalive, s status, a open AP, w WPA2 AP, x AP off, m mode");
 #ifdef BENCH_SOFTAP_AUTHENTICATOR
   WifiSecurity::Esp8266::enableSoftApAuthenticator();
   Serial.println("bench: soft AP authenticator on");
@@ -124,6 +135,10 @@ void setup() {
 }
 
 void loop() {
+  static uint32_t previous = millis();
+  const uint32_t now = millis();
+  if(now - previous > longestGapMs) { longestGapMs = now - previous; }
+  previous = now;
   if(Serial.available() > 0) { command(Serial.read()); }
   static uint32_t last = 0U;
   if(millis() - last < reportIntervalMs) { return; }
