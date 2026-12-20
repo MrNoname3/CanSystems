@@ -1,5 +1,6 @@
 #include "wifiSecuritySae.hpp"
 
+#include <pgmspace.h>
 #include <string.h>
 
 #include <bearssl/bearssl.h>
@@ -38,7 +39,14 @@ namespace WifiSecurity::Sae {
     // 2^3 + 1 of them.
     constexpr size_t powWords = 20U * 9U;
 
-    constexpr uint8_t primeBytes[primeLength] = {
+    // The curve's constants live in flash, which only takes aligned word reads: the arithmetic
+    // reads a copy on the stack.
+    struct FlashBytes {
+      uint8_t bytes[32];
+      explicit FlashBytes(const uint8_t* source) { memcpy_P(bytes, source, sizeof(bytes)); }
+    };
+
+    const uint8_t primeBytes[primeLength] PROGMEM = {
       0xff,
       0xff,
       0xff,
@@ -72,7 +80,7 @@ namespace WifiSecurity::Sae {
       0xff,
       0xff,
     };
-    constexpr uint8_t orderBytes[scalarLength] = {
+    const uint8_t orderBytes[scalarLength] PROGMEM = {
       0xff,
       0xff,
       0xff,
@@ -107,7 +115,7 @@ namespace WifiSecurity::Sae {
       0x51,
     };
     // r - 1, the modulus hash-to-element reduces its scalar by.
-    constexpr uint8_t orderMinusOneBytes[scalarLength] = {
+    const uint8_t orderMinusOneBytes[scalarLength] PROGMEM = {
       0xff,
       0xff,
       0xff,
@@ -141,7 +149,7 @@ namespace WifiSecurity::Sae {
       0x25,
       0x50,
     };
-    constexpr uint8_t curveB[primeLength] = {
+    const uint8_t curveB[primeLength] PROGMEM = {
       0x5a,
       0xc6,
       0x35,
@@ -176,7 +184,7 @@ namespace WifiSecurity::Sae {
       0x4b,
     };
     // (p - 1) / 2, the Legendre exponent, and (p + 1) / 4, the square root exponent (p = 3 mod 4).
-    constexpr uint8_t legendreExp[primeLength] = {
+    const uint8_t legendreExp[primeLength] PROGMEM = {
       0x7f,
       0xff,
       0xff,
@@ -210,7 +218,7 @@ namespace WifiSecurity::Sae {
       0xff,
       0xff,
     };
-    constexpr uint8_t sqrtExp[primeLength] = {
+    const uint8_t sqrtExp[primeLength] PROGMEM = {
       0x3f,
       0xff,
       0xff,
@@ -290,7 +298,7 @@ namespace WifiSecurity::Sae {
       Int p;
       uint16_t p0i;
       Field() {
-        br_i15_decode(p, primeBytes, sizeof(primeBytes));
+        br_i15_decode(p, FlashBytes(primeBytes).bytes, sizeof(primeBytes));
         p0i = br_i15_ninv15(p[1]);
       }
     };
@@ -350,7 +358,7 @@ namespace WifiSecurity::Sae {
       addMod(t, x, f.p);
       addMod(t, x, f.p);
       subMod(y2, t, f.p);
-      br_i15_decode_reduce(t, curveB, sizeof(curveB), f.p);
+      br_i15_decode_reduce(t, FlashBytes(curveB).bytes, sizeof(curveB), f.p);
       addMod(y2, t, f.p);
     }
 
@@ -370,7 +378,7 @@ namespace WifiSecurity::Sae {
       memcpy(factor, qnr, sizeof(factor));
       select(factor, qr, odd);
       mulMod(num, num, factor, f.p, f.p0i);
-      powMod(num, legendreExp, f);
+      powMod(num, FlashBytes(legendreExp).bytes, f);
       Int one;
       Int minusOne;
       small(one, f.p, 1U);
@@ -397,7 +405,7 @@ namespace WifiSecurity::Sae {
         if(br_i15_iszero(out) != 0U) { continue; }
         Int symbol;
         memcpy(symbol, out, sizeof(symbol));
-        powMod(symbol, legendreExp, f);
+        powMod(symbol, FlashBytes(legendreExp).bytes, f);
         if((equal(symbol, one) != 0U) == wantResidue) { return; }
       }
     }
@@ -420,7 +428,7 @@ namespace WifiSecurity::Sae {
 
     // The point (x, y) with the y of the given parity, from the square y2 = x^3 + ax + b.
     void pointWithParity(const uint16_t* x, uint16_t* y2, uint32_t wantOdd, const Field& f, uint8_t out[pointLength]) {
-      powMod(y2, sqrtExp, f);                       // y2 now holds a root
+      powMod(y2, FlashBytes(sqrtExp).bytes, f);                       // y2 now holds a root
       Int other;
       memcpy(other, y2, sizeof(other));
       negate(other, f.p);
@@ -454,7 +462,7 @@ namespace WifiSecurity::Sae {
 
       // x1a = b / (z a) = b / 30 and x1b = (-b / a) (1 + t) = (b / 3) (1 + t).
       Int b;
-      br_i15_decode_reduce(b, curveB, sizeof(curveB), f.p);
+      br_i15_decode_reduce(b, FlashBytes(curveB).bytes, sizeof(curveB), f.p);
       Int c;
       small(c, f.p, static_cast<uint16_t>(sswuZ * curveMinusA));
       invert(c, f);
@@ -479,7 +487,7 @@ namespace WifiSecurity::Sae {
 
       Int symbol;
       memcpy(symbol, gx1, sizeof(symbol));
-      powMod(symbol, legendreExp, f);
+      powMod(symbol, FlashBytes(legendreExp).bytes, f);
       Int one;
       small(one, f.p, 1U);
       const uint32_t isResidue = equal(symbol, one) | br_i15_iszero(symbol);
@@ -534,7 +542,7 @@ namespace WifiSecurity::Sae {
     const Chunk chunks[2] = { { base, passwordLength }, { &counter, 1U } };
     Crypto::hmacSha256(addrs, sizeof(addrs), chunks, 2U, seed);
     uint8_t value[primeLength];
-    Crypto::kdfSha256(seed, sizeof(seed), "SAE Hunting and Pecking", primeBytes, sizeof(primeBytes), value, sizeof(value));
+    Crypto::kdfSha256(seed, sizeof(seed), "SAE Hunting and Pecking", FlashBytes(primeBytes).bytes, sizeof(primeBytes), value, sizeof(value));
     Int candidate;
     const uint32_t inRange = br_i15_decode_mod(candidate, value, sizeof(value), f.p);
     Int y2;
@@ -621,7 +629,7 @@ namespace WifiSecurity::Sae {
     Crypto::hkdfExtractSha256(zero, sizeof(zero), &ikm, 1U, hash);
     // val = hash mod (r - 1) + 1
     Int qm1;
-    br_i15_decode(qm1, orderMinusOneBytes, sizeof(orderMinusOneBytes));
+    br_i15_decode(qm1, FlashBytes(orderMinusOneBytes).bytes, sizeof(orderMinusOneBytes));
     Int val;
     br_i15_decode_reduce(val, hash, sizeof(hash), qm1);
     Int oneInt;
@@ -661,7 +669,7 @@ namespace WifiSecurity::Sae {
     Int r;
     Int a;
     Int b;
-    br_i15_decode(r, orderBytes, sizeof(orderBytes));
+    br_i15_decode(r, FlashBytes(orderBytes).bytes, sizeof(orderBytes));
     if(!decodeScalar(a, randBytes, r) || !decodeScalar(b, maskBytes, r)) { return false; }
     addMod(a, b, r);
     Int two;
@@ -700,7 +708,7 @@ namespace WifiSecurity::Sae {
   bool Exchange::processPeerCommit(const uint8_t scalar[scalarLength], const uint8_t element[elementLength], const uint8_t* salt, size_t saltLength) {
     Int r;
     Int peer;
-    br_i15_decode(r, orderBytes, sizeof(orderBytes));
+    br_i15_decode(r, FlashBytes(orderBytes).bytes, sizeof(orderBytes));
     if(!decodeScalar(peer, scalar, r)) { return false; }
     // A reflected commit is refused (12.4.5, processing a peer's commit).
     if(Crypto::constantTimeEqual(scalar, ownScalarBytes, scalarLength) && Crypto::constantTimeEqual(element, ownElementBytes, elementLength)) {
