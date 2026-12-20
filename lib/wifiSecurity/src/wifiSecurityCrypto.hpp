@@ -91,6 +91,10 @@ namespace WifiSecurity::Crypto {
   /// @return true when the MME is present, well formed and its MIC matches.
   bool bipVerify(const uint8_t igtk[16], const uint8_t* frame, size_t frameLength, uint16_t* keyId, uint64_t* ipn);
 
+  /// @brief Appends a BIP-CMAC-128 MME to a group-addressed management frame; the buffer needs
+  /// 18 bytes beyond `frameLength`. @return The new length.
+  size_t bipProtect(const uint8_t igtk[16], uint16_t keyId, uint64_t ipn, uint8_t* frame, size_t frameLength);
+
   /// @brief Equality of two buffers in time independent of their contents.
   bool constantTimeEqual(const uint8_t* a, const uint8_t* b, size_t length);
 

@@ -458,6 +458,31 @@ namespace WifiSecurity::Crypto {
     return ok;
   }
 
+  size_t bipProtect(const uint8_t igtk[16], uint16_t keyId, uint64_t ipn, uint8_t* frame, size_t frameLength) {
+    uint8_t* const mme = frame + frameLength;
+    mme[0] = mmeElementId;
+    mme[1] = mmeBodyLength;
+    mme[2] = static_cast<uint8_t>(keyId & 0xffU);
+    mme[3] = static_cast<uint8_t>(keyId >> 8);
+    for(size_t i = 0U; i < 6U; i++) {
+      mme[4U + i] = static_cast<uint8_t>(ipn >> (8U * i));
+    }
+    memset(mme + 10, 0, ccmpMicLength);
+    const size_t length = frameLength + mmeLength;
+    uint8_t aad[20];
+    aad[0] = frame[0];
+    aad[1] = static_cast<uint8_t>(frame[1] & ~(fcRetry | fcPowerManagement | fcMoreData));
+    memcpy(aad + 2, frame + 4, 18U);
+    const Chunk chunks[2] = {
+      { aad, sizeof(aad) },
+      { frame + headerLength, length - headerLength },
+    };
+    uint8_t mac[16];
+    aesCmac128(igtk, chunks, 2U, mac);
+    memcpy(mme + 10, mac, ccmpMicLength);
+    return length;
+  }
+
   bool constantTimeEqual(const uint8_t* a, const uint8_t* b, size_t length) {
     uint8_t diff = 0U;
     for(size_t i = 0U; i < length; i++) {

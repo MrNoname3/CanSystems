@@ -289,6 +289,23 @@ bool test_bip_verifies_broadcast_deauth() {
   END_IT
 }
 
+bool test_bip_protect() {
+  IT("BIP writes the independently computed MME onto a broadcast deauthentication");
+  const std::vector<uint8_t> igtk = hex("4ea9543e09cf2b1eca66ffc58bdecbcf");
+  const std::vector<uint8_t> expected = hex("c0000000ffffffffffff020000000000020000000000090002004c10040004000000000048dfbfa7b8278872");
+  std::vector<uint8_t> frame(expected.begin(), expected.end() - 18);
+  const size_t plainLength = frame.size();
+  frame.resize(expected.size(), 0xffU);            // whatever the buffer held
+  IS_EQUAL(Crypto::bipProtect(igtk.data(), 4U, 4U, frame.data(), plainLength), expected.size());
+  IS_TRUE(frame == expected);
+  std::vector<uint8_t> retried(expected.begin(), expected.end() - 18);
+  retried[1] = 0x38U;                               // retry, power management, more data: outside the MIC
+  retried.resize(expected.size(), 0xffU);
+  IS_EQUAL(Crypto::bipProtect(igtk.data(), 4U, 4U, retried.data(), plainLength), expected.size());
+  IS_EQUAL(memcmp(retried.data() + 2, expected.data() + 2, expected.size() - 2U), 0);
+  END_IT
+}
+
 // --- SAE -------------------------------------------------------------------------------------
 
 bool test_sae_hunt_and_peck_j10() {
@@ -446,6 +463,7 @@ int main() {
   test_ccmp_data_vectors();
   test_ccmp_data_decrypt();
   test_bip_verifies_broadcast_deauth();
+  test_bip_protect();
   test_sae_hunt_and_peck_j10();
   test_sae_hunt_runs_forty_rounds();
   test_sae_hunt_independent_of_blinding();
