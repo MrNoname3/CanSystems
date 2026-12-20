@@ -313,6 +313,9 @@ namespace WifiSecurity::Esp8266 {
     Settings settings;
     TransitionDisableHandler transitionHandler = nullptr;
     bool transitionOff = false;
+#ifdef WIFISECURITY_DEBUG
+    bool debugNoH2e = false;
+#endif
     uint8_t transitionSsid[32];
     size_t transitionSsidLength = 0U;
     Status counters;
@@ -508,6 +511,9 @@ namespace WifiSecurity::Esp8266 {
       const bool privacy = (le16(frame + headerLength + 10U) & capabilityPrivacy) != 0U;
       Policy::Decision decision = Policy::decide(policy, rsn, rsnLength, rsnx, rsnxLength, privacy);
       if((rsnLength > maxElement) || (rsnxLength > maxElement)) { decision.verdict = Policy::Verdict::Reject; }
+#ifdef WIFISECURITY_DEBUG
+      if(debugNoH2e) { decision.h2e = false; }
+#endif
       if(decision.verdict == Policy::Verdict::Reject) {
         counters.rejectedBss++;
         return false;
@@ -1307,6 +1313,8 @@ namespace WifiSecurity::Esp8266 {
     const Pmf::Rx verdict = pmf()->receive(frame, length, millis());
     SECURITY_LOG("debug deauth -> %u, query %d\n", static_cast<unsigned>(verdict), pmf()->saQueryRunning());
   }
+
+  void debugHuntingAndPecking(bool on) { debugNoH2e = on; }
 #endif
 
 } // namespace WifiSecurity::Esp8266

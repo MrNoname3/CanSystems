@@ -178,8 +178,11 @@ PRs would land where they cannot be merged.
   can be the test AP: with NetworkManager it is a `wifi` connection in `ap` mode with `key-mgmt sae`,
   `pmf 3` and `proto rsn` (without it the hotspot does not start). Then:
   - on a WPA3 and a WPA2/WPA3 network: AKM 8 with PMF and H2E; on a WPA2-only one, AKM 2 without PMF;
+    with the 64-digit PSK as the password, AKM 6 or 2, as SAE needs the passphrase;
   - `q` makes the stack ask the AP with an SA Query. `mgmt d0 consumed` is the AP's answer, and the
     link stays up;
+  - `h` switches SAE to hunting-and-pecking from the next join (`d`, then `r`): H2E 0, on an AP
+    that offers both;
   - `d` disconnects: the AP logs the station leaving. `r` joins again without a rejection
     (association status 30 would mean the AP never took the protected deauthentication);
   - stopping and starting the AP: the station disconnects at once, without waiting for beacon loss,

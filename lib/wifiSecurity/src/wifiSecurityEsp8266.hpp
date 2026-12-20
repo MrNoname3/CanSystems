@@ -65,6 +65,10 @@ namespace WifiSecurity::Esp8266 {
   /// @brief Bench aid: feeds the stack an unprotected deauthentication from the AP, which
   /// starts an SA Query on a PMF link.
   void debugStartSaQuery();
+
+  /// @brief Bench aid: SAE uses hunting-and-pecking from the next scan on, even where the AP
+  /// offers hash-to-element.
+  void debugHuntingAndPecking(bool on);
 #endif
 
 } // namespace WifiSecurity::Esp8266

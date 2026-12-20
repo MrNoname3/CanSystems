@@ -63,6 +63,13 @@ namespace {
         Serial.println("bench: SA Query");
         WifiSecurity::Esp8266::debugStartSaQuery();
         break;
+      case 'h': {
+        static bool huntingAndPecking = false;
+        huntingAndPecking = !huntingAndPecking;
+        WifiSecurity::Esp8266::debugHuntingAndPecking(huntingAndPecking);
+        Serial.printf("bench: hunting-and-pecking %d\n", huntingAndPecking ? 1 : 0);
+        break;
+      }
       case 'd':
         Serial.println("bench: disconnect");
         WiFi.disconnect();
@@ -106,7 +113,7 @@ namespace {
 void setup() {
   Serial.begin(115200);
   Serial.setDebugOutput(true);
-  Serial.println("\nwifiSecurity bench: q SA Query, d disconnect, r reconnect, k keepalive, s status, a open AP, w WPA2 AP, x AP off, m mode");
+  Serial.println("\nwifiSecurity bench: q SA Query, h H&P, d disconnect, r reconnect, k keepalive, s status, a open AP, w WPA2 AP, x AP off, m mode");
 #ifdef BENCH_SOFTAP_AUTHENTICATOR
   WifiSecurity::Esp8266::enableSoftApAuthenticator();
   Serial.println("bench: soft AP authenticator on");
