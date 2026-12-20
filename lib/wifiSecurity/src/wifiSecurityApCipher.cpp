@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "wifiSecurityCrypto.hpp"
+#include "wifiSecurityPmf.hpp"
 
 namespace WifiSecurity {
 
@@ -52,7 +53,7 @@ namespace WifiSecurity {
 
   bool ApCipher::hasStation(const uint8_t address[addressLength]) const { return find(address) != nullptr; }
 
-  bool ApCipher::setPairwise(const uint8_t address[addressLength], const uint8_t key[keyLength]) {
+  bool ApCipher::setPairwise(const uint8_t address[addressLength], const uint8_t key[keyLength], bool managementProtected) {
     removeStation(address);
     for(Station*& slot : stations) {
       if(slot == nullptr) {
@@ -60,10 +61,30 @@ namespace WifiSecurity {
         if(slot == nullptr) { return false; }
         memcpy(slot->address, address, addressLength);
         memcpy(slot->key, key, keyLength);
+        slot->protectManagement = managementProtected;
         return true;
       }
     }
     return false;
+  }
+
+  bool ApCipher::protectsManagement(const uint8_t address[addressLength]) const {
+    const Station* const station = find(address);
+    return (station != nullptr) && station->protectManagement;
+  }
+
+  bool ApCipher::setIntegrityGroup(uint16_t keyId, const uint8_t key[keyLength]) {
+    if((keyId != 4U) && (keyId != 5U)) { return false; }
+    memcpy(integrityKey, key, keyLength);
+    integrityKeyId = keyId;
+    integrityLastSent = 0U;
+    return true;
+  }
+
+  void ApCipher::integritySequence(uint8_t ipn[6]) const {
+    for(size_t i = 0U; i < 6U; i++) {
+      ipn[i] = static_cast<uint8_t>(integrityLastSent >> (8U * i));
+    }
   }
 
   void ApCipher::removeStation(const uint8_t address[addressLength]) {
@@ -95,10 +116,15 @@ namespace WifiSecurity {
     groupKeyId = 0U;
     groupLastSent = 0U;
     groupSent = false;
+    Crypto::secureZero(integrityKey, sizeof(integrityKey));
+    integrityKeyId = 0U;
+    integrityLastSent = 0U;
   }
 
   bool ApCipher::admitsPlain(const uint8_t* frame, size_t length) const {
-    if((length < 24U) || ((frame[0] & typeMask) != typeData) || ((frame[0] & subtypeNoData) != 0U)) { return true; }
+    if(length < 24U) { return true; }
+    if((frame[0] & typeMask) == typeManagement) { return !Pmf::isRobust(frame, length) || !protectsManagement(frame + 10); }
+    if(((frame[0] & typeMask) != typeData) || ((frame[0] & subtypeNoData) != 0U)) { return true; }
     return find(frame + 10) == nullptr;
   }
 
@@ -120,6 +146,7 @@ namespace WifiSecurity {
     Station* const station = find(frame + 10);
     const size_t macHeader = Crypto::macHeaderLength(frame);
     if((station == nullptr) || (length < macHeader + ccmpHeaderLength + micLength)) { return false; }
+    if((slot == managementSlot) && !station->protectManagement) { return false; }
     uint8_t keyId = 0U;
     uint64_t pn = 0U;
     if(!readCcmpHeader(frame + macHeader, keyId, pn) || (keyId != 0U)) { return false; }
@@ -130,6 +157,33 @@ namespace WifiSecurity {
     station->received[slot] = verified;
     station->receivedSeen |= seenBit;
     return true;
+  }
+
+  size_t ApCipher::protectManagement(uint8_t* frame, size_t length, size_t capacity, uint64_t pn) {
+    if((length < 24U) || ((frame[0] & typeMask) != typeManagement)) { return 0U; }
+    if(isGroup(frame + 4)) {
+      if((integrityKeyId == 0U) || (capacity < length + mmeLength)) { return 0U; }
+      integrityLastSent++;
+      return Crypto::bipProtect(integrityKey, integrityKeyId, integrityLastSent, frame, length);
+    }
+    Station* const station = find(frame + 4);
+    if((station == nullptr) || !station->protectManagement || (capacity < length + overhead)) { return 0U; }
+    if(station->sent && (pn <= station->lastSent)) { return 0U; }
+    const size_t protectedLength = Crypto::ccmpProtectManagement(station->key, pn, 0U, frame, length);
+    if(protectedLength != 0U) {
+      station->lastSent = pn;
+      station->sent = true;
+    }
+    return protectedLength;
+  }
+
+  size_t ApCipher::stripManagement(uint8_t* frame, size_t length) {
+    constexpr size_t headerLength = 24U;
+    if(length < headerLength + overhead) { return length; }
+    const size_t bodyLength = length - headerLength - overhead;
+    memmove(frame + headerLength, frame + headerLength + ccmpHeaderLength, bodyLength);
+    frame[1] = static_cast<uint8_t>(frame[1] & ~static_cast<uint32_t>(fcProtected));
+    return headerLength + bodyLength;
   }
 
   size_t ApCipher::transmit(uint8_t* frame, size_t length) {

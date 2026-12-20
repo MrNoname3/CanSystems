@@ -75,6 +75,21 @@ namespace {
 
   bool receive(ApCipher& cipher, Bytes frame) { return cipher.receive(frame.data(), frame.size()); }
 
+  // A management frame of `subtype` from `from` to `to`, BSSID the AP, with `body`.
+  Bytes management(uint8_t subtype, const Bytes& to, const Bytes& from, const Bytes& content) {
+    Bytes frame = { static_cast<uint8_t>(subtype << 4), 0x00, 0x00, 0x00 };
+    frame.insert(frame.end(), to.begin(), to.end());
+    frame.insert(frame.end(), from.begin(), from.end());
+    frame.insert(frame.end(), ap.begin(), ap.end());
+    frame.insert(frame.end(), { 0x20, 0x00 });
+    frame.insert(frame.end(), content.begin(), content.end());
+    return frame;
+  }
+
+  const Bytes deauthReason = hex("0700");
+  const Bytes saQueryRequest = hex("08001234");
+  const Bytes publicAction = hex("0400");
+
 }  // namespace
 
 bool test_transmit_unicast() {
@@ -236,6 +251,105 @@ bool test_table_limit() {
   END_IT
 }
 
+bool test_protect_management_unicast() {
+  IT("protects a unicast management frame only for a station with management frame protection, under a fresh PN");
+  ApCipher cipher;
+  IS_TRUE(cipher.setPairwise(station.data(), tk.data()));
+  IS_FALSE(cipher.protectsManagement(station.data()));
+  Bytes frame = management(0x0cU, station, ap, deauthReason);
+  const size_t plainLength = frame.size();
+  frame.resize(plainLength + ApCipher::overhead);
+  IS_EQUAL(cipher.protectManagement(frame.data(), plainLength, frame.size(), 5U), 0U);
+  IS_TRUE(cipher.setPairwise(station.data(), tk.data(), true));
+  IS_TRUE(cipher.protectsManagement(station.data()));
+  IS_EQUAL(cipher.protectManagement(frame.data(), plainLength, frame.size() - 1U, 5U), 0U);
+  IS_EQUAL(cipher.protectManagement(frame.data(), plainLength, frame.size(), 5U), frame.size());
+  uint64_t pn = 0U;
+  Bytes check = frame;
+  IS_EQUAL(Crypto::ccmpUnprotectManagement(tk.data(), check.data(), check.size(), &pn), plainLength);
+  IS_EQUAL(pn, 5U);
+  IS_EQUAL(memcmp(check.data() + 24, deauthReason.data(), deauthReason.size()), 0);
+  Bytes again = management(0x0cU, station, ap, deauthReason);
+  again.resize(plainLength + ApCipher::overhead);
+  IS_EQUAL(cipher.protectManagement(again.data(), plainLength, again.size(), 5U), 0U);
+  IS_EQUAL(cipher.protectManagement(again.data(), plainLength, again.size(), 6U), again.size());
+  Bytes stranger = management(0x0cU, hex("020000000009"), ap, deauthReason);
+  stranger.resize(plainLength + ApCipher::overhead);
+  IS_EQUAL(cipher.protectManagement(stranger.data(), plainLength, stranger.size(), 7U), 0U);
+  END_IT
+}
+
+bool test_protect_management_group() {
+  IT("signs a group-addressed management frame with BIP under the IGTK, its IPN counting up");
+  ApCipher cipher;
+  const Bytes broadcast = hex("ffffffffffff");
+  Bytes frame = management(0x0cU, broadcast, ap, deauthReason);
+  const size_t plainLength = frame.size();
+  frame.resize(plainLength + ApCipher::mmeLength);
+  IS_EQUAL(cipher.protectManagement(frame.data(), plainLength, frame.size(), 1U), 0U);
+  IS_FALSE(cipher.setIntegrityGroup(1U, gtk.data()));
+  IS_TRUE(cipher.setIntegrityGroup(5U, gtk.data()));
+  IS_EQUAL(cipher.protectManagement(frame.data(), plainLength, frame.size() - 1U, 1U), 0U);
+  IS_EQUAL(cipher.protectManagement(frame.data(), plainLength, frame.size(), 1U), frame.size());
+  uint16_t keyId = 0U;
+  uint64_t ipn = 0U;
+  IS_TRUE(Crypto::bipVerify(gtk.data(), frame.data(), frame.size(), &keyId, &ipn));
+  IS_EQUAL(keyId, 5U);
+  IS_EQUAL(ipn, 1U);
+  Bytes second = management(0x0cU, broadcast, ap, deauthReason);
+  second.resize(plainLength + ApCipher::mmeLength);
+  IS_EQUAL(cipher.protectManagement(second.data(), plainLength, second.size(), 1U), second.size());
+  IS_TRUE(Crypto::bipVerify(gtk.data(), second.data(), second.size(), &keyId, &ipn));
+  IS_EQUAL(ipn, 2U);
+  uint8_t sequence[6] = { 0U };
+  cipher.integritySequence(sequence);
+  IS_EQUAL(sequence[0], 2U);
+  IS_TRUE(cipher.setIntegrityGroup(4U, otherTk.data()));
+  cipher.integritySequence(sequence);
+  IS_EQUAL(sequence[0], 0U);
+  cipher.clear();
+  IS_EQUAL(cipher.protectManagement(second.data(), plainLength, second.size(), 1U), 0U);
+  END_IT
+}
+
+bool test_receive_management() {
+  IT("decrypts a protected management frame only from a station with management frame protection, and strips it");
+  ApCipher cipher;
+  Bytes frame = management(0x0dU, ap, station, saQueryRequest);
+  const size_t plainLength = frame.size();
+  frame.resize(plainLength + ApCipher::overhead);
+  IS_EQUAL(Crypto::ccmpProtectManagement(tk.data(), 9U, 0U, frame.data(), plainLength), frame.size());
+  IS_TRUE(cipher.setPairwise(station.data(), tk.data()));
+  IS_FALSE(receive(cipher, frame));
+  IS_TRUE(cipher.setPairwise(station.data(), tk.data(), true));
+  Bytes copy = frame;
+  IS_TRUE(cipher.receive(copy.data(), copy.size()));
+  IS_EQUAL(ApCipher::stripManagement(copy.data(), copy.size()), plainLength);
+  IS_EQUAL(copy[1] & 0x40U, 0U);
+  IS_EQUAL(memcmp(copy.data() + 24, saQueryRequest.data(), saQueryRequest.size()), 0);
+  IS_FALSE(receive(cipher, frame));                 // replayed
+  IS_TRUE(receive(cipher, fromStation(tk, 0U, 1U))); // data counts apart from management
+  END_IT
+}
+
+bool test_admits_plain_management() {
+  IT("refuses an unprotected robust management frame from a station with management frame protection");
+  ApCipher cipher;
+  const Bytes deauth = management(0x0cU, ap, station, deauthReason);
+  const Bytes query = management(0x0dU, ap, station, saQueryRequest);
+  const Bytes publicFrame = management(0x0dU, ap, station, publicAction);
+  IS_TRUE(cipher.setPairwise(station.data(), tk.data()));
+  IS_TRUE(cipher.admitsPlain(deauth.data(), deauth.size()));
+  IS_TRUE(cipher.admitsPlain(query.data(), query.size()));
+  IS_TRUE(cipher.setPairwise(station.data(), tk.data(), true));
+  IS_FALSE(cipher.admitsPlain(deauth.data(), deauth.size()));
+  IS_FALSE(cipher.admitsPlain(query.data(), query.size()));
+  IS_TRUE(cipher.admitsPlain(publicFrame.data(), publicFrame.size()));
+  const Bytes assoc = management(0x00U, ap, station, hex("31040a00"));
+  IS_TRUE(cipher.admitsPlain(assoc.data(), assoc.size()));
+  END_IT
+}
+
 int main() {
   SUITE("ApCipher");
   test_transmit_unicast();
@@ -247,5 +361,9 @@ int main() {
   test_admits_plain();
   test_remove_and_rekey();
   test_table_limit();
+  test_protect_management_unicast();
+  test_protect_management_group();
+  test_receive_management();
+  test_admits_plain_management();
   FINISH
 }
