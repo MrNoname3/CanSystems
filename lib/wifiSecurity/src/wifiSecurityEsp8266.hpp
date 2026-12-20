@@ -8,9 +8,9 @@
 /// @brief Station security for the ESP8266 NonOS SDK 2.2.x (NONOSDK22x_190703): WPA3-Personal
 /// (SAE, hash-to-element and hunting-and-pecking), WPA2-Personal with CCMP (PSK and PSK-SHA256),
 /// management frame protection, and a receive filter against plaintext injection, fragment and
-/// A-MSDU attacks and CCMP replays. It defines the station and access point functions of the
-/// SDK's libwpa, so the linker takes none of libwpa's own supplicant or authenticator, and it sees
-/// the frames through link-time wraps, so the firmware must link with these flags:
+/// A-MSDU attacks and CCMP replays. It defines every libwpa function the rest of the SDK calls, so
+/// the firmware links without libwpa, and it sees the frames through link-time wraps, so the
+/// firmware must link with these flags:
 ///
 ///     -Wl,--wrap=sta_input -Wl,--wrap=ieee80211_send_mgmt -Wl,--wrap=ieee80211_getmgtframe
 ///     -Wl,--wrap=ppTxPkt
