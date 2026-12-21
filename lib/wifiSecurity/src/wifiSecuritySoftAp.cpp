@@ -12,9 +12,14 @@
 #include <new>
 
 #include "wifiSecurityApCipher.hpp"
+#include "wifiSecurityApSaQuery.hpp"
 #include "wifiSecurityAuthenticator.hpp"
 #include "wifiSecurityEsp8266.hpp"
+#include "wifiSecurityIe.hpp"
+#include "wifiSecurityCrypto.hpp"
+#include "wifiSecurityPmf.hpp"
 #include "wifiSecurityRandom.hpp"
+#include "wifiSecuritySaeResponder.hpp"
 #include "wifiSecuritySoftApHooks.hpp"
 
 extern "C" {
@@ -53,7 +58,11 @@ extern ETSTimer resend_eapol;
 namespace {
 
   using WifiSecurity::ApCipher;
+  using WifiSecurity::ApSaQuery;
   using WifiSecurity::Authenticator;
+  using WifiSecurity::SaeResponder;
+  namespace Ie = WifiSecurity::Ie;
+  namespace Sae = WifiSecurity::Sae;
 
   // What the SDK reads of libwpa's struct wpa_authenticator: it frees group and wpaElement
   // when the access point stops, takes the RSN element of its beacons from wpaElement, and
@@ -74,6 +83,14 @@ namespace {
   constexpr uint32_t wpaRsn = 2U;                 // config wpa bit: RSN (WPA2)
   constexpr int invalidElement = 1;               // WPA_INVALID_IE
   constexpr uint16_t reasonInvalidElement = 13U;
+  constexpr uint16_t reasonNoLongerValid = 2U;
+  constexpr size_t headerLength = 24U;
+  constexpr uint8_t subtypeAssocRequest = 0x00U;
+  constexpr uint8_t subtypeAssocResponse = 0x10U;
+  constexpr uint8_t subtypeReassocRequest = 0x20U;
+  constexpr uint8_t subtypeReassocResponse = 0x30U;
+  constexpr uint8_t subtypeAuthentication = 0xb0U;
+  constexpr uint8_t subtypeAction = 0xd0U;
   constexpr uint32_t tickMs = 250U;
   constexpr size_t maxDeauthPending = 4U;
   const uint8_t broadcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
@@ -81,11 +98,17 @@ namespace {
   alignas(4) const char refusedFormat[] PROGMEM = "wifisecurity: a WPA2 access point needs enableSoftApAuthenticator(); this one admits no station\n";
   alignas(4) const char sentAwayFormat[] PROGMEM = "wifisecurity: station %02x:%02x:%02x:%02x:%02x:%02x sent away, reason %u\n";
 
+  WifiSecurity::Esp8266::SoftApSettings settings;
+
   // The access point being served; replaced when the next one starts.
   struct Server {
-    explicit Server(const Authenticator::Callbacks& callbacks) :
-      authenticator(callbacks) {}
+    Server(const Authenticator::Callbacks& callbacks, const SaeResponder::Callbacks& saeCallbacks, const ApSaQuery::Callbacks& queryCallbacks) :
+      authenticator(callbacks),
+      responder(saeCallbacks),
+      saQuery(queryCallbacks) {}
     Authenticator authenticator;
+    SaeResponder responder;
+    ApSaQuery saQuery;
     ApCipher cipher;
     uint8_t address[6] = { 0U };
     struct Deauth {
@@ -141,6 +164,16 @@ namespace {
     ets_timer_arm_new(&resend_eapol, static_cast<int>(ms), 0, 1);
   }
 
+  void queueSendAway(const uint8_t* a, uint16_t reason) {
+    sdkPrintf(sentAwayFormat, a[0], a[1], a[2], a[3], a[4], a[5], reason);
+    if(server->deauthCount < maxDeauthPending) {
+      memcpy(server->deauthPending[server->deauthCount].address, a, 6U);
+      server->deauthPending[server->deauthCount].reason = reason;
+      server->deauthCount++;
+    }
+    armTick(0U);
+  }
+
   // Runs from the SDK's timer task, so a station is never sent away from inside the receive
   // path that found it failing.
   void tick(void* /*unused*/) {
@@ -150,7 +183,10 @@ namespace {
       const Server::Deauth& d = server->deauthPending[server->deauthCount];
       sendAway(d.address, d.reason);
     }
-    if(server->authenticator.tick(millis())) { armTick(tickMs); }
+    const bool handshakes = server->authenticator.tick(millis());
+    const bool exchanges = server->responder.tick(millis());
+    const bool queries = server->saQuery.tick(millis());
+    if(handshakes || exchanges || queries) { armTick(tickMs); }
   }
 
   // --- Authenticator callbacks ---------------------------------------------------------
@@ -175,7 +211,7 @@ namespace {
 
   bool installPairwise(void* /*context*/, const Authenticator::Station& station, const uint8_t tk[16]) {
     const size_t entry = static_cast<size_t>(nodeOf(station)[232]) + 1U;
-    return server->cipher.setPairwise(station.address(), tk) && storeKeyEntry(entry, static_cast<int>(entry) + 1);
+    return server->cipher.setPairwise(station.address(), tk, station.usesPmf()) && storeKeyEntry(entry, static_cast<int>(entry) + 1);
   }
 
   bool installGroup(void* /*context*/, uint8_t keyId, const uint8_t gtk[Authenticator::gtkLength]) {
@@ -191,6 +227,26 @@ namespace {
     if(slot != nullptr) { memcpy(rsc, slot + keyEntryPacketNumber, 6U); }
   }
 
+  bool installIntegrityGroup(void* /*context*/, uint16_t keyId, const uint8_t igtk[Authenticator::gtkLength]) {
+    return server->cipher.setIntegrityGroup(keyId, igtk);
+  }
+
+  void integrityGroupSequence(void* /*context*/, uint8_t ipn[6]) { server->cipher.integritySequence(ipn); }
+
+  bool saePmk(void* /*context*/, const Authenticator::Station& station, const uint8_t** pmk, const uint8_t** pmkid) {
+    return server->responder.pmkFor(station.address(), pmk, pmkid);
+  }
+
+  bool saeSend(void* /*context*/, const uint8_t peer[6], const uint8_t* body, size_t length) {
+    return WifiSecurity::Esp8266::sendAccessPointManagement(peer, subtypeAuthentication, body, length);
+  }
+
+  bool saQuerySend(void* /*context*/, const uint8_t peer[6], const uint8_t* body, size_t length) {
+    return WifiSecurity::Esp8266::sendAccessPointManagement(peer, subtypeAction, body, length);
+  }
+
+  void saQueryExpired(void* /*context*/, const uint8_t peer[6]) { queueSendAway(peer, reasonNoLongerValid); }
+
   void authorize(void* /*context*/, const Authenticator::Station& station) {
     uint8_t* const node = nodeOf(station);
     node[24] = 0U;
@@ -198,14 +254,7 @@ namespace {
   }
 
   void deauthenticate(void* /*context*/, const Authenticator::Station& station, uint16_t reason) {
-    const uint8_t* const a = station.address();
-    sdkPrintf(sentAwayFormat, a[0], a[1], a[2], a[3], a[4], a[5], reason);
-    if(server->deauthCount < maxDeauthPending) {
-      memcpy(server->deauthPending[server->deauthCount].address, a, 6U);
-      server->deauthPending[server->deauthCount].reason = reason;
-      server->deauthCount++;
-    }
-    armTick(0U);
+    queueSendAway(station.address(), reason);
   }
 
   // A station is limited to EAPOL until the handshake authorizes it, whatever the SDK left there.
@@ -226,6 +275,30 @@ namespace {
   };
   const EntryPoints* entryPoints = nullptr;
 
+  struct PtWork {
+    uint8_t pt[Sae::pointLength];
+    bool ok;
+  };
+
+  // The password's hash-to-element PT, from the access point's configuration.
+  void derivePt(void* arg) {
+    PtWork* const work = static_cast<PtWork*>(arg);
+    struct softap_config conf;
+    memset(&conf, 0, sizeof(conf));
+    work->ok = wifi_softap_get_config(&conf);
+    const size_t ssidLength = (conf.ssid_len > 0U) ? conf.ssid_len : strnlen(reinterpret_cast<const char*>(conf.ssid), sizeof(conf.ssid));
+    const size_t passwordLength = strnlen(reinterpret_cast<const char*>(conf.password), sizeof(conf.password));
+    work->ok = work->ok && Sae::derivePt(conf.ssid, ssidLength, conf.password, passwordLength, nullptr, 0U, work->pt);
+    WifiSecurity::Crypto::secureZero(&conf, sizeof(conf));
+  }
+
+  bool beginResponder(const uint8_t* address) {
+    PtWork work = {};
+    const bool ok = WifiSecurity::Esp8266::runOnSaeStack(derivePt, &work) && work.ok && server->responder.begin(address, work.pt);
+    WifiSecurity::Crypto::secureZero(&work, sizeof(work));
+    return ok;
+  }
+
   bool startServing(Placeholder& placeholder) {
     delete server;
     server = nullptr;
@@ -237,21 +310,37 @@ namespace {
     callbacks.installPairwise = installPairwise;
     callbacks.installGroup = installGroup;
     callbacks.groupSequence = groupSequence;
+    callbacks.installIntegrityGroup = installIntegrityGroup;
+    callbacks.integrityGroupSequence = integrityGroupSequence;
+    callbacks.saePmk = saePmk;
     callbacks.authorize = authorize;
     callbacks.deauthenticate = deauthenticate;
     callbacks.random = WifiSecurity::Esp8266::randomBytes;
-    server = new(std::nothrow) Server(callbacks);
+    SaeResponder::Callbacks saeCallbacks;
+    saeCallbacks.send = saeSend;
+    saeCallbacks.random = WifiSecurity::Esp8266::randomBytes;
+    ApSaQuery::Callbacks queryCallbacks;
+    queryCallbacks.send = saQuerySend;
+    queryCallbacks.random = WifiSecurity::Esp8266::randomBytes;
+    queryCallbacks.expired = saQueryExpired;
+    server = new(std::nothrow) Server(callbacks, saeCallbacks, queryCallbacks);
     if(server == nullptr) { return false; }
     memcpy(server->address, placeholder.address, sizeof(server->address));
+    Authenticator::Config config;
+    config.psk = settings.psk;
+    config.sae = settings.sae;
+    if(settings.sae) { config.pmf = settings.psk ? Authenticator::Pmf::Capable : Authenticator::Pmf::Required; }
     Authenticator& a = server->authenticator;
-    if(a.begin(placeholder.address, g_ic + 0x321)) { placeholder.wpaElement = static_cast<uint8_t*>(malloc(a.rsnElementLength())); }
+    const bool ready = (!settings.sae || beginResponder(placeholder.address)) && a.begin(placeholder.address, config, g_ic + 0x321);
+    if(ready) { placeholder.wpaElement = static_cast<uint8_t*>(malloc(a.beaconElementsLength())); }
     if(placeholder.wpaElement == nullptr) {
       delete server;
       server = nullptr;
       return false;
     }
-    memcpy(placeholder.wpaElement, a.rsnElement(), a.rsnElementLength());
-    placeholder.wpaElementLength = a.rsnElementLength();
+    // The SDK copies these octets into its beacons and probe responses whole, the RSNXE too.
+    memcpy(placeholder.wpaElement, a.beaconElements(), a.beaconElementsLength());
+    placeholder.wpaElementLength = a.beaconElementsLength();
     ets_timer_disarm(&resend_eapol);
     ets_timer_setfn(&resend_eapol, tick, nullptr);
     return true;
@@ -282,6 +371,7 @@ namespace {
     if(server != nullptr) {
       server->authenticator.remove(*station);
       server->cipher.removeStation(station->address());
+      server->saQuery.forget(station->address());
     }
     delete station;
   }
@@ -300,13 +390,107 @@ namespace {
 
   size_t cipherTransmit(uint8_t* frame, size_t length) { return (server != nullptr) ? server->cipher.transmit(frame, length) : 0U; }
 
+  // The access point's robust management frames: to a station with management frame
+  // protection under the next packet number of the key entry the SDK numbers its data from,
+  // group-addressed ones with BIP once an IGTK is in.
+  size_t cipherProtectManagement(uint8_t* frame, size_t length, size_t capacity) {
+    if((server == nullptr) || (length < 24U) || (memcmp(frame + 10, server->address, 6U) != 0) || !WifiSecurity::Pmf::isRobust(frame, length)) { return length; }
+    if((frame[4] & 0x01U) != 0U) { return server->cipher.hasIntegrityGroup() ? server->cipher.protectManagement(frame, length, capacity, 0U) : length; }
+    if(!server->cipher.protectsManagement(frame + 4)) { return length; }
+    const uint8_t* const node = static_cast<const uint8_t*>(cnx_node_search(frame + 4));
+    uint8_t* const entry = (node != nullptr) ? *keyEntry(static_cast<size_t>(node[232]) + 1U) : nullptr;
+    if(entry == nullptr) { return 0U; }
+    uint32_t* const counter = reinterpret_cast<uint32_t*>(entry + keyEntryPacketNumber);
+    const uint64_t pn = ((static_cast<uint64_t>(counter[1]) << 32) | counter[0]) + 1U;
+    const size_t protectedLength = server->cipher.protectManagement(frame, length, capacity, pn);
+    if(protectedLength != 0U) {
+      counter[0] = static_cast<uint32_t>(pn);
+      counter[1] = static_cast<uint32_t>(pn >> 32);
+    }
+    return protectedLength;
+  }
+
+  uint8_t responseSubtype(const uint8_t* request) { return (request[0] == subtypeReassocRequest) ? subtypeReassocResponse : subtypeAssocResponse; }
+
+  // An SAE (re)association request the responder holds no matching exchange for, typically PMKSA
+  // caching after the station's state here is gone, is refused with status 53 rather than
+  // admitted and torn down: only that status makes the station drop its PMKSA and run SAE again.
+  bool refuseStalePmksa(const uint8_t* frame, size_t length) {
+    if((frame[0] != subtypeAssocRequest) && (frame[0] != subtypeReassocRequest)) { return false; }
+    const size_t fixed = headerLength + ((frame[0] == subtypeReassocRequest) ? 10U : 4U);
+    if(length < fixed) { return false; }
+    const uint8_t* const element = Ie::findElement(frame + fixed, length - fixed, Ie::elementRsn);
+    if(element == nullptr) { return false; }
+    const uint8_t* pmk = nullptr;
+    const uint8_t* pmkid = nullptr;
+    if(!server->responder.pmkFor(frame + 10, &pmk, &pmkid)) { pmkid = nullptr; }
+    if(!server->authenticator.needsFreshSae(element, length - static_cast<size_t>(element - frame), pmkid)) { return false; }
+    const uint8_t body[] = { 0x11U, 0x00U, static_cast<uint8_t>(Authenticator::statusInvalidPmkid), 0x00U, 0x00U, 0x00U };
+    (void)WifiSecurity::Esp8266::sendAccessPointManagement(frame + 10, responseSubtype(frame), body, sizeof(body));
+    return true;
+  }
+
+  // SA Query, the authentication and the temporary refusal of a (re)association request that
+  // would replace a protected association, and the refusal of a stale SAE PMKSA.
+  bool stationManagement(const uint8_t* frame, size_t length) {
+    if(server == nullptr) { return true; }
+    switch(server->saQuery.receive(frame, length, server->cipher.protectsManagement(frame + 10), millis())) {
+      case ApSaQuery::Verdict::Pass:
+        return !refuseStalePmksa(frame, length);
+      case ApSaQuery::Verdict::Consumed:
+        return false;
+      case ApSaQuery::Verdict::Authenticated: {
+        uint8_t body[ApSaQuery::authResponseLength];
+        ApSaQuery::authResponse(body);
+        (void)WifiSecurity::Esp8266::sendAccessPointManagement(frame + 10, subtypeAuthentication, body, sizeof(body));
+        return false;
+      }
+      case ApSaQuery::Verdict::Comeback: {
+        uint8_t body[ApSaQuery::comebackLength];
+        ApSaQuery::comebackResponse(body);
+        (void)WifiSecurity::Esp8266::sendAccessPointManagement(frame + 10, responseSubtype(frame), body, sizeof(body));
+        armTick(tickMs);
+        return false;
+      }
+    }
+    return false;
+  }
+
+  struct AuthWork {
+    const uint8_t* peer;
+    const uint8_t* body;
+    size_t length;
+    SaeResponder::Outcome outcome;
+  };
+
+  void authWork(void* arg) {
+    AuthWork* const work = static_cast<AuthWork*>(arg);
+    work->outcome = server->responder.receive(work->peer, work->body, work->length, millis());
+  }
+
+  // An accepted exchange becomes an open-system request for the SDK, which then admits the
+  // station to association; the access point's SAE confirm has already gone out.
+  bool authenticate(uint8_t* frame, size_t& length) {
+    if((server == nullptr) || !settings.sae) { return false; }
+    AuthWork work = { frame + 10, frame + headerLength, length - headerLength, SaeResponder::Outcome::Ignored };
+    if(!WifiSecurity::Esp8266::runOnSaeStack(authWork, &work)) { return false; }
+    if(work.outcome == SaeResponder::Outcome::Sent) { armTick(tickMs); }
+    // A protected association stays; the station's next association request is queried.
+    if((work.outcome != SaeResponder::Outcome::Accepted) || server->cipher.protectsManagement(frame + 10)) { return false; }
+    const uint8_t openRequest[6] = { 0U, 0U, 1U, 0U, 0U, 0U };   // open system, transaction 1, success
+    memcpy(frame + headerLength, openRequest, sizeof(openRequest));
+    length = headerLength + sizeof(openRequest);
+    return true;
+  }
+
 }  // namespace
 
 namespace WifiSecurity::Esp8266 {
 
-  void enableSoftApAuthenticator() {
+  void enableSoftApAuthenticator(const SoftApSettings& wanted) {
     static const EntryPoints own = { startServing, stationInit, validate, associated, stationDeinit, receive };
-    static const SoftApCipherHooks hooks = { cipherReceive, cipherAdmitsPlain, cipherTransmit };
+    static const SoftApCipherHooks hooks = { cipherReceive, cipherAdmitsPlain, cipherTransmit, authenticate, cipherProtectManagement, stationManagement };
+    settings = wanted;
     entryPoints = &own;
     setSoftApCipherHooks(&hooks);
   }

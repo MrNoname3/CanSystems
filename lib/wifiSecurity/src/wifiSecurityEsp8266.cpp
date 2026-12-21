@@ -19,6 +19,7 @@
 
 #include <bearssl/bearssl.h>
 
+#include "wifiSecurityApCipher.hpp"
 #include "wifiSecurityCrypto.hpp"
 #include "wifiSecurityIe.hpp"
 #include "wifiSecurityPmf.hpp"
@@ -1240,6 +1241,19 @@ namespace WifiSecurity::Esp8266 {
     const SoftApCipherHooks* softApCipher = nullptr;
     bool apTxCallbackRegistered = false;
 
+    // A management frame of the access point's own on its way out, and the station whose
+    // open-system answer from the SDK is to be dropped: its SAE confirm already went out.
+    constexpr size_t maxApAuthBody = 8U + Sae::scalarLength + Sae::elementLength;
+    struct ApAuth {
+      uint8_t body[maxApAuthBody];
+      size_t length;
+      uint8_t subtype;
+      bool sending;
+      uint8_t silenced[6];
+      bool silencing;
+    };
+    ApAuth apAuth = {};
+
     // An access point data frame encrypted into a copy with room for the MIC: the descriptor
     // points at the copy until the frame has left, then back at the SDK's buffer.
     struct ApTxCopy {
@@ -1307,6 +1321,28 @@ namespace WifiSecurity::Esp8266 {
     }
 
     // --- Transmit -------------------------------------------------------------------------
+
+    // The access point's own frame from sendAccessPointManagement(), built by the SDK as an
+    // Authentication frame.
+    bool accessPointSending(const uint8_t* frame, bool own) { return apAuth.sending && (frame[0] == subtypeAuth) && own; }
+
+    // The SDK's open-system answer to the station whose SAE confirm already went out.
+    bool silencedAuth(const uint8_t* frame, size_t length) {
+      if(!apAuth.silencing || (frame[0] != subtypeAuth) || (memcmp(frame + 4, apAuth.silenced, 6) != 0) || (length < headerLength + 6U) ||
+         (le16(frame + headerLength) != algorithmOpen)) {
+        return false;
+      }
+      apAuth.silencing = false;
+      return true;
+    }
+
+    // The access point's robust management frames leave protected or not at all.
+    size_t protectAccessPointFrame(uint8_t* frame, size_t length, size_t capacity, bool& protectedHere) {
+      if((softApCipher == nullptr) || (length == 0U) || ((frame[1] & flagProtected) != 0U)) { return length; }
+      const size_t newLength = softApCipher->protectManagement(frame, length, capacity);
+      protectedHere = (newLength != 0U) && ((frame[1] & flagProtected) != 0U);
+      return newLength;
+    }
 
     void* ownFrames[4] = { nullptr, nullptr, nullptr, nullptr };
     size_t ownFrameNext = 0U;
@@ -1376,6 +1412,35 @@ namespace WifiSecurity::Esp8266 {
   }  // namespace
 
   void configure(const Settings& newSettings) { settings = newSettings; }
+
+  bool sendAccessPointManagement(const uint8_t peer[6], uint8_t subtype, const uint8_t* body, size_t length) {
+    uint8_t* const apVif = *reinterpret_cast<uint8_t**>(g_ic + 0x14);
+    if((apVif == nullptr) || (length > sizeof(apAuth.body)) || (length < 4U) || (wifi_get_opmode() < SOFTAP_MODE)) { return false; }
+    // As the SDK's own wifi_softap_deauth() addresses a station: sent as the broadcast node to
+    // the address at + 72, so no node needs to exist yet. The SDK builds an Authentication
+    // frame, whose subtype and body the transmit path replaces.
+    void** const sender = reinterpret_cast<void**>(apVif + 144);
+    void** const nodes = reinterpret_cast<void**>(apVif + 152);
+    void* const saved = *sender;
+    *sender = nodes[0];
+    memcpy(apVif + 72, peer, 6U);
+    memcpy(apAuth.body, body, length);
+    apAuth.length = length;
+    apAuth.subtype = subtype;
+    apAuth.sending = true;
+    const int sent = __real_ieee80211_send_mgmt(apVif, subtypeAuth, le16(body + 2));
+    apAuth.sending = false;
+    *sender = saved;
+    return sent == 0;
+  }
+
+  bool runOnSaeStack(void (*fn)(void*), void* arg) {
+    const bool held = altStack != nullptr;
+    if(!acquireAltStack()) { return false; }
+    onAltStack(fn, arg);
+    if(!held && (sae == nullptr)) { releaseAltStack(); }
+    return true;
+  }
 
   void setSoftApCipherHooks(const SoftApCipherHooks* hooks) {
     if(!apTxCallbackRegistered) { apTxCallbackRegistered = ppRegisterTxCallback(reinterpret_cast<void*>(apTxDone), static_cast<int>(apTxCallbackId)) == 0; }
@@ -1480,6 +1545,7 @@ int __wrap_ieee80211_send_mgmt(void* vifArg, int subtype, uint32_t argument) {
 void* __wrap_ieee80211_getmgtframe(uint8_t** body, int headroom, int length) {
   int size = length + static_cast<int>(frameSlack);
   if(saeSending() && (size < static_cast<int>(sae->bodyLength))) { size = static_cast<int>(sae->bodyLength); }
+  if(apAuth.sending && (size < static_cast<int>(apAuth.length + frameSlack))) { size = static_cast<int>(apAuth.length + frameSlack); }
   void* const m = __real_ieee80211_getmgtframe(body, headroom, size);
   if(m != nullptr) {
     ownFrames[ownFrameNext] = m;
@@ -1495,16 +1561,34 @@ uint32_t __wrap_hostap_input(void* vifArg, void* m, int rssi, int nf) {
   uint8_t* const frame = rxFrame(m);
   const size_t received = rxLength(m);
   if(received < headerLength + fcsLength) { return __real_hostap_input(vifArg, m, rssi, nf); }
-  const size_t length = received - fcsLength;
+  size_t length = received - fcsLength;
   accessPointCryptoToSoftware();
   bool pass = true;
-  if((frame[1] & flagProtected) != 0U) {
+  bool taken = false;                            // by the SAE responder or the SA Query procedure, not refused
+  const bool sae = (frame[0] == subtypeAuth) && (length >= headerLength + 2U) && (le16(frame + headerLength) == SaeAuth::algorithmSae);
+  if(sae) {
+    pass = (softApCipher->authenticate != nullptr) && softApCipher->authenticate(frame, length);
+    taken = !pass;
+    if(pass) {
+      setRxLength(m, length + fcsLength);
+      memcpy(apAuth.silenced, frame + 10, 6U);
+      apAuth.silencing = true;
+    }
+  } else if((frame[1] & flagProtected) != 0U) {
     pass = softApCipher->receive(frame, length);
+    if(pass && ((frame[0] & typeMask) == typeManagement)) {
+      length = ApCipher::stripManagement(frame, length);
+      setRxLength(m, length + fcsLength);
+    }
   } else {
     pass = softApCipher->admitsPlain(frame, length);
   }
+  if(pass && ((frame[0] & typeMask) == typeManagement) && !sae) {
+    pass = softApCipher->management(frame, length);
+    taken = !pass;
+  }
   if(!pass) {
-    SECURITY_LOG("ap rx %02x%02x dropped\n", frame[0], frame[1]);
+    if(!taken) { SECURITY_LOG("ap rx %02x%02x dropped\n", frame[0], frame[1]); }
     ppRecycleRxPkt(m);
     return 0U;
   }
@@ -1524,7 +1608,7 @@ int __wrap_ppTxPkt(void* m) {
   const bool own = takeOwnFrame(m);
   const size_t length = (descriptor[0] >> 12) & 0xfffU;
   size_t newLength = length;
-  const size_t capacity = own ? (length + frameSlack) : length;
+  size_t capacity = own ? (length + frameSlack) : length;
   bool protectedHere = false;
   bool teardown = false;
 
@@ -1537,6 +1621,13 @@ int __wrap_ppTxPkt(void* m) {
       newLength = protectManagement(frame, headerLength + actionLength, capacity);
       protectedHere = newLength > 0U;
     }
+  } else if(accessPointSending(frame, own)) {
+    frame[0] = apAuth.subtype;
+    memcpy(frame + headerLength, apAuth.body, apAuth.length);
+    newLength = headerLength + apAuth.length;
+    capacity = newLength + frameSlack;
+  } else if(silencedAuth(frame, length)) {
+    newLength = 0U;
   } else if(saeSending() && (frame[0] == subtypeAuth) && own) {
     memcpy(frame + headerLength, sae->body, sae->bodyLength);
     newLength = headerLength + sae->bodyLength;
@@ -1547,6 +1638,7 @@ int __wrap_ppTxPkt(void* m) {
     newLength = protectManagement(frame, length, capacity);
     protectedHere = newLength > 0U;
   }
+  newLength = protectAccessPointFrame(frame, newLength, capacity, protectedHere);
   if(!actionPending && ((frame[0] == subtypeDeauth) || (frame[0] == subtypeDisassoc)) && (memcmp(frame + 4, link.bssid, 6) == 0)) { teardown = true; }
 
   if(newLength == 0U) {

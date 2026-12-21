@@ -126,7 +126,11 @@ void setup() {
   Serial.setDebugOutput(true);
   Serial.println("\nwifiSecurity bench: q SA Query, h H&P, n scan, d disconnect, r reconnect, k keepalive, s status, a open AP, w WPA2 AP, x AP off, m mode");
 #ifdef BENCH_SOFTAP_AUTHENTICATOR
-  WifiSecurity::Esp8266::enableSoftApAuthenticator();
+  WifiSecurity::Esp8266::SoftApSettings softAp;
+#ifdef BENCH_SOFTAP_SAE
+  softAp.sae = true;                            // WPA3 transition mode
+#endif
+  WifiSecurity::Esp8266::enableSoftApAuthenticator(softAp);
   Serial.println("bench: soft AP authenticator on");
 #endif
   WiFi.persistent(false);

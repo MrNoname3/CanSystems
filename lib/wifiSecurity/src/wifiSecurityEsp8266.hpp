@@ -56,11 +56,16 @@ namespace WifiSecurity::Esp8266 {
 
   Status status();
 
-  /// @brief Serves WPA2-PSK with CCMP on a soft access point with a password (WiFi.softAP()).
-  /// The access point's CCMP runs in software, which bounds its throughput to a few Mbit/s.
-  /// Without this call the authenticator stays out of the image: an open access point works,
-  /// and one with a password admits no station.
-  void enableSoftApAuthenticator();
+  struct SoftApSettings {
+    bool psk = true;                              ///< WPA2-PSK
+    bool sae = false;                             ///< WPA3-SAE (hash-to-element, PMF); with psk, transition mode
+  };
+
+  /// @brief Serves WPA2-PSK and WPA3-SAE, with CCMP, on a soft access point with a password
+  /// (WiFi.softAP()). The access point's CCMP runs in software, which bounds its throughput to a
+  /// few Mbit/s. Without this call the authenticator stays out of the image: an open access point
+  /// works, and one with a password admits no station.
+  void enableSoftApAuthenticator(const SoftApSettings& wanted = SoftApSettings());
 
 #ifdef WIFISECURITY_DEBUG
   /// @brief Bench aid: feeds the stack an unprotected deauthentication from the AP, which
