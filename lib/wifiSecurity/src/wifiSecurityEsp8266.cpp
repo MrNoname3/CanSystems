@@ -1255,18 +1255,23 @@ namespace WifiSecurity::Esp8266 {
     ApAuth apAuth = {};
 
     // An access point data frame encrypted into a copy with room for the MIC: the descriptor
-    // points at the copy until the frame has left, then back at the SDK's buffer.
+    // and the packet's header pointer, through which the SDK sets the retry bit before a
+    // retransmission, point at the copy until the frame has left, then back at the SDK's buffer.
     struct ApTxCopy {
       void* m;
       uint8_t* copy;
       uint32_t original;
+      uint32_t originalHeader;
     };
     ApTxCopy apTxCopies[apTxSlots] = {};
 
     uint32_t* txDescriptor(void* m) { return *reinterpret_cast<uint32_t**>(static_cast<uint8_t*>(m) + 4); }
 
+    uint32_t* txHeader(void* m) { return reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(m) + 0x10); }
+
     void releaseApTxCopy(ApTxCopy& slot) {
       txDescriptor(slot.m)[1] = slot.original;
+      *txHeader(slot.m) = slot.originalHeader;
       free(slot.copy);
       slot = {};
     }
@@ -1311,7 +1316,9 @@ namespace WifiSecurity::Esp8266 {
         frame[1] = static_cast<uint8_t>(frame[1] & ~static_cast<uint32_t>(flagProtected));
         setTxLength(m, length, headerLength);
       } else {
-        *vacant = { m, copy, descriptor[1] };
+        const uint32_t header = *txHeader(m);
+        *vacant = { m, copy, descriptor[1], header };
+        if((header >= descriptor[1]) && (header < descriptor[1] + length)) { *txHeader(m) = reinterpret_cast<uint32_t>(copy) + (header - descriptor[1]); }
         descriptor[1] = reinterpret_cast<uint32_t>(copy);
         setTxLength(m, length, newLength);
         uint32_t* const control = *reinterpret_cast<uint32_t**>(static_cast<uint8_t*>(m) + 0x24);
