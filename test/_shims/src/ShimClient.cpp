@@ -51,7 +51,7 @@ void triggerInterrupt(uint8_t pin) {
 void resetGpioState() {
   memset(pinModes, 0, sizeof(pinModes));
   memset(pinValues, 0, sizeof(pinValues));
-  memset(isrTable, 0, sizeof(isrTable));
+  memset(static_cast<void*>(isrTable), 0, sizeof(isrTable));
   analogReadValue = 0U;
   EIFR.clearAll();
   pulseLog.clear();
@@ -112,15 +112,13 @@ bool ShimClient::connect(IPAddress /*ip*/, uint16_t port) {
   if(this->_allowConnect) {
     this->_connected = true;
   }
-  if(this->_expectedPort != 0) {
-    // if (memcmp(ip,this->_expectedIP,4) != 0) {
-    //     TRACE( "ip mismatch\n");
-    //     this->_error = true;
-    // }
-    if(port != this->_expectedPort) {
-      TRACE("port mismatch\n");
-      this->_error = true;
-    }
+  // if (memcmp(ip,this->_expectedIP,4) != 0) {
+  //     TRACE( "ip mismatch\n");
+  //     this->_error = true;
+  // }
+  if((this->_expectedPort != 0) && (port != this->_expectedPort)) {
+    TRACE("port mismatch\n");
+    this->_error = true;
   }
   return this->_connected;
 }

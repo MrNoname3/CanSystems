@@ -18,7 +18,7 @@
 
 enum : uint8_t {
   MSBFIRST = 1U,
-  SPI_MODE0 = 0U
+  SPI_MODE0 = 0U,
 };
 
 /// @brief Clock, bit order and data mode carry no observable behaviour on the host.
@@ -39,7 +39,7 @@ public:
   /// @brief How the modelled controller finishes a frame handed to a transmit buffer.
   enum class TxBehaviour : uint8_t {
     Completes,   // The frame goes out: TXREQ clears by the time the buffer is polled.
-    NeverEnds    // Nothing on the bus takes the frame: TXREQ stays set until software clears it.
+    NeverEnds,   // Nothing on the bus takes the frame: TXREQ stays set until software clears it.
   };
 
   /// @brief Clears every register, as the RESET command does.
@@ -119,7 +119,7 @@ public:
             bitModifyMask = out;
           } else if(offset == 1U) {
             uint8_t& target = registers[address];
-            target = static_cast<uint8_t>((target & static_cast<uint8_t>(~bitModifyMask)) | (out & bitModifyMask));
+            target = static_cast<uint8_t>((target & ~static_cast<uint32_t>(bitModifyMask)) | (out & static_cast<uint32_t>(bitModifyMask)));
           }
         } break;
         default: {

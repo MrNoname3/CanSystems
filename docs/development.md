@@ -146,6 +146,16 @@ waits on the dashboard. Not automerged:
   gate and a bench test, a serial upload to an ESP8266 among them (the ESP8266 builds flash with
   that platform's esptool).
 
+The ESP8266 core is a manual git pin, and a bump of it needs one more check. `lib/wifiSecurity`
+reads the internals of the core's NonOS SDK build (NONOSDK22x_190703), and it refuses to compile
+under any other SDK. A core bump that keeps the SDK still wants the Wi-Fi bench run before it
+merges: a WPA3 and a WPA2 network, an SA Query, and an AP restart. The steps are under
+[Bench tools](#bench-tools). The native suite tests the stack's crypto against its own copy of
+BearSSL, pinned in `env:native_test` to the commit the core's BearSSL submodule records; an ESP8266
+build stops when the two differ (`scripts/check_bearssl_pin.py`), so a core bump that moves BearSSL
+moves that pin too. A file that defines a link-time wrap calls the SDK function through its
+`__real_` name: an ESP8266 build stops otherwise (`scripts/check_esp8266_wraps.py` says why).
+
 Dependabot is deliberately not used: it only runs on GitHub, which is a push mirror here, so its
 PRs would land where they cannot be merged.
 
@@ -160,5 +170,30 @@ PRs would land where they cannot be merged.
 - **MQTT trace/fault proxy:** `python scripts/mqtt_proxy.py [--drop client:PINGREQ:3] [--inject ...]`
   sits between a device and a **plaintext** broker, prints every packet both ways, and loses,
   injects or cuts on command. `--help` carries the spec grammar.
+- **Wi-Fi security bench:** `pio run -e esp8266_wifi_bench -t upload`, then `pio device monitor`,
+  runs `lib/wifiSecurity` on its own and prints its status every 3 s: the AKM (8 SAE, 6 PSK-SHA256,
+  2 PSK), PMF, H2E, and what the frame filter dropped. It joins the device's configured network,
+  or a test AP named at build time in `WIFI_BENCH_SSID` / `WIFI_BENCH_PASSWORD`; an address in
+  `WIFI_BENCH_STATIC_IP` replaces DHCP, with the subnet's `.1` as gateway. A hotspot on a PC
+  can be the test AP: with NetworkManager it is a `wifi` connection in `ap` mode with `key-mgmt sae`,
+  `pmf 3` and `proto rsn` (without it the hotspot does not start). Then:
+  - on a WPA3 and a WPA2/WPA3 network: AKM 8 with PMF and H2E; on a WPA2-only one, AKM 2 without PMF;
+    with the 64-digit PSK as the password, AKM 6 or 2, as SAE needs the passphrase;
+  - `q` makes the stack ask the AP with an SA Query. `mgmt d0 consumed` is the AP's answer, and the
+    link stays up;
+  - `h` switches SAE to hunting-and-pecking from the next join (`d`, then `r`): H2E 0, on an AP
+    that offers both;
+  - `d` disconnects: the AP logs the station leaving. `r` joins again without a rejection
+    (association status 30 would mean the AP never took the protected deauthentication);
+  - stopping and starting the AP: the station disconnects at once, without waiting for beacon loss,
+    and is back within seconds of the AP;
+  - all along, `drop plain` and `replay` stay near zero; a replay or two is a retransmission whose
+    acknowledgement was lost;
+  - `a` starts an open access point (`wsbench-open`) that a PC joins and gets an address from;
+    `w` starts a WPA2 one (`wsbench-psk`, password from `WIFI_BENCH_AP_PASSWORD` at build time),
+    which a PC joins only if the build has `-DBENCH_SOFTAP_AUTHENTICATOR`: without it the access
+    point comes up, prints a message and admits no station; a PC with the wrong password is sent
+    away with reason 15 after the handshake's retries; `x` stops the access point, `m` prints the
+    mode and its station count.
 - **urboot bootloader:** `scripts/build_urboot.sh [771|800|801]` (podman/docker); see
   [`bootloader/README.md`](../bootloader/README.md).

@@ -16,7 +16,7 @@ public:
   ~Stream();                                         // Frees the heap-allocated expectBuffer (defined in Stream.cpp where Buffer is complete).
   Stream(const Stream&) = delete;
   Stream& operator=(const Stream&) = delete;
-  size_t write(uint8_t);
+  size_t write(uint8_t b);
 
   // RX side. Virtual and non-const to match the Arduino Stream, so a subclass that serves its
   // own buffer (CANController) really overrides them and readBytes() reaches its data.

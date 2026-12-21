@@ -33,10 +33,13 @@ select = [
 # This one only needs F821: its own imports precede Import("env"), so nothing trails it.
 "scripts/check_avr_memory.py" = ["F821"]
 "scripts/check_avr_startup.py" = ["F821"]
+"scripts/check_bearssl_pin.py" = ["F821", "E402"]
 "scripts/check_esp8266_memory.py" = ["F821"]
+"scripts/check_esp8266_wraps.py" = ["F821", "E402"]
 "scripts/compiledb_path.py" = ["F821"]
 "scripts/elf_to_bin.py" = ["F821", "E402"]
 "scripts/esp32_drop_matter.py" = ["F821"]
+"scripts/esp8266_drop_libwpa.py" = ["F821"]
 "scripts/git_commit_info.py" = ["F821", "E402"]
 "scripts/patch_elf2bin.py" = ["F821", "E402"]
 "scripts/relax_core_warnings.py" = ["F821", "E402"]
@@ -60,10 +63,13 @@ exclude = [
     ".pio",
     "scripts/check_avr_memory.py",
     "scripts/check_avr_startup.py",
+    "scripts/check_bearssl_pin.py",
     "scripts/check_esp8266_memory.py",
+    "scripts/check_esp8266_wraps.py",
     "scripts/compiledb_path.py",
     "scripts/elf_to_bin.py",
     "scripts/esp32_drop_matter.py",
+    "scripts/esp8266_drop_libwpa.py",
     "scripts/git_commit_info.py",
     "scripts/patch_elf2bin.py",
     "scripts/relax_core_warnings.py",

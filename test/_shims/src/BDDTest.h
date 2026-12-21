@@ -3,8 +3,8 @@
 #include <cstdint>
 
 void bddtest_suite(const char* name);
-bool bddtest_test(const char*, uint32_t, const char*, bool);
-void bddtest_start(const char*);
+bool bddtest_test(const char* file, uint32_t line, const char* assertion, bool result);
+void bddtest_start(const char* description);
 void bddtest_end();
 int bddtest_summary();
 

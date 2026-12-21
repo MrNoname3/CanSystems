@@ -1,0 +1,157 @@
+// Bench sketch for lib/wifiSecurity on an ESP8266: joins a network, keeps traffic going, prints
+// the stack's status every few seconds and takes one-letter commands on the serial port. The
+// steps and what each should show are in docs/development.md, "Bench tools".
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <ESP8266WiFi.h>
+#include <LittleFS.h>
+#include <WiFiUdp.h>
+
+#include "wifiSecurityEsp8266.hpp"
+
+namespace {
+
+  constexpr uint32_t reportIntervalMs = 3000U;
+  constexpr uint16_t discardPort = 9U;            // the keepalive goes to the gateway's discard port
+
+  bool keepalive = true;
+  uint32_t longestGapMs = 0U;                     // the longest time loop() did not run, per report
+
+  // A /24 address given at build time, its .1 the gateway, in place of DHCP.
+  void useStaticAddress() {
+    static const char benchStaticIp[] = BENCH_STATIC_IP;
+    IPAddress address;
+    if((benchStaticIp[0] == '\0') || !address.fromString(benchStaticIp)) { return; }
+    const IPAddress gateway(address[0], address[1], address[2], 1U);
+    (void)WiFi.config(address, gateway, IPAddress(255U, 255U, 255U, 0U), gateway);
+    Serial.printf("bench: static address %s\n", address.toString().c_str());
+  }
+
+  // The network given at build time, or else the one the device is configured for.
+  bool begin() {
+    useStaticAddress();
+    static const char benchSsid[] = BENCH_SSID;
+    static const char benchPassword[] = BENCH_PASSWORD;
+    if(benchSsid[0] != '\0') {
+      Serial.printf("bench: joining the build-time network %s\n", benchSsid);
+      WiFi.begin(benchSsid, benchPassword);
+      return true;
+    }
+    if(!LittleFS.begin()) { return false; }
+    File file = LittleFS.open("/config/server.json", "r");
+    if(!file) { return false; }
+    JsonDocument config;
+    const DeserializationError error = deserializeJson(config, file);
+    file.close();
+    if(error || !config["ssid"].is<const char*>() || !config["password"].is<const char*>()) { return false; }
+    Serial.printf("bench: joining the configured network %s\n", config["ssid"].as<const char*>());
+    WiFi.begin(config["ssid"].as<const char*>(), config["password"].as<const char*>());
+    return true;
+  }
+
+  void report() {
+    const WifiSecurity::Esp8266::Status s = WifiSecurity::Esp8266::status();
+    Serial.printf("t=%lu wifi %d ip %s akm %u pmf %d h2e %d done %d sae %lums/%u deauth %u drop plain %lu replay %lu frag %lu rejected %lu stack %u heap %lu\n",
+                  static_cast<unsigned long>(millis() / 1000U), static_cast<int>(WiFi.status()), WiFi.localIP().toString().c_str(), s.akm, s.pmf ? 1 : 0, s.h2e ? 1 : 0,
+                  s.completed ? 1 : 0, static_cast<unsigned long>(s.saeMs), s.lastSaeStatus, s.lastDeauthReason, static_cast<unsigned long>(s.droppedUnprotected),
+                  static_cast<unsigned long>(s.droppedReplays), static_cast<unsigned long>(s.droppedFragments), static_cast<unsigned long>(s.rejectedBss),
+                  s.altStackPeak, static_cast<unsigned long>(ESP.getFreeHeap()));
+    Serial.printf("bench: loop gap %lu ms\n", static_cast<unsigned long>(longestGapMs));
+    longestGapMs = 0U;
+  }
+
+  void command(int key) {
+    switch(key) {
+      case 'q':
+        Serial.println("bench: SA Query");
+        WifiSecurity::Esp8266::debugStartSaQuery();
+        break;
+      case 'h': {
+        static bool huntingAndPecking = false;
+        huntingAndPecking = !huntingAndPecking;
+        WifiSecurity::Esp8266::debugHuntingAndPecking(huntingAndPecking);
+        Serial.printf("bench: hunting-and-pecking %d\n", huntingAndPecking ? 1 : 0);
+        break;
+      }
+      case 'n': {
+        const int found = WiFi.scanNetworks();
+        for(int i = 0; i < found; i++) {
+          Serial.printf("bench: scan %s ch %d enc %u\n", WiFi.SSID(i).c_str(), static_cast<int>(WiFi.channel(i)), static_cast<unsigned>(WiFi.encryptionType(i)));
+        }
+        WiFi.scanDelete();
+        break;
+      }
+      case 'd':
+        Serial.println("bench: disconnect");
+        WiFi.disconnect();
+        break;
+      case 'r':
+        Serial.println("bench: reconnect");
+        if(!begin()) { Serial.println("bench: no network to join"); }
+        break;
+      case 'k':
+        keepalive = !keepalive;
+        Serial.printf("bench: keepalive %s\n", keepalive ? "on" : "off");
+        break;
+      case 's':
+        report();
+        break;
+      case 'a':
+        Serial.printf("bench: open access point %d\n", WiFi.softAP("wsbench-open") ? 1 : 0);
+        break;
+      case 'w': {
+        static const char apPassword[] = BENCH_AP_PASSWORD;
+        if(apPassword[0] == '\0') {
+          Serial.println("bench: no access point password at build time");
+          break;
+        }
+        Serial.printf("bench: WPA2 access point %d\n", WiFi.softAP("wsbench-psk", apPassword) ? 1 : 0);
+        break;
+      }
+      case 'x':
+        Serial.printf("bench: access point off %d\n", WiFi.softAPdisconnect(true) ? 1 : 0);
+        break;
+      case 'm':
+        Serial.printf("bench: mode %d stations %d\n", static_cast<int>(WiFi.getMode()), WiFi.softAPgetStationNum());
+        break;
+      default:
+        break;
+    }
+  }
+
+}  // namespace
+
+void setup() {
+  Serial.begin(115200);
+  Serial.setDebugOutput(true);
+  Serial.println("\nwifiSecurity bench: q SA Query, h H&P, n scan, d disconnect, r reconnect, k keepalive, s status, a open AP, w WPA2 AP, x AP off, m mode");
+#ifdef BENCH_SOFTAP_AUTHENTICATOR
+  WifiSecurity::Esp8266::SoftApSettings softAp;
+#ifdef BENCH_SOFTAP_SAE
+  softAp.sae = true;                            // WPA3 transition mode
+#endif
+  WifiSecurity::Esp8266::enableSoftApAuthenticator(softAp);
+  Serial.println("bench: soft AP authenticator on");
+#endif
+  WiFi.persistent(false);
+  WiFi.mode(WIFI_STA);
+  if(!begin()) { Serial.println("bench: no network to join"); }
+}
+
+void loop() {
+  static uint32_t previous = millis();
+  const uint32_t now = millis();
+  if(now - previous > longestGapMs) { longestGapMs = now - previous; }
+  previous = now;
+  if(Serial.available() > 0) { command(Serial.read()); }
+  static uint32_t last = 0U;
+  if(millis() - last < reportIntervalMs) { return; }
+  last = millis();
+  report();
+  if(keepalive && (WiFi.status() == WL_CONNECTED)) {
+    static WiFiUDP udp;
+    udp.beginPacket(WiFi.gatewayIP(), discardPort);
+    udp.write("ka", 2U);
+    udp.endPacket();
+  }
+}

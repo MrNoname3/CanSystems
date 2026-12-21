@@ -13,7 +13,7 @@ using __FlashStringHelper = char;          // Flash strings are plain RAM string
 
 enum : uint8_t {
   LOW = 0U,
-  HIGH = 1U
+  HIGH = 1U,
 };
 
 enum : uint8_t {
@@ -22,14 +22,14 @@ enum : uint8_t {
   INPUT_PULLUP = 2U,
   FALLING = 3U,
   RISING = 4U,
-  CHANGE = 5U
+  CHANGE = 5U,
 };
 
 enum : uint8_t {
   BIN = 2U,
   OCT = 8U,
   DEC = 10U,
-  HEX = 16U
+  HEX = 16U,
 };
 
 #define IRAM_ATTR
@@ -93,7 +93,7 @@ class FlagRegister final {
 public:
   /// @brief Writing ones clears the flags they name and leaves the rest standing.
   FlagRegister& operator=(uint8_t written) {
-    flags = static_cast<uint8_t>(flags & ~written);
+    flags = static_cast<uint8_t>(flags & ~static_cast<uint32_t>(written));
     return *this;
   }
 
