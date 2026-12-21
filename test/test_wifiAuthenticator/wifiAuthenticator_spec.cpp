@@ -617,6 +617,37 @@ bool test_sae_admission() {
   END_IT
 }
 
+bool test_sae_needs_fresh_exchange() {
+  IT("sends an SAE station without its exchange's PMK back to SAE, and no other station");
+  fresh();
+  Pair p;
+  transition(p, Ie::akmSae, Ie::capabilityMfpc);
+  uint8_t exchange[16];
+  memset(exchange, 0x77, sizeof(exchange));
+  uint8_t other[16];
+  memset(other, 0x78, sizeof(other));
+  const Bytes plain = rsnElement(Ie::cipherCcmp, Ie::akmSae, Ie::capabilityMfpc);
+  const Bytes named = rsnElement(Ie::cipherCcmp, Ie::akmSae, Ie::capabilityMfpc, exchange);
+  const Bytes stale = rsnElement(Ie::cipherCcmp, Ie::akmSae, Ie::capabilityMfpc, other);
+  const Bytes psk = rsnElement(Ie::cipherCcmp, Ie::akmPsk, Ie::capabilityMfpc, other);
+  IS_TRUE(p.begin());
+  IS_TRUE(p.authenticator.needsFreshSae(plain.data(), plain.size(), nullptr));
+  IS_TRUE(p.authenticator.needsFreshSae(named.data(), named.size(), nullptr));
+  IS_TRUE(p.authenticator.needsFreshSae(stale.data(), stale.size(), exchange));
+  IS_FALSE(p.authenticator.needsFreshSae(named.data(), named.size(), exchange));
+  IS_FALSE(p.authenticator.needsFreshSae(plain.data(), plain.size(), exchange));
+  IS_FALSE(p.authenticator.needsFreshSae(psk.data(), psk.size(), nullptr));
+  IS_FALSE(p.authenticator.needsFreshSae(stale.data(), stale.size() - 1U, nullptr));
+  p.authenticator.end();
+  IS_FALSE(p.authenticator.needsFreshSae(stale.data(), stale.size(), nullptr));
+  fresh();
+  Pair q;
+  q.config.sae = false;
+  IS_TRUE(q.begin());
+  IS_FALSE(q.authenticator.needsFreshSae(stale.data(), stale.size(), nullptr));
+  END_IT
+}
+
 bool test_pmf_required() {
   IT("refuses a station that cannot protect management frames when the access point requires it");
   fresh();
@@ -693,6 +724,7 @@ int main() {
   test_sae_handshake_with_pmf();
   test_psk_station_on_transition();
   test_sae_admission();
+  test_sae_needs_fresh_exchange();
   test_pmf_required();
   test_configurations_refused();
   FINISH

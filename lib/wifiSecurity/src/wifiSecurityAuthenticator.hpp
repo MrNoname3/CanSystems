@@ -28,6 +28,7 @@ namespace WifiSecurity {
     static constexpr uint32_t retryMs = 1000U;      ///< between two frames of one message
     static constexpr size_t maxRsnLength = 26U;     ///< the own RSN element
     static constexpr size_t rsnxLength = 3U;
+    static constexpr uint16_t statusInvalidPmkid = 53U;
 
     enum class Pmf : uint8_t {
       Disabled,
@@ -156,6 +157,13 @@ namespace WifiSecurity {
     /// does not support, for SAE without PMF or without an accepted exchange, or names a PMKID
     /// other than that exchange's.
     bool admit(Station& station, const uint8_t* element, size_t length) const;
+
+    /// @brief Whether a (re)association request's RSN element (header included) asks for SAE
+    /// without the station's accepted exchange behind it: there is none, or the element names
+    /// PMKIDs and not that one. Such a request is refused with statusInvalidPmkid, which sends the
+    /// station back to a full SAE exchange.
+    /// @param exchangePmkid the PMKID of the station's accepted exchange, or nullptr.
+    [[nodiscard]] bool needsFreshSae(const uint8_t* element, size_t length, const uint8_t* exchangePmkid) const;
 
     [[nodiscard]] const Config& configuration() const { return config; }
 

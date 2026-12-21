@@ -29,6 +29,13 @@ namespace WifiSecurity {
     constexpr uint16_t reasonHandshakeTimeout = 15U;
     constexpr uint16_t reasonIeDiffers = 17U;       // IE in 4-way handshake differs
 
+    bool namesPmkid(const uint8_t* pmkids, uint16_t pmkidCount, const uint8_t* pmkid) {
+      for(uint16_t i = 0U; i < pmkidCount; i++) {
+        if(memcmp(pmkids + static_cast<size_t>(i) * Ie::pmkidLength, pmkid, Ie::pmkidLength) == 0) { return true; }
+      }
+      return false;
+    }
+
     // GTK KDE: 0xdd, length, 00-0F-AC, type 1, key ID octet, reserved octet, the key.
     constexpr size_t gtkKdeLength = 8U + Authenticator::gtkLength;
     // IGTK KDE: 0xdd, length, 00-0F-AC, type 9, key ID (2), IPN (6), the key.
@@ -157,11 +164,16 @@ namespace WifiSecurity {
   bool Authenticator::saeKey(const Station& station, const uint8_t* pmkids, uint16_t pmkidCount, const uint8_t** key) const {
     const uint8_t* pmkid = nullptr;
     if(!callbacks.saePmk(callbacks.context, station, key, &pmkid)) { return false; }
-    bool named = pmkidCount == 0U;
-    for(uint16_t i = 0U; i < pmkidCount; i++) {
-      if(memcmp(pmkids + static_cast<size_t>(i) * Ie::pmkidLength, pmkid, Ie::pmkidLength) == 0) { named = true; }
-    }
-    return named;
+    return (pmkidCount == 0U) || namesPmkid(pmkids, pmkidCount, pmkid);
+  }
+
+  bool Authenticator::needsFreshSae(const uint8_t* element, size_t length, const uint8_t* exchangePmkid) const {
+    if(!serving || !config.sae || (element == nullptr) || (length < 2U) || (element[0] != Ie::elementRsn)) { return false; }
+    const size_t elementLength = 2U + element[1];
+    Ie::Rsn rsn;
+    if((elementLength > length) || !Ie::parseRsn(element, elementLength, rsn) || (rsn.akms != Ie::suiteBit(Ie::akmSae))) { return false; }
+    if(exchangePmkid == nullptr) { return true; }
+    return (rsn.pmkidCount != 0U) && !namesPmkid(rsn.pmkids, rsn.pmkidCount, exchangePmkid);
   }
 
   bool Authenticator::start(Station& station, uint32_t nowMs) {
