@@ -347,6 +347,22 @@ bool test_sae_keys_j10() {
   END_IT
 }
 
+bool test_sae_keys_in_two_halves() {
+  IT("SAE derives the same J.10 keys from the peer commit in two halves, and none from the second alone");
+  Sae::Exchange exchange;
+  IS_TRUE(exchangeJ10(exchange));
+  uint8_t partial[Sae::pointLength];
+  IS_TRUE(exchange.startPeerCommit(saePeerCommit.data() + 2, saePeerCommit.data() + 34, partial));
+  IS_TRUE(exchange.finishPeerCommit(partial, nullptr, 0U));
+  IS_TRUE(same(exchange.kck(), saeKck));
+  IS_TRUE(same(exchange.pmk(), saePmk));
+  IS_TRUE(same(exchange.pmkid(), saePmkid));
+  Sae::Exchange fresh;
+  IS_TRUE(exchangeJ10(fresh));
+  IS_FALSE(fresh.finishPeerCommit(partial, nullptr, 0U));
+  END_IT
+}
+
 bool test_sae_confirm_needs_keys() {
   IT("SAE refuses every confirm before the keys are derived and after they are wiped");
   const uint8_t zeros[Sae::elementLength] = { 0U };
@@ -485,6 +501,7 @@ int main() {
   test_sae_hunt_independent_of_blinding();
   test_sae_keys_j10();
   test_sae_confirm_roundtrip();
+  test_sae_keys_in_two_halves();
   test_sae_confirm_needs_keys();
   test_sae_rejects_bad_peer_scalar();
   test_sae_rejects_bad_peer_element();

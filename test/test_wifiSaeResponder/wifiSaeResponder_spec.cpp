@@ -220,7 +220,7 @@ bool test_rate_limit() {
 }
 
 bool test_commit_in_steps() {
-  IT("computes a commit in three steps, answering only after the last, and holds off what comes meanwhile");
+  IT("computes a commit in four steps, answering only after the last, and holds off what comes meanwhile");
   SaeResponder ap(apCallbacks());
   SaeAuth station(stationCallbacks());
   IS_TRUE(beginAp(ap));
@@ -233,6 +233,8 @@ bool test_commit_in_steps() {
   (void)ap.tick(5000U);
   IS_EQUAL(fromAp.size(), 0U);                      // no retransmission of an answer not yet sent
   IS_TRUE(ap.work(0U));
+  IS_EQUAL(fromAp.size(), 0U);
+  IS_TRUE(ap.work(10U));
   IS_EQUAL(fromAp.size(), 0U);
   IS_FALSE(ap.work(20U));
   IS_EQUAL(fromAp.size(), 2U);
@@ -278,6 +280,7 @@ bool test_bad_commit_dropped_at_its_step() {
   Bytes offCurve = fromStation[0];
   offCurve[8U + Sae::scalarLength + 5U] ^= 0x01U;   // the element's x
   IS_TRUE(ap.receive(stationA, offCurve.data(), offCurve.size(), 0U) == SaeResponder::Outcome::Queued);
+  IS_TRUE(ap.work(0U));
   IS_TRUE(ap.work(0U));
   IS_TRUE(ap.work(0U));
   IS_FALSE(ap.work(0U));

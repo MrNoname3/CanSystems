@@ -88,7 +88,8 @@ namespace WifiSecurity {
     enum class Step : uint8_t {
       Pwe,                                          ///< the PWE from the PT
       Commit,                                       ///< the own commit
-      Key,                                          ///< the peer's commit, into the keys
+      Partial,                                      ///< the first half of the peer's commit
+      Key,                                          ///< the second half, into the keys
       Done,                                         ///< answered
     };
 
@@ -96,7 +97,7 @@ namespace WifiSecurity {
       uint8_t peer[addressLength] = { 0U };
       uint8_t peerScalar[Sae::scalarLength] = { 0U };
       uint8_t peerElement[Sae::elementLength] = { 0U };
-      uint8_t pwe[Sae::pointLength] = { 0U };
+      uint8_t pwe[Sae::pointLength] = { 0U };     ///< the PWE, then the peer commit's first half
       uint8_t rejectedGroups[maxRejectedGroupsLength] = { 0U };
       size_t rejectedGroupsLength = 0U;
       bool hasRejectedGroups = false;

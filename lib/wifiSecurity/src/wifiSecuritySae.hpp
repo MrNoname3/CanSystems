@@ -96,6 +96,12 @@ namespace WifiSecurity::Sae {
     /// exchanged, else nullptr for the all-zero salt.
     bool processPeerCommit(const uint8_t scalar[scalarLength], const uint8_t element[elementLength], const uint8_t* salt, size_t saltLength);
 
+    /// @brief processPeerCommit() in two calls of about equal cost. The first checks the scalar
+    /// and the reflection and writes (rand * peer-scalar) * PWE to partial; the second fails on
+    /// an element off the curve and derives the keys.
+    bool startPeerCommit(const uint8_t scalar[scalarLength], const uint8_t element[elementLength], uint8_t partial[pointLength]);
+    bool finishPeerCommit(const uint8_t partial[pointLength], const uint8_t* salt, size_t saltLength);
+
     /// @brief The own confirm for a send-confirm value.
     void makeConfirm(uint16_t sendConfirm, uint8_t confirm[keyLength]) const;
 

@@ -727,6 +727,13 @@ namespace WifiSecurity::Sae {
   }
 
   bool Exchange::processPeerCommit(const uint8_t scalar[scalarLength], const uint8_t element[elementLength], const uint8_t* salt, size_t saltLength) {
+    uint8_t partial[pointLength];
+    const bool ok = startPeerCommit(scalar, element, partial) && finishPeerCommit(partial, salt, saltLength);
+    secureZero(partial, sizeof(partial));
+    return ok;
+  }
+
+  bool Exchange::startPeerCommit(const uint8_t scalar[scalarLength], const uint8_t element[elementLength], uint8_t partial[pointLength]) {
     Int r;
     Int peer;
     br_i15_decode(r, FlashBytes(orderBytes).bytes, sizeof(orderBytes));
@@ -739,8 +746,7 @@ namespace WifiSecurity::Sae {
     memcpy(peerElement, element, elementLength);
 
     // K = rand * (peer-scalar * PWE + peer-element) = (rand * peer-scalar) * PWE + rand *
-    // peer-element. muladd decodes peer-element and fails when it is not on the curve or the
-    // result is the point at infinity.
+    // peer-element; this half is the first term.
     Int rnd;
     br_i15_decode_reduce(rnd, rand, scalarLength, r);
     const uint16_t r0i = br_i15_ninv15(r[1]);
@@ -748,20 +754,33 @@ namespace WifiSecurity::Sae {
     mulMod(product, rnd, peer, r, r0i);
     uint8_t factor[scalarLength];
     br_i15_encode(factor, sizeof(factor), product);
-    uint8_t k[pointLength];
-    uint8_t peerPoint[pointLength];
-    memcpy(k, pwe, sizeof(k));
-    peerPoint[0] = 0x04U;
-    memcpy(peerPoint + 1, element, elementLength);
-    const uint32_t ok = ec.muladd(k, peerPoint, sizeof(k), factor, sizeof(factor), rand, scalarLength, BR_EC_secp256r1);
+    memcpy(partial, pwe, pointLength);
+    const uint32_t ok = ec.mul(partial, pointLength, factor, sizeof(factor), BR_EC_secp256r1);
     secureZero(rnd, sizeof(rnd));
     secureZero(product, sizeof(product));
     secureZero(factor, sizeof(factor));
+    return ok != 0U;
+  }
+
+  bool Exchange::finishPeerCommit(const uint8_t partial[pointLength], const uint8_t* salt, size_t saltLength) {
+    // K = 1 * partial + rand * peer-element. muladd decodes peer-element and fails when it is not
+    // on the curve or the result is the point at infinity; the one-byte scalar keeps the first
+    // product cheap.
+    uint8_t k[pointLength];
+    uint8_t peerPoint[pointLength];
+    memcpy(k, partial, sizeof(k));
+    peerPoint[0] = 0x04U;
+    memcpy(peerPoint + 1, peerElement, elementLength);
+    const uint32_t ok = ec.muladd(k, peerPoint, sizeof(k), scalarOne, sizeof(scalarOne), rand, scalarLength, BR_EC_secp256r1);
     if(ok == 0U) {
       secureZero(k, sizeof(k));
       return false;
     }
 
+    Int r;
+    Int peer;
+    br_i15_decode(r, FlashBytes(orderBytes).bytes, sizeof(orderBytes));
+    br_i15_decode_reduce(peer, peerScalar, scalarLength, r);
     // keyseed = H(salt, k); KCK || PMK = KDF-512(keyseed, "SAE KCK and PMK", (s1 + s2) mod r).
     const uint8_t zero[Crypto::sha256Length] = { 0U };
     uint8_t keyseed[Crypto::sha256Length];

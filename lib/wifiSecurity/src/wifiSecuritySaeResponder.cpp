@@ -185,13 +185,17 @@ namespace WifiSecurity {
         exchange.step = Step::Commit;
         return Sae::derivePweFromPt(pt, ownAddress, exchange.peer, exchange.pwe);
       case Step::Commit:
-        exchange.step = Step::Key;
+        exchange.step = Step::Partial;
         return exchange.sae.makeCommit(exchange.pwe, callbacks.random);
+      case Step::Partial:
+        exchange.step = Step::Key;
+        return exchange.sae.startPeerCommit(exchange.peerScalar, exchange.peerElement, exchange.pwe);
       case Step::Key: {
         exchange.step = Step::Done;
-        Crypto::secureZero(exchange.pwe, sizeof(exchange.pwe));
         const uint8_t* const salt = exchange.hasRejectedGroups ? exchange.rejectedGroups : nullptr;
-        return exchange.sae.processPeerCommit(exchange.peerScalar, exchange.peerElement, salt, exchange.rejectedGroupsLength) && sendCommitAndConfirm(exchange, nowMs);
+        const bool keyed = exchange.sae.finishPeerCommit(exchange.pwe, salt, exchange.rejectedGroupsLength);
+        Crypto::secureZero(exchange.pwe, sizeof(exchange.pwe));
+        return keyed && sendCommitAndConfirm(exchange, nowMs);
       }
       case Step::Done:
         break;
