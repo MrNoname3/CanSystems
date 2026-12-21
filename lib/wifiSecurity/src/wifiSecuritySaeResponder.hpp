@@ -11,7 +11,9 @@
 /// Each commit costs two scalar multiplications, so the responder bounds them: a peer must echo
 /// an anti-clogging token (12.4.6) while another exchange is open, and no more than
 /// `maxCommitsPerSecond` commits are computed per second; the rest are dropped and retransmitted
-/// by their stations. It works on Authentication frame bodies, from the algorithm number on.
+/// by their stations. A commit is computed in steps of at most one scalar multiplication each,
+/// driven by work(), so that the caller can let other work run between them. It works on
+/// Authentication frame bodies, from the algorithm number on.
 namespace WifiSecurity {
 
   class SaeResponder final {
@@ -26,6 +28,7 @@ namespace WifiSecurity {
     static constexpr uint8_t maxSync = 5U;          ///< dot11RSNASAESync
     static constexpr size_t tokenLength = 32U;
     static constexpr size_t maxBodyLength = 8U + Sae::scalarLength + Sae::elementLength;
+    static constexpr size_t maxRejectedGroupsLength = 64U;   ///< of a commit's Rejected Groups list
 
     static constexpr uint16_t statusSuccess = 0U;
     static constexpr uint16_t statusAntiClogging = 76U;
@@ -43,6 +46,7 @@ namespace WifiSecurity {
       Ignored,                                      ///< dropped: malformed, unexpected, forged or over the limits
       Sent,                                         ///< answered
       Accepted,                                     ///< the peer's confirm verified: its PMK is in the cache
+      Queued,                                       ///< a commit taken: work() computes and sends the answer
     };
 
     explicit SaeResponder(const Callbacks& callbacks) :
@@ -58,6 +62,10 @@ namespace WifiSecurity {
 
     /// @brief Takes an Authentication frame body (algorithm 3) from a peer.
     Outcome receive(const uint8_t peer[addressLength], const uint8_t* body, size_t length, uint32_t nowMs);
+
+    /// @brief Computes the next step of a queued commit; after its last one the own commit and
+    /// confirm go out, and a commit that fails a check is dropped. @return true while a step remains.
+    bool work(uint32_t nowMs);
 
     /// @brief Retransmits the confirms that are due and gives up on exchanges past `maxSync`.
     /// @return true while an exchange is open.
@@ -77,9 +85,22 @@ namespace WifiSecurity {
     SaeResponder& operator=(SaeResponder&&) = delete;
 
   private:
+    enum class Step : uint8_t {
+      Pwe,                                          ///< the PWE from the PT
+      Commit,                                       ///< the own commit
+      Key,                                          ///< the peer's commit, into the keys
+      Done,                                         ///< answered
+    };
+
     struct Exchange {
       uint8_t peer[addressLength] = { 0U };
       uint8_t peerScalar[Sae::scalarLength] = { 0U };
+      uint8_t peerElement[Sae::elementLength] = { 0U };
+      uint8_t pwe[Sae::pointLength] = { 0U };
+      uint8_t rejectedGroups[maxRejectedGroupsLength] = { 0U };
+      size_t rejectedGroupsLength = 0U;
+      bool hasRejectedGroups = false;
+      Step step = Step::Pwe;
       Sae::Exchange sae;
       uint16_t sendConfirm = 0U;
       uint8_t sync = 0U;
@@ -96,6 +117,7 @@ namespace WifiSecurity {
 
     Outcome handleCommit(const uint8_t peer[addressLength], uint16_t status, const uint8_t* data, size_t length, uint32_t nowMs);
     Outcome repeatCommit(Exchange*& exchange, uint32_t nowMs);
+    bool advance(Exchange& exchange, uint32_t nowMs);
     [[nodiscard]] bool tokenValid(const uint8_t peer[addressLength], const uint8_t* elements, const uint8_t* last) const;
     Outcome handleConfirm(const uint8_t peer[addressLength], uint16_t status, const uint8_t* data, size_t length);
     bool sendCommitAndConfirm(Exchange& exchange, uint32_t nowMs);

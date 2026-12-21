@@ -164,6 +164,20 @@ namespace {
     ets_timer_arm_new(&resend_eapol, static_cast<int>(ms), 0, 1);
   }
 
+  // A queued SAE commit is computed one step per timer run, so that the SDK gets to run between
+  // the scalar multiplications.
+  ETSTimer saeWorkTimer;
+
+  void saeStep(void* arg) { *static_cast<bool*>(arg) = server->responder.work(millis()); }
+
+  void saeWork(void* /*unused*/) {
+    if(server == nullptr) { return; }
+    bool more = false;
+    if(!WifiSecurity::Esp8266::runOnSaeStack(saeStep, &more)) { return; }
+    if(more) { ets_timer_arm_new(&saeWorkTimer, 0, 0, 1); }
+    armTick(tickMs);
+  }
+
   void queueSendAway(const uint8_t* a, uint16_t reason) {
     sdkPrintf(sentAwayFormat, a[0], a[1], a[2], a[3], a[4], a[5], reason);
     if(server->deauthCount < maxDeauthPending) {
@@ -343,6 +357,8 @@ namespace {
     placeholder.wpaElementLength = a.beaconElementsLength();
     ets_timer_disarm(&resend_eapol);
     ets_timer_setfn(&resend_eapol, tick, nullptr);
+    ets_timer_disarm(&saeWorkTimer);
+    ets_timer_setfn(&saeWorkTimer, saeWork, nullptr);
     return true;
   }
 
@@ -475,6 +491,10 @@ namespace {
     AuthWork work = { frame + 10, frame + headerLength, length - headerLength, SaeResponder::Outcome::Ignored };
     if(!WifiSecurity::Esp8266::runOnSaeStack(authWork, &work)) { return false; }
     if(work.outcome == SaeResponder::Outcome::Sent) { armTick(tickMs); }
+    if(work.outcome == SaeResponder::Outcome::Queued) {
+      ets_timer_disarm(&saeWorkTimer);
+      ets_timer_arm_new(&saeWorkTimer, 0, 0, 1);
+    }
     // A protected association stays; the station's next association request is queried.
     if((work.outcome != SaeResponder::Outcome::Accepted) || server->cipher.protectsManagement(frame + 10)) { return false; }
     const uint8_t openRequest[6] = { 0U, 0U, 1U, 0U, 0U, 0U };   // open system, transaction 1, success

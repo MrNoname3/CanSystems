@@ -93,6 +93,7 @@ namespace WifiSecurity {
 
   // The same commit again: ours went missing, so both frames go out once more.
   SaeResponder::Outcome SaeResponder::repeatCommit(Exchange*& exchange, uint32_t nowMs) {
+    if(exchange->step != Step::Done) { return Outcome::Ignored; }   // its answer is still being computed
     if(exchange->sync >= maxSync) {
       drop(exchange);
       return Outcome::Ignored;
@@ -151,32 +152,56 @@ namespace WifiSecurity {
     }
     const uint8_t* salt = nullptr;
     size_t saltLength = 0U;
-    if((slot == nullptr) || !Sae::findRejectedGroups(elements, last, &salt, &saltLength)) { return Outcome::Ignored; }
+    if((slot == nullptr) || !Sae::findRejectedGroups(elements, last, &salt, &saltLength) || (saltLength > maxRejectedGroupsLength)) { return Outcome::Ignored; }
     *slot = new(std::nothrow) Exchange();
     if(*slot == nullptr) { return Outcome::Ignored; }
     Exchange& exchange = **slot;
     memcpy(exchange.peer, peer, addressLength);
     memcpy(exchange.peerScalar, scalar, Sae::scalarLength);
+    memcpy(exchange.peerElement, element, Sae::elementLength);
+    exchange.hasRejectedGroups = salt != nullptr;
+    exchange.rejectedGroupsLength = saltLength;
+    if(salt != nullptr) { memcpy(exchange.rejectedGroups, salt, saltLength); }
 
     commitTimes[commitNext] = nowMs;
     commitNext = static_cast<uint8_t>((commitNext + 1U) % maxCommitsPerSecond);
     if(commitCount < maxCommitsPerSecond) { commitCount++; }
+    return Outcome::Queued;
+  }
 
-    uint8_t pwe[Sae::pointLength];
-    const bool ready = Sae::derivePweFromPt(pt, ownAddress, peer, pwe) && exchange.sae.makeCommit(pwe, callbacks.random) &&
-                       exchange.sae.processPeerCommit(scalar, element, salt, saltLength);
-    Crypto::secureZero(pwe, sizeof(pwe));
-    // A reflected commit, a bad scalar or an element off the curve is silently discarded (12.4.5).
-    if(!ready) {
-      drop(*slot);
-      return Outcome::Ignored;
+  bool SaeResponder::work(uint32_t nowMs) {
+    for(Exchange*& exchange : exchanges) {
+      if((exchange == nullptr) || (exchange->step == Step::Done)) { continue; }
+      // A reflected commit, a bad scalar or an element off the curve is silently discarded (12.4.5).
+      if(!advance(*exchange, nowMs)) { drop(exchange); }
+      break;
     }
-    return sendCommitAndConfirm(exchange, nowMs) ? Outcome::Sent : Outcome::Ignored;
+    return std::any_of(std::begin(exchanges), std::end(exchanges), [](const Exchange* exchange) -> bool { return (exchange != nullptr) && (exchange->step != Step::Done); });
+  }
+
+  bool SaeResponder::advance(Exchange& exchange, uint32_t nowMs) {
+    switch(exchange.step) {
+      case Step::Pwe:
+        exchange.step = Step::Commit;
+        return Sae::derivePweFromPt(pt, ownAddress, exchange.peer, exchange.pwe);
+      case Step::Commit:
+        exchange.step = Step::Key;
+        return exchange.sae.makeCommit(exchange.pwe, callbacks.random);
+      case Step::Key: {
+        exchange.step = Step::Done;
+        Crypto::secureZero(exchange.pwe, sizeof(exchange.pwe));
+        const uint8_t* const salt = exchange.hasRejectedGroups ? exchange.rejectedGroups : nullptr;
+        return exchange.sae.processPeerCommit(exchange.peerScalar, exchange.peerElement, salt, exchange.rejectedGroupsLength) && sendCommitAndConfirm(exchange, nowMs);
+      }
+      case Step::Done:
+        break;
+    }
+    return true;
   }
 
   SaeResponder::Outcome SaeResponder::handleConfirm(const uint8_t peer[addressLength], uint16_t status, const uint8_t* data, size_t length) {
     Exchange** const exchange = findExchange(peer);
-    if((exchange == nullptr) || (status != statusSuccess) || (length < 2U + Sae::keyLength)) { return Outcome::Ignored; }
+    if((exchange == nullptr) || ((*exchange)->step != Step::Done) || (status != statusSuccess) || (length < 2U + Sae::keyLength)) { return Outcome::Ignored; }
     // A confirm that does not verify could come from anyone: it is dropped, not acted on.
     if(!(*exchange)->sae.checkConfirm(le16(data), data + 2)) { return Outcome::Ignored; }
     accept(**exchange);
@@ -225,7 +250,7 @@ namespace WifiSecurity {
 
   bool SaeResponder::tick(uint32_t nowMs) {
     for(Exchange*& exchange : exchanges) {
-      if((exchange == nullptr) || (static_cast<uint32_t>(nowMs - exchange->lastSentMs) < retransmitMs)) { continue; }
+      if((exchange == nullptr) || (exchange->step != Step::Done) || (static_cast<uint32_t>(nowMs - exchange->lastSentMs) < retransmitMs)) { continue; }
       if(exchange->sync >= maxSync) {
         drop(exchange);
         continue;
