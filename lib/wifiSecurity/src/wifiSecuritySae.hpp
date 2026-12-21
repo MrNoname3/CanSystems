@@ -99,7 +99,8 @@ namespace WifiSecurity::Sae {
     /// @brief The own confirm for a send-confirm value.
     void makeConfirm(uint16_t sendConfirm, uint8_t confirm[keyLength]) const;
 
-    /// @brief Checks the peer's confirm in constant time.
+    /// @brief Checks the peer's confirm in constant time; false until processPeerCommit() has
+    /// derived the keys.
     bool checkConfirm(uint16_t peerSendConfirm, const uint8_t confirm[keyLength]) const;
 
     [[nodiscard]] const uint8_t* ownScalar() const { return ownScalarBytes; }
@@ -128,6 +129,7 @@ namespace WifiSecurity::Sae {
     uint8_t kckBytes[keyLength] = { 0U };
     uint8_t pmkBytes[keyLength] = { 0U };
     uint8_t pmkidBytes[pmkidLength] = { 0U };
+    bool keyed = false;
   };
 
 } // namespace WifiSecurity::Sae

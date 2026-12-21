@@ -347,6 +347,22 @@ bool test_sae_keys_j10() {
   END_IT
 }
 
+bool test_sae_confirm_needs_keys() {
+  IT("SAE refuses every confirm before the keys are derived and after they are wiped");
+  const uint8_t zeros[Sae::elementLength] = { 0U };
+  const uint8_t sendConfirm[2] = { 0x01, 0x00 };
+  const Crypto::Chunk chunks[5] = { { sendConfirm, 2U }, { zeros, Sae::scalarLength }, { zeros, Sae::elementLength }, { zeros, Sae::scalarLength }, { zeros, Sae::elementLength } };
+  uint8_t forged[Sae::keyLength];
+  Crypto::hmacSha256(zeros, Sae::keyLength, chunks, 5U, forged);
+  Sae::Exchange exchange;
+  IS_FALSE(exchange.checkConfirm(1U, forged));
+  IS_TRUE(exchangeJ10(exchange));
+  IS_TRUE(exchange.processPeerCommit(saePeerCommit.data() + 2, saePeerCommit.data() + 34, nullptr, 0U));
+  exchange.clear();
+  IS_FALSE(exchange.checkConfirm(1U, forged));
+  END_IT
+}
+
 bool test_sae_confirm_roundtrip() {
   IT("SAE confirms verify across both sides and fail on any change");
   Sae::Exchange local;
@@ -469,6 +485,7 @@ int main() {
   test_sae_hunt_independent_of_blinding();
   test_sae_keys_j10();
   test_sae_confirm_roundtrip();
+  test_sae_confirm_needs_keys();
   test_sae_rejects_bad_peer_scalar();
   test_sae_rejects_bad_peer_element();
   test_sae_rejects_reflection();

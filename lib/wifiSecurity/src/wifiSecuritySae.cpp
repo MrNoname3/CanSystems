@@ -784,6 +784,7 @@ namespace WifiSecurity::Sae {
     secureZero(k, sizeof(k));
     secureZero(keyseed, sizeof(keyseed));
     secureZero(kckAndPmk, sizeof(kckAndPmk));
+    keyed = true;
     return true;
   }
 
@@ -804,6 +805,8 @@ namespace WifiSecurity::Sae {
   }
 
   bool Exchange::checkConfirm(uint16_t peerSendConfirm, const uint8_t confirm[keyLength]) const {
+    // Unkeyed, every input of the HMAC is zero or public, so anyone could produce the confirm.
+    if(!keyed) { return false; }
     uint8_t expected[keyLength];
     confirmHmac(peerSendConfirm, peerScalar, peerElement, ownScalarBytes, ownElementBytes, expected);
     const bool ok = Crypto::constantTimeEqual(expected, confirm, keyLength);
@@ -821,6 +824,7 @@ namespace WifiSecurity::Sae {
     secureZero(kckBytes, sizeof(kckBytes));
     secureZero(pmkBytes, sizeof(pmkBytes));
     secureZero(pmkidBytes, sizeof(pmkidBytes));
+    keyed = false;
   }
 
 } // namespace WifiSecurity::Sae
