@@ -8,7 +8,9 @@
 /// unprotected (re)association request from tearing down a protected association: the request is
 /// refused for now (status 30, with a comeback time) while the access point queries the station.
 /// A station that answers keeps its association; one that stays silent until the query times out
-/// is reported expired, so that its next attempt starts afresh. It works on management frames
+/// is reported expired, so that its next attempt starts afresh. An Authentication frame does not
+/// touch a protected association either: an open-system request is answered and the association
+/// kept, any other is dropped. It works on management frames
 /// (header and body, no FCS) that have passed the cipher, decrypted.
 namespace WifiSecurity {
 
@@ -21,6 +23,7 @@ namespace WifiSecurity {
     static constexpr uint16_t statusRejectedTemporarily = 30U;
     static constexpr size_t comebackLength = 13U;   ///< comebackResponse()'s body
     static constexpr size_t queryLength = 4U;       ///< an SA Query action body
+    static constexpr size_t authResponseLength = 6U;   ///< authResponse()'s body
 
     struct Callbacks {
       void* context = nullptr;
@@ -35,6 +38,7 @@ namespace WifiSecurity {
       Pass,                                         ///< for the SDK
       Consumed,                                     ///< handled here
       Comeback,                                     ///< refuse with comebackResponse()
+      Authenticated,                                ///< answer with authResponse()
     };
 
     explicit ApSaQuery(const Callbacks& callbacks) :
@@ -55,6 +59,9 @@ namespace WifiSecurity {
     /// @brief The body of the (re)association response that refuses a request for now:
     /// capability, status 30, AID, and a Timeout Interval element with the comeback time.
     static void comebackResponse(uint8_t body[comebackLength]);
+
+    /// @brief The body of the successful open-system Authentication response.
+    static void authResponse(uint8_t body[authResponseLength]);
 
   private:
     struct Query {

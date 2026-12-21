@@ -137,6 +137,26 @@ bool test_forget_and_limit() {
   END_IT
 }
 
+bool test_authentication_kept() {
+  IT("answers a protected station's open-system authentication without letting it through, and drops any other");
+  ApSaQuery q(callbacks());
+  const Bytes open = { 0x00, 0x00, 0x01, 0x00, 0x00, 0x00 };
+  IS_TRUE(receive(q, frame(0xb0U, station, open), false, 0U) == ApSaQuery::Verdict::Pass);
+  IS_TRUE(receive(q, frame(0xb0U, station, open), true, 0U) == ApSaQuery::Verdict::Authenticated);
+  IS_TRUE(receive(q, frame(0xb0U, station, { 0x01, 0x00, 0x01, 0x00, 0x00, 0x00 }), true, 0U) == ApSaQuery::Verdict::Consumed);
+  IS_TRUE(receive(q, frame(0xb0U, station, { 0x00, 0x01, 0x01, 0x00, 0x00, 0x00 }), true, 0U) == ApSaQuery::Verdict::Consumed);
+  IS_TRUE(receive(q, frame(0xb0U, station, { 0x00, 0x00, 0x03, 0x00, 0x00, 0x00 }), true, 0U) == ApSaQuery::Verdict::Consumed);
+  IS_TRUE(receive(q, frame(0xb0U, station, { 0x00, 0x00, 0x01, 0x01, 0x00, 0x00 }), true, 0U) == ApSaQuery::Verdict::Consumed);
+  IS_TRUE(receive(q, frame(0xb0U, station, { 0x00, 0x00, 0x01, 0x00, 0x00 }), true, 0U) == ApSaQuery::Verdict::Consumed);
+  IS_EQUAL(sent.size(), 0U);
+  IS_FALSE(q.running(station.data()));
+  uint8_t body[ApSaQuery::authResponseLength];
+  memset(body, 0xff, sizeof(body));
+  ApSaQuery::authResponse(body);
+  IS_TRUE(Bytes(body, body + sizeof(body)) == Bytes({ 0x00, 0x00, 0x02, 0x00, 0x00, 0x00 }));
+  END_IT
+}
+
 bool test_comeback_body() {
   IT("builds the refusal with status 30 and a Timeout Interval element carrying the comeback time");
   uint8_t body[ApSaQuery::comebackLength];
@@ -153,5 +173,6 @@ int main() {
   test_comeback_expires();
   test_forget_and_limit();
   test_comeback_body();
+  test_authentication_kept();
   FINISH
 }

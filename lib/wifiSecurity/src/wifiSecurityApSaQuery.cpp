@@ -12,6 +12,9 @@ namespace WifiSecurity {
     constexpr size_t headerLength = 24U;
     constexpr uint8_t subtypeAssocRequest = 0x00U;
     constexpr uint8_t subtypeReassocRequest = 0x20U;
+    constexpr uint8_t subtypeAuthentication = 0xb0U;
+    constexpr uint16_t algorithmOpen = 0U;
+    constexpr uint8_t authLength = 6U;              // algorithm, transaction, status
     constexpr uint8_t subtypeAction = 0xd0U;
     constexpr uint8_t categorySaQuery = 8U;
     constexpr uint8_t actionRequest = 0U;
@@ -69,6 +72,11 @@ namespace WifiSecurity {
       answer(frame, length, managementProtected);
       return Verdict::Consumed;
     }
+    if((subtype == subtypeAuthentication) && managementProtected) {
+      const uint8_t* const body = frame + headerLength;
+      const bool openRequest = (length >= headerLength + authLength) && (body[0] == algorithmOpen) && (body[1] == 0U) && (body[2] == 1U) && (body[3] == 0U);
+      return openRequest ? Verdict::Authenticated : Verdict::Consumed;
+    }
     if(((subtype == subtypeAssocRequest) || (subtype == subtypeReassocRequest)) && managementProtected) {
       if(find(frame + 10) == nullptr) { start(frame + 10, nowMs); }
       return Verdict::Comeback;
@@ -97,6 +105,11 @@ namespace WifiSecurity {
   void ApSaQuery::forget(const uint8_t peer[addressLength]) {
     Query* const query = find(peer);
     if(query != nullptr) { query->active = false; }
+  }
+
+  void ApSaQuery::authResponse(uint8_t body[authResponseLength]) {
+    const uint8_t response[authResponseLength] = { static_cast<uint8_t>(algorithmOpen), 0x00U, 0x02U, 0x00U, 0x00U, 0x00U };
+    memcpy(body, response, authResponseLength);
   }
 
   void ApSaQuery::comebackResponse(uint8_t body[comebackLength]) {
