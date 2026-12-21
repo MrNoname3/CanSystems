@@ -100,6 +100,7 @@ namespace WifiSecurity {
   }
 
   void ApSaQuery::comebackResponse(uint8_t body[comebackLength]) {
+    // clang-format off
     const uint8_t response[comebackLength] = {
       0x11U, 0x00U,                                 // capability: ESS, privacy
       static_cast<uint8_t>(statusRejectedTemporarily), 0x00U,
@@ -107,6 +108,7 @@ namespace WifiSecurity {
       elementTimeoutInterval, 5U, intervalComeback,
       static_cast<uint8_t>(comebackTu), static_cast<uint8_t>(comebackTu >> 8), 0x00U, 0x00U,
     };
+    // clang-format on
     memcpy(body, response, comebackLength);
   }
 
