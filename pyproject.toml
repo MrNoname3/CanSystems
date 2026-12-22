@@ -40,6 +40,7 @@ select = [
 "scripts/elf_to_bin.py" = ["F821", "E402"]
 "scripts/esp32_drop_matter.py" = ["F821"]
 "scripts/esp8266_drop_libwpa.py" = ["F821"]
+"scripts/esp8266_lfs_assert.py" = ["F821"]
 "scripts/esp8266_no_float_io.py" = ["F821", "E402"]
 "scripts/git_commit_info.py" = ["F821", "E402"]
 "scripts/patch_elf2bin.py" = ["F821", "E402"]
@@ -71,6 +72,7 @@ exclude = [
     "scripts/elf_to_bin.py",
     "scripts/esp32_drop_matter.py",
     "scripts/esp8266_drop_libwpa.py",
+    "scripts/esp8266_lfs_assert.py",
     "scripts/esp8266_no_float_io.py",
     "scripts/git_commit_info.py",
     "scripts/patch_elf2bin.py",
