@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>                                                 /// Standard fixed-width integer types.
 #include <inttypes.h>                                               /// PRIx32: uint32_t is not unsigned int on every core.
+#include <cmath>                                                    /// std::lrint() for the reading's hundredths.
 #include "connectivity.hpp"                                         /// Handles the MQTT connection (MqttBase, HADiscovery).
 #include "ds18b20Reader.hpp"                                        /// DS18B20 multi-sensor reader.
 #include "common.hpp"                                               /// Time/Logger/Build/Str helpers.
@@ -37,7 +38,7 @@ private:
   static constexpr const char PROGMEM unitDegC[] = "\xc2\xb0\x43";       // UTF-8 "°C".
   static constexpr const char PROGMEM iconTherm[] = "mdi:thermometer";
   static constexpr const char PROGMEM hwVersion[] = "DS18B20";
-  static constexpr const char PROGMEM payloadFmt[] = R"({"tempC":%.2f})";
+  static constexpr const char PROGMEM payloadFmt[] = R"({"tempC":%s%)" PRIu32 ".%02" PRIu32 "}";
   static constexpr const char PROGMEM subSubFmt[] = "%s/%s";             // <subtopic>/<rom>.
   static constexpr const char PROGMEM deviceIdFmt[] = "%s_%s";             // <clientName>_<rom>.
   static constexpr const char PROGMEM deviceNameFmt[] = "DS18B20 %s";        // DS18B20 <rom>.
@@ -149,7 +150,11 @@ private:
     char subSub[subSubTopicSize] = { '\0' };
     char payload[payloadSize] = { '\0' };
     const int32_t subLen = snprintf_P(subSub, sizeof(subSub), subSubFmt, getSubtopic(), rom);
-    const int32_t payLen = snprintf_P(payload, sizeof(payload), payloadFmt, static_cast<double>(tempC));
+    // Hundredths rounded half to even, as %.2f rounds: a reading is a multiple of 1/128 degree, so the
+    // product is exact. Integers keep newlib's float printf out of the image.
+    const int32_t hundredths = static_cast<int32_t>(std::lrint(tempC * 100.0F));
+    const uint32_t magnitude = static_cast<uint32_t>((hundredths < 0) ? -hundredths : hundredths);
+    const int32_t payLen = snprintf_P(payload, sizeof(payload), payloadFmt, (hundredths < 0) ? "-" : "", magnitude / 100U, magnitude % 100U);
     if((subLen <= 0) || (subLen >= static_cast<int32_t>(sizeof(subSub))) ||
        (payLen <= 0) || (payLen >= static_cast<int32_t>(sizeof(payload)))) { return; }
     (void)sendSubtopicMessage(subSub, payload);

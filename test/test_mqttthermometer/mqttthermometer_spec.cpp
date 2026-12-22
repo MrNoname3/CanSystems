@@ -48,6 +48,32 @@ bool test_publishes_one_message_per_sensor() {
   END_IT
 }
 
+bool test_readings_print_as_two_decimal_printf_would() {
+  IT("every reading in the DS18B20 range, in its 1/16 degree steps, prints as %.2f prints it");
+  resetEnv();
+  Reader::fakeSensorCount = 1U;
+  Connectivity conn;
+  MqttThermometer<MAX_SENSORS> thermometer(conn, "temp", ONE_WIRE_PIN, MEASURE_PERIOD_MS);
+  Task& task = thermometer;
+  IS_TRUE(task.init());
+  uint32_t now = 0U;
+  uint32_t mismatches = 0U;
+  for(int32_t sixteenths = -55 * 16; sixteenths <= 125 * 16; sixteenths++) {
+    const float tempC = static_cast<float>(sixteenths) / 16.0F;
+    Reader::fakeTempsC[0] = tempC;
+    MqttBase::subtopicMessages.clear();
+    runCycle(task, now, 1U);
+    now += MEASURE_PERIOD_MS + 1U;
+    setFakeMillis(now);
+    (void)task.run();                                // Waiting -> Idle
+    char expected[32] = { '\0' };
+    (void)snprintf(expected, sizeof(expected), R"({"tempC":%.2f})", static_cast<double>(tempC));
+    if((MqttBase::subtopicMessages.size() != 1U) || (MqttBase::subtopicMessages[0].second != expected)) { mismatches++; }
+  }
+  IS_EQUAL(mismatches, 0U);
+  END_IT
+}
+
 bool test_disconnected_sensor_is_skipped() {
   IT("a sensor reading below -55 C is treated as disconnected and not published");
   resetEnv();
@@ -119,6 +145,7 @@ bool test_discovery_publishes_each_sensor_as_device() {
 int main() {
   SUITE("MqttThermometer");
   test_publishes_one_message_per_sensor();
+  test_readings_print_as_two_decimal_printf_would();
   test_disconnected_sensor_is_skipped();
   test_waits_measure_period_between_cycles();
   test_zero_sensors_is_safe();
