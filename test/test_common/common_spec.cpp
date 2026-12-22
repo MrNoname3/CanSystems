@@ -1,6 +1,8 @@
 #include "common.hpp"
 #include "BDDTest.h"
 #include <string.h>
+#include <stdlib.h>
+#include <time.h>
 
 // ---- Time ----
 
@@ -219,6 +221,66 @@ bool test_array_size() {
   END_IT
 }
 
+using TimeString = bool (*)(char*, size_t);
+
+// Calls `format` and prints the instant it read with the host's strftime(); retries when the clock
+// ticks over a second in between, so the two always describe the same second.
+static bool matchesStrftime(TimeString format, const char* strftimeFormat, bool local) {
+  for(uint8_t attempt = 0U; attempt < 5U; attempt++) {
+    char actual[40] = { '\0' };
+    const time_t before = time(nullptr);
+    const bool ok = format(actual, sizeof(actual));
+    if(time(nullptr) != before) { continue; }
+    char expected[40] = { '\0' };
+    (void)strftime(expected, sizeof(expected), strftimeFormat, local ? localtime(&before) : gmtime(&before));
+    if(!ok || (strcmp(actual, expected) != 0)) {
+      printf("    %s != %s\n", actual, expected);
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+bool test_time_utc_strings_match_strftime() {
+  IT("the UTC time strings print what strftime prints for the same instant");
+  IS_TRUE(matchesStrftime(&Time::getIsoUtcString, "%Y-%m-%dT%H:%M:%SZ", false));
+  IS_TRUE(matchesStrftime(&Time::getUtcFileStamp, "%Y%m%d_%H%M%SZ", false));
+  END_IT
+}
+
+bool test_time_local_string_matches_strftime_in_every_zone() {
+  IT("the local time string and its UTC offset match strftime's %z, across the date line too");
+  static const char* const zones[] = {
+    "UTC0",
+    "CET-1CEST,M3.5.0,M10.5.0/3",
+    "<+0545>-5:45",
+    "<-0330>3:30",
+    "<-12>12",
+    "<+14>-14",
+    "<+1245>-12:45",
+  };
+  for(const char* zone : zones) {
+    (void)setenv("TZ", zone, 1);
+    tzset();
+    const bool matches = matchesStrftime(&Time::getLocalString, "%Y-%m-%dT%H:%M:%S%z", true);
+    if(!matches) { printf("    in %s\n", zone); }
+    IS_TRUE(matches);
+  }
+  (void)unsetenv("TZ");
+  tzset();
+  END_IT
+}
+
+bool test_time_strings_refuse_a_short_buffer() {
+  IT("a buffer one byte too short for a time string fails instead of truncating");
+  char buf[Time::utcFileStampSize - 1U] = { '\0' };
+  IS_FALSE(Time::getUtcFileStamp(buf, sizeof(buf)));
+  char exact[Time::utcFileStampSize] = { '\0' };
+  IS_TRUE(Time::getUtcFileStamp(exact, sizeof(exact)));
+  END_IT
+}
+
 int main() {
   SUITE("Common");
   test_time_hr_to_ms();
@@ -243,5 +305,8 @@ int main() {
   test_error_state_wide_storage();
   test_str_get_state_str();
   test_array_size();
+  test_time_utc_strings_match_strftime();
+  test_time_local_string_matches_strftime_in_every_zone();
+  test_time_strings_refuse_a_short_buffer();
   FINISH
 }

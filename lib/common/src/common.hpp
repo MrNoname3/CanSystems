@@ -5,7 +5,7 @@
 #if defined(ESP8266) || defined(ESP32) || defined(NATIVE_TEST)
 #include <pgmspace.h>                                               /// Provides PROGMEM support (real on ESP, shim natively for strcmp_P etc.).
 #endif
-#if defined(ESP8266) || defined(ESP32)
+#if defined(ESP8266) || defined(ESP32) || defined(NATIVE_TEST)
 #include <time.h>                                                   /// `tm` type for the local-time component accessor.
 #endif
 #include "sync.hpp"                                                 /// Cross-platform mutex/lock-guard (no-op off ESP32) for the Logger lock.
@@ -71,7 +71,7 @@ public:
     return elapsedSince(currentTime, eventTimer) > duration;
   }
 
-#if defined(ESP8266) || defined(ESP32)
+#if defined(ESP8266) || defined(ESP32) || defined(NATIVE_TEST)
   static constexpr uint8_t utcFileStampSize = 17U;   // "20260522_121115Z" + null terminator.
 
   /// @brief Writes the current UTC time as an ISO 8601 extended string ("2026-05-22T12:11:15Z").

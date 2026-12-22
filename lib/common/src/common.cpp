@@ -6,9 +6,13 @@
 #include "resetHandler.hpp"                                         /// Handles MCU reset from the program.
 #include <inttypes.h>                                               /// PRIu32/PRIx32: uint32_t is not unsigned int on every core.
 #include <time.h>                                                  /// UTC time retrieval/formatting (NTP-backed clock).
+#elif defined(NATIVE_TEST)
+#include <inttypes.h>                                               /// PRId32 for the UTC offset.
+#include <stdlib.h>                                                 /// abs() for the UTC offset.
+#include <time.h>                                                   /// The host's clock, for the time strings' tests.
 #endif
 
-#if defined(ESP8266) || defined(ESP32)
+#if defined(ESP8266) || defined(ESP32) || defined(NATIVE_TEST)
 namespace {
   /// @brief Returns the current time as a validated UTC `tm`, or nullptr if the clock is unset.
   const tm* utcNow() {
@@ -25,25 +29,41 @@ namespace {
   }
 }  // namespace
 
+// The time strings are printed field by field rather than with strftime(), which would link newlib's
+// strftime and its locale tables for three fixed formats.
 bool Time::getIsoUtcString(char* buf, size_t bufSize) {
   const tm* utc = utcNow();
   if(utc == nullptr) { return false; }
-  const size_t formattedSize = strftime(buf, bufSize, "%Y-%m-%dT%H:%M:%SZ", utc);
-  return (formattedSize > 0U && formattedSize < bufSize);
+  const int32_t formattedSize = snprintf_P(buf, bufSize, PSTR("%04d-%02d-%02dT%02d:%02d:%02dZ"), utc->tm_year + 1900, utc->tm_mon + 1,
+                                           utc->tm_mday, utc->tm_hour, utc->tm_min, utc->tm_sec);
+  return (formattedSize > 0 && static_cast<size_t>(formattedSize) < bufSize);
 }
 
 bool Time::getUtcFileStamp(char* buf, size_t bufSize) {
   const tm* utc = utcNow();
   if(utc == nullptr) { return false; }
-  const size_t formattedSize = strftime(buf, bufSize, "%Y%m%d_%H%M%SZ", utc);
-  return (formattedSize > 0U && formattedSize < bufSize);
+  const int32_t formattedSize = snprintf_P(buf, bufSize, PSTR("%04d%02d%02d_%02d%02d%02dZ"), utc->tm_year + 1900, utc->tm_mon + 1,
+                                           utc->tm_mday, utc->tm_hour, utc->tm_min, utc->tm_sec);
+  return (formattedSize > 0 && static_cast<size_t>(formattedSize) < bufSize);
 }
 
 bool Time::getLocalString(char* buf, size_t bufSize) {
-  const tm* local = localNow();
-  if(local == nullptr) { return false; }
-  const size_t formattedSize = strftime(buf, bufSize, "%Y-%m-%dT%H:%M:%S%z", local);
-  return (formattedSize > 0U && formattedSize < bufSize);
+  const time_t currentTime = time(nullptr);
+  if(currentTime == -1) { return false; }             // Clock not set yet (NTP not synced).
+  const tm* localPtr = localtime(&currentTime);
+  if(localPtr == nullptr) { return false; }
+  const tm local = *localPtr;                         // gmtime() below reuses the same static tm.
+  const tm* utc = gmtime(&currentTime);
+  if(utc == nullptr) { return false; }
+  // The UTC offset from the two calendars of one instant, which lie less than a day apart.
+  int32_t dayDiff = local.tm_yday - utc->tm_yday;
+  if(local.tm_year != utc->tm_year) { dayDiff = (local.tm_year > utc->tm_year) ? 1 : -1; }   // Across New Year.
+  const int32_t offsetMin = (dayDiff * 1440) + ((local.tm_hour - utc->tm_hour) * 60) + (local.tm_min - utc->tm_min);
+  const int32_t magnitude = abs(offsetMin);
+  const int32_t formattedSize = snprintf_P(buf, bufSize, PSTR("%04d-%02d-%02dT%02d:%02d:%02d%c%02" PRId32 "%02" PRId32), local.tm_year + 1900,
+                                           local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min, local.tm_sec,
+                                           (offsetMin < 0) ? '-' : '+', magnitude / 60, magnitude % 60);
+  return (formattedSize > 0 && static_cast<size_t>(formattedSize) < bufSize);
 }
 
 bool Time::getLocalTm(tm& out) {
