@@ -13,6 +13,10 @@ namespace {
 
   constexpr uint32_t reportIntervalMs = 3000U;
   constexpr uint16_t discardPort = 9U;            // the keepalive goes to the gateway's discard port
+#ifndef BENCH_BROADCAST_PORT
+#define BENCH_BROADCAST_PORT 4445U
+#endif
+  constexpr uint16_t broadcastPort = BENCH_BROADCAST_PORT;   // the access point's broadcast, to an unprivileged port
 
   bool keepalive = true;
   uint32_t longestGapMs = 0U;                     // the longest time loop() did not run, per report
@@ -111,6 +115,12 @@ namespace {
       case 'x':
         Serial.printf("bench: access point off %d\n", WiFi.softAPdisconnect(true) ? 1 : 0);
         break;
+#ifdef BENCH_SOFTAP_AUTHENTICATOR
+      case 'g':
+        Serial.println("bench: group rekey");
+        WifiSecurity::Esp8266::debugRekeyGroup();
+        break;
+#endif
       case 'm':
         Serial.printf("bench: mode %d stations %d\n", static_cast<int>(WiFi.getMode()), WiFi.softAPgetStationNum());
         break;
@@ -124,11 +134,14 @@ namespace {
 void setup() {
   Serial.begin(115200);
   Serial.setDebugOutput(true);
-  Serial.println("\nwifiSecurity bench: q SA Query, h H&P, n scan, d disconnect, r reconnect, k keepalive, s status, a open AP, w WPA2 AP, x AP off, m mode");
+  Serial.println("\nwifiSecurity bench: q SA Query, h H&P, n scan, d disconnect, r reconnect, k keepalive, s status, a open AP, w WPA2 AP, x AP off, g group rekey, m mode");
 #ifdef BENCH_SOFTAP_AUTHENTICATOR
   WifiSecurity::Esp8266::SoftApSettings softAp;
 #ifdef BENCH_SOFTAP_SAE
   softAp.sae = true;                            // WPA3 transition mode
+#endif
+#ifdef BENCH_SOFTAP_REKEY_MINUTES
+  softAp.groupRekeyMinutes = BENCH_SOFTAP_REKEY_MINUTES;
 #endif
   WifiSecurity::Esp8266::enableSoftApAuthenticator(softAp);
   Serial.println("bench: soft AP authenticator on");
@@ -148,10 +161,18 @@ void loop() {
   if(millis() - last < reportIntervalMs) { return; }
   last = millis();
   report();
+  static WiFiUDP udp;
   if(keepalive && (WiFi.status() == WL_CONNECTED)) {
-    static WiFiUDP udp;
     udp.beginPacket(WiFi.gatewayIP(), discardPort);
     udp.write("ka", 2U);
+    udp.endPacket();
+  }
+  // A broadcast from the access point reaches its stations only under the current group key.
+  if(keepalive && (WiFi.softAPgetStationNum() > 0U)) {
+    IPAddress all = WiFi.softAPIP();
+    all[3] = 255U;
+    udp.beginPacket(all, broadcastPort);
+    udp.write("ab", 2U);
     udp.endPacket();
   }
 }

@@ -194,6 +194,10 @@ PRs would land where they cannot be merged.
     which a PC joins only if the build has `-DBENCH_SOFTAP_AUTHENTICATOR`: without it the access
     point comes up, prints a message and admits no station; a PC with the wrong password is sent
     away with reason 15 after the handshake's retries; `x` stops the access point, `m` prints the
-    mode and its station count.
+    mode and its station count;
+  - `g` replaces the soft access point's group key now (with `-DBENCH_SOFTAP_AUTHENTICATOR`;
+    `-DBENCH_SOFTAP_REKEY_MINUTES=N` sets the period): the PC's supplicant logs the group rekey,
+    and the broadcast the access point sends to UDP port 4445 (`-DBENCH_BROADCAST_PORT=N`) with
+    every report keeps reaching it.
 - **urboot bootloader:** `scripts/build_urboot.sh [771|800|801]` (podman/docker); see
   [`bootloader/README.md`](../bootloader/README.md).
