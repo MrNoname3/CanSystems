@@ -73,7 +73,7 @@ void ppRecycleRxPkt(void* m);
 int ppRegisterTxCallback(void* callback, int id);
 int ic_set_key(int unused, int algorithm, int keyIndex, const uint8_t* address, int hardwareIndex, const uint8_t* key, int keyLength);
 void wDev_remove_KeyEntry(int hardwareIndex);
-void ieee80211_sta_new_state(void* ic, int state, int argument);
+int ieee80211_sta_new_state(uint8_t* ic, int state, int argument);
 void wifi_station_save_bssid(uint8_t* bssid);
 void system_station_got_ip_set(void* ip, void* mask, void* gateway);
 // The SDK-facing pbuf allocator of the lwIP glue (lwIP 1.4 layer and type numbering); lwIP 2's
@@ -573,7 +573,7 @@ namespace WifiSecurity::Esp8266 {
       // Straight to the SDK: the wrap passes a deauthentication through, and a call to the wrapped
       // name from this file, which defines the wrap, is linked to a wrong address.
       (void)__real_ieee80211_send_mgmt(vif(), subtypeDeauth, reason);
-      ieee80211_sta_new_state(g_ic, 2, static_cast<int>((static_cast<uint32_t>(reason) << 8) | subtypeDeauth));
+      (void)ieee80211_sta_new_state(g_ic, 2, static_cast<int>((static_cast<uint32_t>(reason) << 8) | subtypeDeauth));
     }
 
     // --- Supplicant callbacks -------------------------------------------------------------
