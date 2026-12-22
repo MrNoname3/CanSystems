@@ -176,7 +176,8 @@ PRs would land where they cannot be merged.
   runs `lib/wifiSecurity` on its own and prints its status every 3 s: the AKM (8 SAE, 6 PSK-SHA256,
   2 PSK), PMF, H2E, and what the frame filter dropped. It joins the device's configured network,
   or a test AP named at build time in `WIFI_BENCH_SSID` / `WIFI_BENCH_PASSWORD`; an address in
-  `WIFI_BENCH_STATIC_IP` replaces DHCP, with the subnet's `.1` as gateway. A hotspot on a PC
+  `WIFI_BENCH_STATIC_IP` replaces DHCP, with the subnet's `.1` as gateway, and one in
+  `WIFI_BENCH_BSSID` (`aa:bb:cc:dd:ee:ff`) pins the join to that access point of the network. A hotspot on a PC
   can be the test AP: with NetworkManager it is a `wifi` connection in `ap` mode with `key-mgmt sae`,
   `pmf 3` and `proto rsn` (without it the hotspot does not start). Then:
   - on a WPA3 and a WPA2/WPA3 network: AKM 8 with PMF and H2E; on a WPA2-only one, AKM 2 without PMF;

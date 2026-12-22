@@ -31,14 +31,31 @@ namespace {
     Serial.printf("bench: static address %s\n", address.toString().c_str());
   }
 
+  // The access point given at build time as aa:bb:cc:dd:ee:ff, which pins the join to it.
+  // @return false when none is given or it does not parse.
+  bool pinnedBssid(uint8_t bssid[6]) {
+    static const char benchBssid[] = BENCH_BSSID;
+    if(strlen(benchBssid) != 17U) { return false; }
+    for(size_t i = 0U; i < 6U; i++) {
+      char octet[3] = { benchBssid[i * 3U], benchBssid[(i * 3U) + 1U], '\0' };
+      char* end = nullptr;
+      bssid[i] = static_cast<uint8_t>(strtoul(octet, &end, 16));
+      if((end != octet + 2) || ((i < 5U) && (benchBssid[(i * 3U) + 2U] != ':'))) { return false; }
+    }
+    Serial.printf("bench: pinned to access point %s\n", benchBssid);
+    return true;
+  }
+
   // The network given at build time, or else the one the device is configured for.
   bool begin() {
     useStaticAddress();
+    uint8_t bssid[6] = { 0U };
+    const bool pinned = pinnedBssid(bssid);
     static const char benchSsid[] = BENCH_SSID;
     static const char benchPassword[] = BENCH_PASSWORD;
     if(benchSsid[0] != '\0') {
       Serial.printf("bench: joining the build-time network %s\n", benchSsid);
-      WiFi.begin(benchSsid, benchPassword);
+      WiFi.begin(benchSsid, benchPassword, 0, pinned ? bssid : nullptr);
       return true;
     }
     if(!LittleFS.begin()) { return false; }
@@ -49,7 +66,7 @@ namespace {
     file.close();
     if(error || !config["ssid"].is<const char*>() || !config["password"].is<const char*>()) { return false; }
     Serial.printf("bench: joining the configured network %s\n", config["ssid"].as<const char*>());
-    WiFi.begin(config["ssid"].as<const char*>(), config["password"].as<const char*>());
+    WiFi.begin(config["ssid"].as<const char*>(), config["password"].as<const char*>(), 0, pinned ? bssid : nullptr);
     return true;
   }
 
