@@ -79,6 +79,13 @@ namespace WifiSecurity::Ie {
   /// @brief Writes an RSNXE announcing hash-to-element. @return Its length, or 0.
   size_t buildRsnxH2e(uint8_t* out, size_t capacity);
 
+  /// @brief Whether an element list carries a WMM element, Information or Parameter (WMM
+  /// specification 2.2.1 and 2.2.2: vendor element 00-50-F2, type 2, subtype 0 or 1, version 1).
+  bool hasWmm(const uint8_t* elements, size_t length);
+
+  /// @brief Writes a station's WMM Information element without U-APSD. @return Its length, or 0.
+  size_t buildWmmInfo(uint8_t* out, size_t capacity);
+
   /// @brief The parts of EAPOL-Key key data a station uses. Element pointers include the
   /// header; KDE pointers point at the KDE data after its OUI and type.
   struct KeyData {

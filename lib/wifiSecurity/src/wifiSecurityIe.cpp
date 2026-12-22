@@ -156,6 +156,28 @@ namespace WifiSecurity::Ie {
     return 3U;
   }
 
+  bool hasWmm(const uint8_t* elements, size_t length) {
+    size_t pos = 0U;
+    while(length - pos >= 2U) {
+      const size_t elementLength = elements[pos + 1U];
+      if(elementLength > length - pos - 2U) { return false; }
+      const uint8_t* const body = elements + pos + 2U;
+      if((elements[pos] == elementVendor) && (elementLength >= 7U) && (body[0] == 0x00U) && (body[1] == 0x50U) && (body[2] == 0xf2U) &&
+         (body[3] == 2U) && (body[4] <= 1U) && (body[5] == 1U)) {
+        return true;
+      }
+      pos += 2U + elementLength;
+    }
+    return false;
+  }
+
+  size_t buildWmmInfo(uint8_t* out, size_t capacity) {
+    static constexpr uint8_t info[] = { elementVendor, 7U, 0x00U, 0x50U, 0xf2U, 2U, 0U, 1U, 0U };   // QoS Info 0: no U-APSD
+    if(capacity < sizeof(info)) { return 0U; }
+    memcpy(out, info, sizeof(info));
+    return sizeof(info);
+  }
+
   bool parseKeyData(const uint8_t* data, size_t length, KeyData& out) {
     out = KeyData();
     size_t pos = 0U;
