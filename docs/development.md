@@ -155,6 +155,8 @@ BearSSL, pinned in `env:native_test` to the commit the core's BearSSL submodule 
 build stops when the two differ (`scripts/check_bearssl_pin.py`), so a core bump that moves BearSSL
 moves that pin too. A file that defines a link-time wrap calls the SDK function through its
 `__real_` name: an ESP8266 build stops otherwise (`scripts/check_esp8266_wraps.py` says why).
+The ESP8266 images link no float printf or scanf, so a float conversion in a format string stops
+the build (`scripts/esp8266_float_io.py` says why).
 
 Dependabot is deliberately not used: it only runs on GitHub, which is a push mirror here, so its
 PRs would land where they cannot be merged.
