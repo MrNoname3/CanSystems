@@ -1241,11 +1241,12 @@ namespace WifiSecurity::Esp8266 {
     const SoftApCipherHooks* softApCipher = nullptr;
     bool apTxCallbackRegistered = false;
 
-    // A management frame of the access point's own on its way out, and the station whose
-    // open-system answer from the SDK is to be dropped: its SAE confirm already went out.
+    // A management frame of the access point's own on its way out, its body the caller's while
+    // sendAccessPointManagement() runs, and the station whose open-system answer from the SDK is
+    // to be dropped: its SAE confirm already went out.
     constexpr size_t maxApAuthBody = 8U + Sae::scalarLength + Sae::elementLength;
     struct ApAuth {
-      uint8_t body[maxApAuthBody];
+      const uint8_t* body;
       size_t length;
       uint8_t subtype;
       bool sending;
@@ -1263,7 +1264,7 @@ namespace WifiSecurity::Esp8266 {
       uint32_t original;
       uint32_t originalHeader;
     };
-    ApTxCopy apTxCopies[apTxSlots] = {};
+    ApTxCopy* apTxCopies = nullptr;                 // apTxSlots of them, allocated with the soft AP's hooks
 
     uint32_t* txDescriptor(void* m) { return *reinterpret_cast<uint32_t**>(static_cast<uint8_t*>(m) + 4); }
 
@@ -1277,8 +1278,9 @@ namespace WifiSecurity::Esp8266 {
     }
 
     void apTxDone(const void* m) {
-      for(ApTxCopy& slot : apTxCopies) {
-        if(slot.m == m) { releaseApTxCopy(slot); }
+      if(apTxCopies == nullptr) { return; }
+      for(size_t i = 0U; i < apTxSlots; i++) {
+        if(apTxCopies[i].m == m) { releaseApTxCopy(apTxCopies[i]); }
       }
     }
 
@@ -1296,7 +1298,8 @@ namespace WifiSecurity::Esp8266 {
       uint8_t* const frame = reinterpret_cast<uint8_t*>(descriptor[1]);
       const size_t length = (descriptor[0] >> 12) & 0xfffU;
       ApTxCopy* vacant = nullptr;
-      for(ApTxCopy& slot : apTxCopies) {
+      for(size_t i = 0U; (apTxCopies != nullptr) && (i < apTxSlots); i++) {
+        ApTxCopy& slot = apTxCopies[i];
         if(slot.m == m) {                         // its tx-done never came; the descriptor is the SDK's again
           free(slot.copy);
           slot = {};
@@ -1422,7 +1425,7 @@ namespace WifiSecurity::Esp8266 {
 
   bool sendAccessPointManagement(const uint8_t peer[6], uint8_t subtype, const uint8_t* body, size_t length) {
     uint8_t* const apVif = *reinterpret_cast<uint8_t**>(g_ic + 0x14);
-    if((apVif == nullptr) || (length > sizeof(apAuth.body)) || (length < 4U) || (wifi_get_opmode() < SOFTAP_MODE)) { return false; }
+    if((apVif == nullptr) || (length > maxApAuthBody) || (length < 4U) || (wifi_get_opmode() < SOFTAP_MODE)) { return false; }
     // As the SDK's own wifi_softap_deauth() addresses a station: sent as the broadcast node to
     // the address at + 72, so no node needs to exist yet. The SDK builds an Authentication
     // frame, whose subtype and body the transmit path replaces.
@@ -1431,12 +1434,13 @@ namespace WifiSecurity::Esp8266 {
     void* const saved = *sender;
     *sender = nodes[0];
     memcpy(apVif + 72, peer, 6U);
-    memcpy(apAuth.body, body, length);
+    apAuth.body = body;
     apAuth.length = length;
     apAuth.subtype = subtype;
     apAuth.sending = true;
     const int sent = __real_ieee80211_send_mgmt(apVif, subtypeAuth, le16(body + 2));
     apAuth.sending = false;
+    apAuth.body = nullptr;
     *sender = saved;
     return sent == 0;
   }
@@ -1450,6 +1454,7 @@ namespace WifiSecurity::Esp8266 {
   }
 
   void setSoftApCipherHooks(const SoftApCipherHooks* hooks) {
+    if(apTxCopies == nullptr) { apTxCopies = static_cast<ApTxCopy*>(calloc(apTxSlots, sizeof(ApTxCopy))); }
     if(!apTxCallbackRegistered) { apTxCallbackRegistered = ppRegisterTxCallback(reinterpret_cast<void*>(apTxDone), static_cast<int>(apTxCallbackId)) == 0; }
     accessPointCryptoToSoftware();
     softApCipher = hooks;
