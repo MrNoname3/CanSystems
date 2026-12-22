@@ -30,22 +30,61 @@ namespace WifiSecurity::Crypto {
       secureZero(&context, sizeof(context));
     }
 
+    uint32_t be32(const uint8_t* p) {
+      return (static_cast<uint32_t>(p[0]) << 24U) | (static_cast<uint32_t>(p[1]) << 16U) | (static_cast<uint32_t>(p[2]) << 8U) | p[3];
+    }
+
+    // Every forward AES-128 block goes through the constant-time CTR implementation that TLS
+    // links anyway: the block to encrypt is the counter block, its keystream over zeros the result.
+    void encryptBlock(const br_aes_ct_ctr_keys& keys, uint8_t block[aesBlock]) {
+      uint8_t counter[aesBlock];
+      memcpy(counter, block, aesBlock);
+      memset(block, 0, aesBlock);
+      (void)br_aes_ct_ctr_run(&keys, counter, be32(counter + 12), block, aesBlock);
+      secureZero(counter, sizeof(counter));
+    }
+
     // One AES-128 block through the constant-time implementation, forward or inverse.
     void aesBlock128(const uint8_t key[16], const uint8_t in[aesBlock], uint8_t out[aesBlock], bool decrypt) {
-      uint8_t iv[aesBlock] = { 0U };
       memcpy(out, in, aesBlock);
       if(decrypt) {
+        uint8_t iv[aesBlock] = { 0U };
         br_aes_ct_cbcdec_keys keys;
         br_aes_ct_cbcdec_init(&keys, key, 16U);
         br_aes_ct_cbcdec_run(&keys, iv, out, aesBlock);
         secureZero(&keys, sizeof(keys));
       } else {
-        br_aes_ct_cbcenc_keys keys;
-        br_aes_ct_cbcenc_init(&keys, key, 16U);
-        br_aes_ct_cbcenc_run(&keys, iv, out, aesBlock);
+        br_aes_ct_ctr_keys keys;
+        br_aes_ct_ctr_init(&keys, key, 16U);
+        encryptBlock(keys, out);
         secureZero(&keys, sizeof(keys));
       }
     }
+
+    // A CBC-MAC that takes its input in pieces, each piece padded with zeros to a whole block.
+    struct CbcMac {
+      const br_aes_ct_ctr_keys& keys;
+      uint8_t state[aesBlock];
+      size_t filled;
+
+      void absorb(const uint8_t* data, size_t length) {
+        for(size_t i = 0U; i < length; i++) {
+          state[filled] = static_cast<uint8_t>(state[filled] ^ data[i]);
+          filled++;
+          if(filled == aesBlock) {
+            encryptBlock(keys, state);
+            filled = 0U;
+          }
+        }
+      }
+
+      void pad() {
+        if(filled != 0U) {
+          encryptBlock(keys, state);
+          filled = 0U;
+        }
+      }
+    };
 
     void cmacSubkey(uint8_t k[aesBlock]) {
       const uint8_t carry = static_cast<uint8_t>(k[0] >> 7);
@@ -100,7 +139,52 @@ namespace WifiSecurity::Crypto {
       return length;
     }
 
-    bool ccmRun(const uint8_t tk[16], const uint8_t* aad, size_t aadLength, const uint8_t nonce[13], uint8_t* data, size_t length, uint8_t* tag, bool encrypt) {
+    // CCM (RFC 3610) as CCMP uses it: a 13-octet nonce, a 2-octet length field and an 8-octet MIC.
+    // Two implementations: management frames take the one built on the CTR code TLS links anyway,
+    // the soft access point's data frames BearSSL's, which runs CTR and CBC-MAC in one pass at
+    // about two thirds of the time and is linked only with the access point.
+    using CcmFunction = bool (*)(const uint8_t tk[16], const uint8_t* aad, size_t aadLength, const uint8_t nonce[13], uint8_t* data, size_t length, uint8_t* tag, bool encrypt);
+
+    bool ccmSmall(const uint8_t tk[16], const uint8_t* aad, size_t aadLength, const uint8_t nonce[13], uint8_t* data, size_t length, uint8_t* tag, bool encrypt) {
+      br_aes_ct_ctr_keys keys;
+      br_aes_ct_ctr_init(&keys, tk, 16U);
+      uint8_t counter[aesBlock] = { 0x01U };        // A0: flags L - 1, the nonce, counter 0
+      memcpy(counter + 1, nonce, 13U);
+      const uint32_t first = be32(counter + 12) + 1U;
+      if(!encrypt) { (void)br_aes_ct_ctr_run(&keys, counter, first, data, length); }
+      CbcMac mac = { keys, { 0x59U }, 0U };          // B0: flags Adata, (M - 2) / 2, L - 1
+      memcpy(mac.state + 1, nonce, 13U);
+      mac.state[14] = static_cast<uint8_t>(length >> 8U);
+      mac.state[15] = static_cast<uint8_t>(length & 0xffU);
+      encryptBlock(keys, mac.state);
+      const uint8_t aadField[2] = { static_cast<uint8_t>(aadLength >> 8U), static_cast<uint8_t>(aadLength & 0xffU) };
+      mac.absorb(aadField, sizeof(aadField));
+      mac.absorb(aad, aadLength);
+      mac.pad();
+      mac.absorb(data, length);
+      mac.pad();
+      encryptBlock(keys, counter);                  // S0, which masks the MIC
+      uint8_t mic[ccmpMicLength];
+      for(size_t i = 0U; i < ccmpMicLength; i++) {
+        mic[i] = static_cast<uint8_t>(mac.state[i] ^ counter[i]);
+      }
+      bool ok = true;
+      if(encrypt) {
+        memcpy(counter + 1, nonce, 13U);
+        counter[0] = 0x01U;
+        (void)br_aes_ct_ctr_run(&keys, counter, first, data, length);
+        memcpy(tag, mic, ccmpMicLength);
+      } else {
+        ok = constantTimeEqual(mic, tag, ccmpMicLength);
+      }
+      secureZero(&keys, sizeof(keys));
+      secureZero(&mac, sizeof(mac));
+      secureZero(counter, sizeof(counter));
+      secureZero(mic, sizeof(mic));
+      return ok;
+    }
+
+    bool ccmFast(const uint8_t tk[16], const uint8_t* aad, size_t aadLength, const uint8_t nonce[13], uint8_t* data, size_t length, uint8_t* tag, bool encrypt) {
       br_aes_ct_ctrcbc_keys keys;
       br_ccm_context ccm;
       br_aes_ct_ctrcbc_init(&keys, tk, 16U);
@@ -250,11 +334,10 @@ namespace WifiSecurity::Crypto {
   }
 
   void aesCmac128(const uint8_t key[16], const Chunk* chunks, size_t count, uint8_t mac[16]) {
-    br_aes_ct_cbcenc_keys keys;
-    br_aes_ct_cbcenc_init(&keys, key, 16U);
+    br_aes_ct_ctr_keys keys;
+    br_aes_ct_ctr_init(&keys, key, 16U);
     uint8_t k1[aesBlock] = { 0U };
-    uint8_t iv[aesBlock] = { 0U };
-    br_aes_ct_cbcenc_run(&keys, iv, k1, sizeof(k1));    // L = AES(K, 0)
+    encryptBlock(keys, k1);                         // L = AES(K, 0)
     cmacSubkey(k1);
     uint8_t k2[aesBlock];
     memcpy(k2, k1, sizeof(k2));
@@ -275,8 +358,7 @@ namespace WifiSecurity::Crypto {
           for(size_t j = 0U; j < aesBlock; j++) {
             state[j] ^= block[j];
           }
-          memset(iv, 0, sizeof(iv));
-          br_aes_ct_cbcenc_run(&keys, iv, state, sizeof(state));
+          encryptBlock(keys, state);
           filled = 0U;
         }
         block[filled] = chunks[c].data[i];
@@ -294,8 +376,7 @@ namespace WifiSecurity::Crypto {
     for(size_t j = 0U; j < aesBlock; j++) {
       state[j] ^= static_cast<uint8_t>(block[j] ^ sub[j]);
     }
-    memset(iv, 0, sizeof(iv));
-    br_aes_ct_cbcenc_run(&keys, iv, state, sizeof(state));
+    encryptBlock(keys, state);
     memcpy(mac, state, aesBlock);
     secureZero(&keys, sizeof(keys));
     secureZero(k1, sizeof(k1));
@@ -371,6 +452,46 @@ namespace WifiSecurity::Crypto {
     return length;
   }
 
+  namespace {
+
+    size_t ccmpSeal(const uint8_t tk[16], uint8_t* frame, size_t frameLength, CcmFunction ccm) {
+      if(frameLength < headerLength) { return 0U; }
+      const size_t macHeader = macHeaderLength(frame);
+      if(frameLength < macHeader + ccmpHeaderLength) { return 0U; }
+      uint8_t pnBytes[6];
+      if(!ccmpHeaderPn(frame + macHeader, pnBytes)) { return 0U; }
+      frame[1] = static_cast<uint8_t>(frame[1] | fcProtected);
+      uint8_t aad[maxAad];
+      uint8_t nonce[13];
+      const size_t aadLength = ccmpAadNonce(frame, macHeader, pnBytes, aad, nonce);
+      uint8_t* const body = frame + macHeader + ccmpHeaderLength;
+      const size_t bodyLength = frameLength - macHeader - ccmpHeaderLength;
+      (void)ccm(tk, aad, aadLength, nonce, body, bodyLength, body + bodyLength, true);
+      return frameLength + ccmpMicLength;
+    }
+
+    bool ccmpOpen(const uint8_t tk[16], uint8_t* frame, size_t frameLength, uint64_t* pn, CcmFunction ccm) {
+      if((frameLength < headerLength) || ((frame[1] & fcProtected) == 0U)) { return false; }
+      const size_t macHeader = macHeaderLength(frame);
+      if(frameLength < macHeader + ccmpHeaderLength + ccmpMicLength) { return false; }
+      uint8_t pnBytes[6];
+      if(!ccmpHeaderPn(frame + macHeader, pnBytes)) { return false; }
+      uint8_t aad[maxAad];
+      uint8_t nonce[13];
+      const size_t aadLength = ccmpAadNonce(frame, macHeader, pnBytes, aad, nonce);
+      uint8_t* const body = frame + macHeader + ccmpHeaderLength;
+      const size_t bodyLength = frameLength - macHeader - ccmpHeaderLength - ccmpMicLength;
+      uint8_t tag[ccmpMicLength];
+      memcpy(tag, body + bodyLength, sizeof(tag));
+      if(!ccm(tk, aad, aadLength, nonce, body, bodyLength, tag, false)) {
+        return false;
+      }
+      *pn = pnValue(pnBytes);
+      return true;
+    }
+
+  }  // namespace
+
   size_t ccmpProtectManagement(const uint8_t tk[16], uint64_t pn, uint8_t keyId, uint8_t* frame, size_t frameLength) {
     if(frameLength < headerLength) { return 0U; }
     const size_t bodyLength = frameLength - headerLength;
@@ -385,52 +506,20 @@ namespace WifiSecurity::Crypto {
     header[6] = static_cast<uint8_t>(pn >> 32);
     header[7] = static_cast<uint8_t>(pn >> 40);
     frame[1] = static_cast<uint8_t>(frame[1] | fcProtected);
-    return ccmpEncrypt(tk, frame, frameLength + ccmpHeaderLength);
+    return ccmpSeal(tk, frame, frameLength + ccmpHeaderLength, ccmSmall);
   }
 
   size_t ccmpUnprotectManagement(const uint8_t tk[16], uint8_t* frame, size_t frameLength, uint64_t* pn) {
-    if(!ccmpDecrypt(tk, frame, frameLength, pn)) { return 0U; }
+    if(!ccmpOpen(tk, frame, frameLength, pn, ccmSmall)) { return 0U; }
     const size_t bodyLength = frameLength - headerLength - ccmpHeaderLength - ccmpMicLength;
     memmove(frame + headerLength, frame + headerLength + ccmpHeaderLength, bodyLength);
     frame[1] = static_cast<uint8_t>(frame[1] & ~fcProtected);
     return headerLength + bodyLength;
   }
 
-  size_t ccmpEncrypt(const uint8_t tk[16], uint8_t* frame, size_t frameLength) {
-    if(frameLength < headerLength) { return 0U; }
-    const size_t macHeader = macHeaderLength(frame);
-    if(frameLength < macHeader + ccmpHeaderLength) { return 0U; }
-    uint8_t pnBytes[6];
-    if(!ccmpHeaderPn(frame + macHeader, pnBytes)) { return 0U; }
-    frame[1] = static_cast<uint8_t>(frame[1] | fcProtected);
-    uint8_t aad[maxAad];
-    uint8_t nonce[13];
-    const size_t aadLength = ccmpAadNonce(frame, macHeader, pnBytes, aad, nonce);
-    uint8_t* const body = frame + macHeader + ccmpHeaderLength;
-    const size_t bodyLength = frameLength - macHeader - ccmpHeaderLength;
-    (void)ccmRun(tk, aad, aadLength, nonce, body, bodyLength, body + bodyLength, true);
-    return frameLength + ccmpMicLength;
-  }
+  size_t ccmpEncrypt(const uint8_t tk[16], uint8_t* frame, size_t frameLength) { return ccmpSeal(tk, frame, frameLength, ccmFast); }
 
-  bool ccmpDecrypt(const uint8_t tk[16], uint8_t* frame, size_t frameLength, uint64_t* pn) {
-    if((frameLength < headerLength) || ((frame[1] & fcProtected) == 0U)) { return false; }
-    const size_t macHeader = macHeaderLength(frame);
-    if(frameLength < macHeader + ccmpHeaderLength + ccmpMicLength) { return false; }
-    uint8_t pnBytes[6];
-    if(!ccmpHeaderPn(frame + macHeader, pnBytes)) { return false; }
-    uint8_t aad[maxAad];
-    uint8_t nonce[13];
-    const size_t aadLength = ccmpAadNonce(frame, macHeader, pnBytes, aad, nonce);
-    uint8_t* const body = frame + macHeader + ccmpHeaderLength;
-    const size_t bodyLength = frameLength - macHeader - ccmpHeaderLength - ccmpMicLength;
-    uint8_t tag[ccmpMicLength];
-    memcpy(tag, body + bodyLength, sizeof(tag));
-    if(!ccmRun(tk, aad, aadLength, nonce, body, bodyLength, tag, false)) {
-      return false;
-    }
-    *pn = pnValue(pnBytes);
-    return true;
-  }
+  bool ccmpDecrypt(const uint8_t tk[16], uint8_t* frame, size_t frameLength, uint64_t* pn) { return ccmpOpen(tk, frame, frameLength, pn, ccmFast); }
 
   bool bipVerify(const uint8_t igtk[16], const uint8_t* frame, size_t frameLength, uint16_t* keyId, uint64_t* ipn) {
     if(frameLength < headerLength + mmeLength) { return false; }
