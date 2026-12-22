@@ -87,6 +87,33 @@ bool test_find_element_stops_at_malformed_list() {
   END_IT
 }
 
+bool test_wmm_element_is_recognised() {
+  IT("a WMM Information or Parameter element is found, other vendor elements and a cut list are not");
+  const Bytes parameter = { 0U, 2U, 'a', 'b', 221U, 24U, 0x00, 0x50, 0xf2, 2U, 1U, 1U, 0x80, 0U, 0x03, 0xa4, 0U, 0U, 0x27, 0xa4,
+                            0U, 0U, 0x42, 0x43, 0x5e, 0U, 0x62, 0x32, 0x2f, 0U };
+  IS_TRUE(Ie::hasWmm(parameter.data(), parameter.size()));
+  const Bytes wpa = { 221U, 7U, 0x00, 0x50, 0xf2, 1U, 1U, 0U, 0U };
+  IS_FALSE(Ie::hasWmm(wpa.data(), wpa.size()));
+  const Bytes otherSubtype = { 221U, 7U, 0x00, 0x50, 0xf2, 2U, 2U, 1U, 0U };   // a TSPEC, not WMM
+  IS_FALSE(Ie::hasWmm(otherSubtype.data(), otherSubtype.size()));
+  const Bytes otherVersion = { 221U, 7U, 0x00, 0x50, 0xf2, 2U, 0U, 2U, 0U };
+  IS_FALSE(Ie::hasWmm(otherVersion.data(), otherVersion.size()));
+  const Bytes cut(parameter.begin(), parameter.end() - 1);
+  IS_FALSE(Ie::hasWmm(cut.data(), cut.size()));
+  END_IT
+}
+
+bool test_wmm_info_element_is_built() {
+  IT("the station's WMM Information element is the 9 octets WMM 2.2.1 gives, and is recognised");
+  uint8_t buf[16] = { 0U };
+  IS_EQUAL(Ie::buildWmmInfo(buf, 8U), 0U);
+  const size_t length = Ie::buildWmmInfo(buf, sizeof(buf));
+  const Bytes expected = { 221U, 7U, 0x00, 0x50, 0xf2, 2U, 0U, 1U, 0U };
+  IS_TRUE(Bytes(buf, buf + length) == expected);
+  IS_TRUE(Ie::hasWmm(buf, length));
+  END_IT
+}
+
 bool test_build_rsn_roundtrip() {
   IT("builds an RSN element that parses back to the selection, PMKID included");
   Ie::RsnSelection sel;
@@ -540,6 +567,8 @@ int main() {
   test_parse_rsn_fields();
   test_parse_rsn_rejects_overruns();
   test_find_element_stops_at_malformed_list();
+  test_wmm_element_is_recognised();
+  test_wmm_info_element_is_built();
   test_build_rsn_roundtrip();
   test_parse_key_data();
   test_policy_prefers_sae_in_transition_mode();

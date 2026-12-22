@@ -252,6 +252,7 @@ namespace WifiSecurity::Esp8266 {
       uint8_t bssid[6]{};
       Policy::Decision decision{};
       uint8_t apElements[Supplicant::digestLength]{};   // of its RSN element and RSNXE as advertised
+      bool wmm{};                                 // advertises WMM
     };
 
     // One association, from the association request to its end.
@@ -530,6 +531,7 @@ namespace WifiSecurity::Esp8266 {
       }
       Bss* const entry = storeBss(frame + 16);
       entry->decision = decision;
+      entry->wmm = Ie::hasWmm(elements, elementsLength);
       if(rsn != nullptr) { Supplicant::apElementsDigest(rsn, rsnLength, rsnx, rsnxLength, entry->apElements); }
       if((decision.verdict == Policy::Verdict::Rsn) && (rsn != nullptr)) {
         rewriteRsnForSdk(rsn);
@@ -1064,7 +1066,15 @@ namespace WifiSecurity::Esp8266 {
       return out.rsnLength > 0U;
     }
 
-    // Replaces the SDK's RSN element with the one the policy chose and adds the RSNXE.
+    // The SDK announces HT but never WMM, and an AP gives HT only to a WMM station (IEEE
+    // 802.11-2020 11.2.2 via hostapd's copy_sta_ht_capab), so a WMM AP is answered with a WMM
+    // Information element; without room for it the request goes out as it is.
+    size_t addWmm(const Bss& bss, uint8_t* frame, size_t length, size_t capacity, size_t elementsStart) {
+      if(!bss.wmm || (length > capacity) || Ie::hasWmm(frame + elementsStart, length - elementsStart)) { return length; }
+      return length + Ie::buildWmmInfo(frame + length, capacity - length);
+    }
+
+    // Replaces the SDK's RSN element with the one the policy chose and adds the RSNXE and WMM.
     // @return The new frame length, or 0 when the frame must not go out.
     size_t rewriteAssocRequest(uint8_t* frame, size_t length, size_t capacity) {
       const size_t fixed = (frame[0] == subtypeReassocRequest) ? 10U : 4U;
@@ -1076,7 +1086,7 @@ namespace WifiSecurity::Esp8266 {
       uint8_t* const sdkRsn = (found != nullptr) ? frame + (found - frame) : nullptr;
       if((bss == nullptr) || (bss->decision.verdict != Policy::Verdict::Rsn)) {
         // Joining a BSS the policy has not cleared for RSN is refused (fail closed).
-        return (sdkRsn == nullptr) && (bss != nullptr) ? length : 0U;
+        return (sdkRsn == nullptr) && (bss != nullptr) ? addWmm(*bss, frame, length, capacity, headerLength + fixed) : 0U;
       }
       if(sdkRsn == nullptr) { return 0U; }
       OwnElements own;
@@ -1094,7 +1104,7 @@ namespace WifiSecurity::Esp8266 {
       wifi_get_macaddr(STATION_IF, link.own);
       link.decision = bss->decision;
       memcpy(link.apElements, bss->apElements, sizeof(link.apElements));
-      return newLength;
+      return addWmm(*bss, frame, newLength, capacity, headerLength + fixed);
     }
 
     // A successful association response: the 4-way handshake can start.
