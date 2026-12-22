@@ -5,10 +5,12 @@
 #elif defined(ESP8266)
 #include <Esp.h>                                                    /// Restart and reset-related functions for ESP8266.
 #include <user_interface.h>                                         /// Provides the definition for struct rst_info.
+#include <ESP8266WiFi.h>                                            /// Leaves the network before a restart.
 #elif defined(ESP32)
 #include <Esp.h>                                                    /// Restart and reset-related functions for ESP32.
 #include <esp_task_wdt.h>                                           /// Watchdog timer functions specific to ESP32.
 #include <esp_system.h>                                             /// Provides esp_reset_reason() and esp_reset_reason_t.
+#include <WiFi.h>                                                   /// Leaves the network before a restart.
 #endif
 #include "common.hpp"                                               /// Common definitions and functions.
 
@@ -68,9 +70,19 @@ void ResetHandler::restartMCU(RestartCause cause) {
   while(true) {}
 }
 #elif defined(ESP32) || defined(ESP8266)
+namespace {
+  constexpr uint32_t deauthSendMs = 100U;       // lets the network stack send the deauthentication
+} // namespace
+
 void ResetHandler::restartMCU() {
   Logger::get()->printf_P(PSTR("Restarting...\r\n"));
   Logger::get()->flush();
+  // Under management frame protection only a deauthentication sent with this boot's keys ends the
+  // association; without it the AP refuses the next boot's join until its SA Query times out.
+  if(WiFi.status() == WL_CONNECTED) {
+    WiFi.disconnect();
+    delay(deauthSendMs);
+  }
   ESP.restart();
   while(true) {}
 }
