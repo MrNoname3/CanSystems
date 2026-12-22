@@ -107,7 +107,8 @@ namespace WifiSecurity::Net80211Sta {
   }
 
   bool parseChannelSwitch(const uint8_t* ie, uint8_t& channel, uint8_t& count) {
-    if(ie[1] < 3U) { return false; }
+    // The channel indexes the 14-entry channel table when the switch is made.
+    if(ie[1] < 3U || ie[3] < 1U || ie[3] > 14U) { return false; }
     channel = ie[3];
     count = ie[4];
     return true;

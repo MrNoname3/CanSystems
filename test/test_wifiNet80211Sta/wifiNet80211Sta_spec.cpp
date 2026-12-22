@@ -230,7 +230,7 @@ bool test_find_challenge() {
 }
 
 bool test_channel_switch() {
-  IT("reads a channel switch announcement only when it carries the channel and the count");
+  IT("reads a channel switch announcement only when it carries the count and a channel of the table");
   uint8_t channel = 0;
   uint8_t count = 0;
   const Buffer csa(element(37, { 1, 11, 5 }));
@@ -239,6 +239,12 @@ bool test_channel_switch() {
   IS_EQUAL(count, 5U);
   const Buffer cut(element(37, { 1, 11 }));
   IS_FALSE(Sta::parseChannelSwitch(cut.data.get(), channel, count));
+  const Buffer fourteen(element(37, { 1, 14, 5 }));
+  IS_TRUE(Sta::parseChannelSwitch(fourteen.data.get(), channel, count));
+  const Buffer zero(element(37, { 1, 0, 5 }));
+  IS_FALSE(Sta::parseChannelSwitch(zero.data.get(), channel, count));
+  const Buffer beyond(element(37, { 1, 15, 5 }));
+  IS_FALSE(Sta::parseChannelSwitch(beyond.data.get(), channel, count));
   END_IT
 }
 

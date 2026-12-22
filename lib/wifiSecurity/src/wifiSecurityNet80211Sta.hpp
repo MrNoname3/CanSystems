@@ -46,7 +46,8 @@ namespace WifiSecurity::Net80211Sta {
   bool findChallenge(const uint8_t* frm, const uint8_t* end, const uint8_t*& challenge);
 
   /// @brief Reads a channel switch announcement element (header included).
-  /// @return false when it is too short to carry the new channel and the count.
+  /// @return false when it is too short to carry the new channel and the count, or names a
+  ///         channel outside 1..14.
   bool parseChannelSwitch(const uint8_t* ie, uint8_t& channel, uint8_t& count);
 
   /// @brief The length of a received frame's 802.11 header: four addresses and QoS counted.
