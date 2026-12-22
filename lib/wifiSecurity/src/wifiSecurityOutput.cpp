@@ -32,7 +32,8 @@ extern "C" {
 //    bits 0-7 the key, 8-11 its cipher; word 6 the MAC clock);
 //  - g_ic + 0x1c / + 0x20 / + 0x540 the radio's capability flags, + 0x1d0 -> the tail of the
 //    off-channel queue, + 0x1fc / + 0x1fd the first and last rate of g_ic + 0x2c, + 0x208 / + 0x209
-//    / + 0x20a a channel switch, + 0x23c the auth mode, + 0x23d the cipher mode, + 0x23e privacy,
+//    / + 0x20a a channel switch, + 0x23c the station's security profile (+ 0 protocol, + 1 key
+//    management, + 2 pairwise cipher; wifiSecurityNet80211Input.hpp has the codes),
 //    + 0x2bc / + 0x2c0 the access point's SSID, + 0x343 its hidden flag, + 0x578 its beacon
 //    interval, + 0x138 when data last went out; g_ic + 0x13c ... + 0x174 elements kept as a
 //    16-bit length and the bytes (+ 0x164 ... + 0x174 the ESP manufacturer elements).
@@ -370,13 +371,13 @@ namespace {
     }
     frm = addSsid(frm, g_ic + 0x21c, field<uint32_t>(g_ic, 0x218));
     frm = ieee80211_add_rates(frm, g_ic + 0x2c);
-    // A fast reconnect resends the element it kept; otherwise the RSN or WPA element of the cipher mode.
+    // A fast reconnect resends the element it kept; otherwise the RSN or WPA element of the key management.
     if(field<uint32_t>(g_ic, 0x57c) != 0U && field<uint32_t>(g_ic, 0x580) == 1U && field<void*>(g_ic, 0x154) != nullptr) {
       frm = addKept(frm, 0x154);
     } else {
-      const uint8_t cipherMode = g_ic[0x23d];
-      if(cipherMode == 4U || cipherMode == 5U || cipherMode == 7U) { frm = addCipherElement(frm, 0x14c); }
-      if(cipherMode == 2U || cipherMode == 3U || cipherMode == 6U) { frm = addCipherElement(frm, 0x148); }
+      const uint8_t keyManagement = g_ic[0x23d];
+      if(keyManagement == 4U || keyManagement == 5U || keyManagement == 7U) { frm = addCipherElement(frm, 0x14c); }
+      if(keyManagement == 2U || keyManagement == 3U || keyManagement == 6U) { frm = addCipherElement(frm, 0x148); }
     }
     frm = ieee80211_add_xrates(frm, g_ic + 0x2c);
     const bool ht = (field<uint32_t>(vif, 0x50) & 0xc0U) != 0U;
