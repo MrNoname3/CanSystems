@@ -117,6 +117,8 @@ namespace {
     };
     Deauth deauthPending[maxDeauthPending] = {};
     size_t deauthCount = 0U;
+    uint8_t groupKeyId = Authenticator::groupKeyId;   ///< the group key in use
+    uint16_t minutesSinceRekey = 0U;
   };
   Server* server = nullptr;
 
@@ -178,6 +180,22 @@ namespace {
     armTick(tickMs);
   }
 
+  // The group rekey is counted in minutes, as an SDK timer reaches only about two hours.
+  constexpr uint32_t rekeyCheckMs = 60000U;
+  ETSTimer rekeyTimer;
+
+  void rekeyGroup() {
+    if((server != nullptr) && server->authenticator.rekeyGroup(millis())) { armTick(tickMs); }
+  }
+
+  void rekeyCheck(void* /*unused*/) {
+    if(server == nullptr) { return; }
+    server->minutesSinceRekey++;
+    if(server->minutesSinceRekey < settings.groupRekeyMinutes) { return; }
+    server->minutesSinceRekey = 0U;
+    rekeyGroup();
+  }
+
   void queueSendAway(const uint8_t* a, uint16_t reason) {
     sdkPrintf(sentAwayFormat, a[0], a[1], a[2], a[3], a[4], a[5], reason);
     if(server->deauthCount < maxDeauthPending) {
@@ -232,12 +250,14 @@ namespace {
     uint8_t* const node = static_cast<uint8_t*>(cnx_node_search(broadcast));
     if(node == nullptr) { return false; }
     const size_t entry = static_cast<size_t>(keyId) + 2U;
+    if(!server->cipher.setGroup(keyId, gtk) || !storeKeyEntry(entry, static_cast<int>(entry) + 1)) { return false; }
     node[233] = static_cast<uint8_t>(keyId + 1U);
-    return server->cipher.setGroup(keyId, gtk) && storeKeyEntry(entry, static_cast<int>(entry) + 1);
+    server->groupKeyId = keyId;
+    return true;
   }
 
   void groupSequence(void* /*context*/, uint8_t rsc[6]) {
-    const uint8_t* const slot = *keyEntry(static_cast<size_t>(Authenticator::groupKeyId) + 2U);
+    const uint8_t* const slot = *keyEntry(static_cast<size_t>(server->groupKeyId) + 2U);
     if(slot != nullptr) { memcpy(rsc, slot + keyEntryPacketNumber, 6U); }
   }
 
@@ -359,6 +379,9 @@ namespace {
     ets_timer_setfn(&resend_eapol, tick, nullptr);
     ets_timer_disarm(&saeWorkTimer);
     ets_timer_setfn(&saeWorkTimer, saeWork, nullptr);
+    ets_timer_disarm(&rekeyTimer);
+    ets_timer_setfn(&rekeyTimer, rekeyCheck, nullptr);
+    if(settings.groupRekeyMinutes > 0U) { ets_timer_arm_new(&rekeyTimer, static_cast<int>(rekeyCheckMs), 1, 1); }
     return true;
   }
 
@@ -514,6 +537,10 @@ namespace WifiSecurity::Esp8266 {
     entryPoints = &own;
     setSoftApCipherHooks(&hooks);
   }
+
+#ifdef WIFISECURITY_DEBUG
+  void debugRekeyGroup() { rekeyGroup(); }
+#endif
 
 }  // namespace WifiSecurity::Esp8266
 

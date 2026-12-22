@@ -13,8 +13,10 @@
 /// every frame sent and accepts only answers to frames of the current message, the station's RSN
 /// element in message 2 equal byte for byte to its association request's, the pairwise key
 /// installed once, after message 4, and the station's data let through only then. Message 3
-/// carries the group key and, with PMF, the integrity group key, both drawn once by begin(),
-/// with their sequence counters.
+/// carries the group key and, with PMF, the integrity group key, with their sequence counters.
+/// rekeyGroup() replaces both through the group key handshake (12.7.7): every authorized station
+/// gets the new keys under the other key ID while the old ones stay in use, and transmission
+/// switches to them once each station has confirmed or been sent away.
 namespace WifiSecurity {
 
   class Authenticator final {
@@ -22,8 +24,8 @@ namespace WifiSecurity {
     static constexpr size_t addressLength = Eapol::addressLength;
     static constexpr size_t pmkLength = Eapol::pmkLength;
     static constexpr size_t gtkLength = 16U;
-    static constexpr uint8_t groupKeyId = 1U;
-    static constexpr uint16_t integrityGroupKeyId = 4U;
+    static constexpr uint8_t groupKeyId = 1U;       ///< the first group key's ID; rekeys alternate with 2
+    static constexpr uint16_t integrityGroupKeyId = 4U;   ///< the first IGTK's ID; rekeys alternate with 5
     static constexpr uint8_t maxAttempts = 4U;      ///< frames of one message before giving up
     static constexpr uint32_t retryMs = 1000U;      ///< between two frames of one message
     static constexpr size_t maxRsnLength = 26U;     ///< the own RSN element
@@ -52,10 +54,10 @@ namespace WifiSecurity {
       bool (*send)(void* context, const Station& station, const uint8_t* frame, size_t length) = nullptr;
       /// Installs the station's pairwise key (CCMP-128).
       bool (*installPairwise)(void* context, const Station& station, const uint8_t tk[16]) = nullptr;
-      /// Installs the group key (CCMP-128) for transmit.
+      /// Installs the group key (CCMP-128) for transmit, in place of the one before.
       bool (*installGroup)(void* context, uint8_t keyId, const uint8_t gtk[gtkLength]) = nullptr;
-      /// Reads the group key's transmit sequence counter (6 octets, low first); without this
-      /// callback stations are told zero.
+      /// Reads the transmit sequence counter (6 octets, low first) of the group key in use;
+      /// without this callback stations are told zero.
       void (*groupSequence)(void* context, uint8_t rsc[6]) = nullptr;
       /// Installs the integrity group key (BIP-CMAC-128); needed with PMF.
       bool (*installIntegrityGroup)(void* context, uint16_t keyId, const uint8_t igtk[gtkLength]) = nullptr;
@@ -80,7 +82,7 @@ namespace WifiSecurity {
 
       [[nodiscard]] const uint8_t* address() const { return stationAddress; }
       [[nodiscard]] void* handle() const { return userHandle; }
-      [[nodiscard]] bool isAuthorized() const { return state == State::Completed; }
+      [[nodiscard]] bool isAuthorized() const { return (state == State::Completed) || (state == State::GroupMessage1); }
       [[nodiscard]] uint8_t akm() const { return stationAkm; }
       /// @brief Whether management frames to and from the station are protected.
       [[nodiscard]] bool usesPmf() const { return pmf; }
@@ -99,6 +101,7 @@ namespace WifiSecurity {
         Message1,                                   ///< message 1 sent, waiting for message 2
         Message3,                                   ///< message 3 sent, waiting for message 4
         Completed,
+        GroupMessage1,                              ///< authorized; group message 1 sent, waiting for 2
         Failed,
       };
 
@@ -106,7 +109,7 @@ namespace WifiSecurity {
 
       uint8_t stationAddress[addressLength] = { 0U };
       void* userHandle = nullptr;
-      Station* next = nullptr;                      ///< in the authenticator's pending list
+      Station* next = nullptr;                      ///< in the authenticator's list of stations
       State state = State::Idle;
       uint8_t attempts = 0U;
       uint64_t replay = 0U;                         ///< counter of the last frame sent
@@ -117,13 +120,14 @@ namespace WifiSecurity {
       bool pmf = false;
       uint8_t pmk[pmkLength] = { 0U };
       uint8_t anonce[Eapol::nonceLength] = { 0U };
-      Eapol::Ptk ptk = {};
+      Eapol::Ptk ptk = {};                          ///< KCK and KEK stay for the group key handshake
     };
 
     enum class Outcome : uint8_t {
       Ignored,                                      ///< dropped: malformed, replayed, forged or unexpected
       Answered,                                     ///< message 2 verified, message 3 sent
       Authorized,                                   ///< message 4 verified, keys in, port open
+      Rekeyed,                                      ///< group message 2 verified
       Failed,                                       ///< the station is being sent away
     };
 
@@ -173,6 +177,14 @@ namespace WifiSecurity {
     /// @brief Takes an EAPOL frame (802.1X header onwards) from the station.
     Outcome receive(Station& station, uint8_t* frame, size_t length, uint32_t nowMs);
 
+    /// @brief Starts a group rekey: draws a new group key and, with PMF, a new IGTK, and sends
+    /// group message 1 to every authorized station.
+    /// @return false when not serving or a rekey is still running.
+    bool rekeyGroup(uint32_t nowMs);
+
+    /// @brief Whether a group rekey is waiting for stations.
+    [[nodiscard]] bool isRekeying() const { return rekeying; }
+
     /// @brief Retransmits what is due and gives up on stations past their last attempt.
     /// @return true while some handshake is waiting for an answer.
     bool tick(uint32_t nowMs);
@@ -189,9 +201,17 @@ namespace WifiSecurity {
     bool saeKey(const Station& station, const uint8_t* pmkids, uint16_t pmkidCount, const uint8_t** key) const;
     bool sendMessage1(Station& station);
     bool sendMessage3(Station& station);
-    bool sendKey(Station& station, uint16_t info, const uint8_t* rsc, const uint8_t* keyData, size_t keyDataLength, bool withMic) const;
+    bool sendGroupMessage1(Station& station);
+    size_t groupKdes(const Station& station, bool next, uint8_t* out) const;
+    bool sendKey(Station& station, uint16_t info, uint16_t keyLength, const uint8_t* nonce, const uint8_t* rsc, const uint8_t* keyData, size_t keyDataLength, bool withMic) const;
+    bool sendWrapped(Station& station, uint16_t info, uint16_t keyLength, const uint8_t* nonce, const uint8_t* rsc, uint8_t* plain, size_t length);
     Outcome processMessage2(Station& station, uint8_t* frame, size_t frameLength, uint32_t nowMs);
-    Outcome processMessage4(Station& station, uint8_t* frame, size_t frameLength);
+    Outcome processMessage4(Station& station, uint8_t* frame, size_t frameLength, uint32_t nowMs);
+    Outcome processGroupMessage2(Station& station, uint8_t* frame, size_t frameLength);
+    void startGroupHandshake(Station& station, uint32_t nowMs);
+    static bool isWaiting(const Station& station);
+    void retry(Station& station, uint32_t nowMs);
+    void finishRekey();
     void link(Station& station);
     void unlink(Station& station);
     Outcome fail(Station& station, uint16_t reason);
@@ -200,13 +220,18 @@ namespace WifiSecurity {
     bool serving = false;
     uint8_t ownAddress[addressLength] = { 0U };
     uint8_t pmk[pmkLength] = { 0U };
-    uint8_t gtk[gtkLength] = { 0U };
+    uint8_t gtk[gtkLength] = { 0U };              ///< in use for transmit
     uint8_t igtk[gtkLength] = { 0U };
+    uint8_t nextGtk[gtkLength] = { 0U };          ///< handed out by a running rekey
+    uint8_t nextIgtk[gtkLength] = { 0U };
+    uint8_t gtkId = groupKeyId;
+    uint16_t igtkId = integrityGroupKeyId;
+    bool rekeying = false;
     Config config;
     uint8_t ownElements[maxRsnLength + rsnxLength] = { 0U };   ///< RSN element, then RSNXE
     size_t ownRsnLength = 0U;
     size_t ownRsnxLength = 0U;
-    Station* pending = nullptr;
+    Station* stations = nullptr;                  ///< every started station, until remove() or a failure
   };
 
 }  // namespace WifiSecurity

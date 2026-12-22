@@ -16,6 +16,7 @@ namespace {
 
   namespace Crypto = WifiSecurity::Crypto;
   namespace Ie = WifiSecurity::Ie;
+  namespace Eapol = WifiSecurity::Eapol;
   using WifiSecurity::Authenticator;
   using WifiSecurity::Supplicant;
   using Bytes = std::vector<uint8_t>;
@@ -42,10 +43,16 @@ namespace {
     bool saeAccepted = true;                        // what saePmk() answers
     uint8_t saePmk[32] = { 0U };
     uint8_t saePmkid[16] = { 0U };
+    const Authenticator::Station* second = nullptr;   // frames to this station go to toSecond
+    std::deque<Bytes> toSecond;
   };
   ApRecord ap;
 
-  bool apSend(void*, const Authenticator::Station&, const uint8_t* frame, size_t length) {
+  bool apSend(void*, const Authenticator::Station& station, const uint8_t* frame, size_t length) {
+    if(&station == ap.second) {
+      ap.toSecond.emplace_back(frame, frame + length);
+      return true;
+    }
     ap.toStation.emplace_back(frame, frame + length);
     ap.sent.emplace_back(frame, frame + length);
     return true;
@@ -111,6 +118,7 @@ namespace {
   // --- What the station did --------------------------------------------------------------
   struct StaRecord {
     std::deque<Bytes> toAp;
+    int groupInstalls = 0;
     bool installAfter = false;
     Bytes tk;
     Bytes gtk;
@@ -123,26 +131,35 @@ namespace {
     int deauths = 0;
   };
   StaRecord sta;
+  StaRecord staB;                                   // the second station, where a test has one
 
-  bool staSend(void*, const uint8_t* frame, size_t length, bool installAfter) {
-    sta.toAp.emplace_back(frame, frame + length);
-    sta.installAfter = installAfter;
+  // A supplicant's context is its record; the first station's is null.
+  StaRecord& recordOf(void* context) {
+    return (context != nullptr) ? *static_cast<StaRecord*>(context) : sta;
+  }
+  bool staSend(void* context, const uint8_t* frame, size_t length, bool installAfter) {
+    StaRecord& r = recordOf(context);
+    r.toAp.emplace_back(frame, frame + length);
+    r.installAfter = installAfter;
     return true;
   }
   bool staPairwise(void*, const uint8_t tk[16]) {
     sta.tk.assign(tk, tk + 16);
     return true;
   }
-  bool staGroup(void*, uint8_t, uint8_t keyId, bool, const uint8_t* key, size_t length, const uint8_t rsc[6]) {
-    sta.gtk.assign(key, key + length);
-    sta.gtkId = keyId;
-    sta.rsc.assign(rsc, rsc + 6);
+  bool staGroup(void* context, uint8_t, uint8_t keyId, bool, const uint8_t* key, size_t length, const uint8_t rsc[6]) {
+    StaRecord& r = recordOf(context);
+    r.gtk.assign(key, key + length);
+    r.gtkId = keyId;
+    r.rsc.assign(rsc, rsc + 6);
+    r.groupInstalls++;
     return true;
   }
-  bool staIntegrity(void*, uint16_t keyId, const uint8_t ipn[6], const uint8_t igtk[16]) {
-    sta.igtk.assign(igtk, igtk + 16);
-    sta.igtkId = keyId;
-    sta.ipn.assign(ipn, ipn + 6);
+  bool staIntegrity(void* context, uint16_t keyId, const uint8_t ipn[6], const uint8_t igtk[16]) {
+    StaRecord& r = recordOf(context);
+    r.igtk.assign(igtk, igtk + 16);
+    r.igtkId = keyId;
+    r.ipn.assign(ipn, ipn + 6);
     return true;
   }
   void staCompleted(void*) {
@@ -242,7 +259,54 @@ namespace {
   void fresh() {
     ap = ApRecord();
     sta = StaRecord();
+    staB = StaRecord();
   }
+
+  // A second station on a Pair's authenticator, with its own supplicant and frame queues.
+  struct Second {
+    const uint8_t address[6] = { 0x8e, 0x55, 0x7c, 0x15, 0xf5, 0x33 };
+    Authenticator::Station station{ address, nullptr };
+    Supplicant supplicant{ secondCallbacks() };
+
+    static Supplicant::Callbacks secondCallbacks() {
+      Supplicant::Callbacks c = staCallbacks();
+      c.context = &staB;
+      return c;
+    }
+
+    bool join(Authenticator& authenticator, const Bytes& rsn, uint32_t now) {
+      ap.second = &station;
+      Supplicant::Association a;
+      memcpy(a.ownAddress, address, 6U);
+      memcpy(a.apAddress, apAddress, 6U);
+      a.akm = Ie::akmPsk;
+      a.groupCipher = Ie::cipherCcmp;
+      memset(a.pmk, 0x5a, sizeof(a.pmk));
+      a.ownRsn = rsn.data();
+      a.ownRsnLength = rsn.size();
+      Supplicant::apElementsDigest(authenticator.rsnElement(), authenticator.rsnElementLength(), nullptr, 0U, a.apElements);
+      return supplicant.begin(a) && authenticator.admit(station, rsn.data(), rsn.size()) && authenticator.start(station, now);
+    }
+
+    void pump(Authenticator& authenticator, uint32_t now) {
+      while(!ap.toSecond.empty() || !staB.toAp.empty()) {
+        if(!ap.toSecond.empty()) {
+          Bytes f = ap.toSecond.front();
+          ap.toSecond.pop_front();
+          (void)supplicant.receive(apAddress, f.data(), f.size(), false);
+          if(staB.installAfter) {
+            staB.installAfter = false;
+            supplicant.transmitted();
+          }
+        }
+        if(!staB.toAp.empty()) {
+          Bytes f = staB.toAp.front();
+          staB.toAp.pop_front();
+          (void)authenticator.receive(station, f.data(), f.size(), now);
+        }
+      }
+    }
+  };
 
   uint64_t replayOf(const Bytes& frame) {
     uint64_t value = 0U;
@@ -259,6 +323,141 @@ namespace {
   }
 
 }  // namespace
+
+bool test_group_rekey_with_own_supplicant() {
+  IT("replaces the group key through the group key handshake, switching transmission only after the station confirmed");
+  fresh();
+  Pair p;
+  IS_TRUE(p.begin());
+  IS_TRUE(p.associate());
+  p.pump();
+  const Bytes first = ap.gtk;
+  IS_TRUE(p.authenticator.rekeyGroup(p.now));
+  IS_TRUE(p.authenticator.isRekeying());
+  IS_FALSE(p.authenticator.rekeyGroup(p.now));    // one at a time
+  IS_TRUE(p.station.isAuthorized());
+  IS_EQUAL(ap.groupInstalls, 1);                    // the old key stays in use until confirmed
+  IS_EQUAL(ap.toStation.size(), 1U);
+  const Bytes m1 = ap.toStation.front();
+  IS_EQUAL(infoOf(m1) & Eapol::infoPairwise, 0U);
+  IS_EQUAL(infoOf(m1) & (Eapol::infoAck | Eapol::infoMic | Eapol::infoSecure | Eapol::infoEncrypted), Eapol::infoAck | Eapol::infoMic | Eapol::infoSecure | Eapol::infoEncrypted);
+  IS_EQUAL((m1[4U + 3U] << 8) | m1[4U + 4U], 0);   // key length zero
+  for(size_t i = 0U; i < Eapol::nonceLength; i++) { IS_EQUAL(m1[4U + 17U + i], 0U); }
+  p.pump();
+  IS_FALSE(p.authenticator.isRekeying());
+  IS_EQUAL(ap.groupInstalls, 2);
+  IS_EQUAL(ap.groupKeyId, 2U);
+  IS_FALSE(ap.gtk == first);
+  IS_TRUE(sta.gtk == ap.gtk);
+  IS_EQUAL(sta.gtkId, 2U);
+  for(size_t i = 0U; i < 6U; i++) { IS_EQUAL(sta.rsc[i], 0U); }
+  IS_EQUAL(ap.deauths, 0);
+  IS_FALSE(p.authenticator.tick(p.now + 10000U));
+  // The next rekey goes back to key ID 1.
+  IS_TRUE(p.authenticator.rekeyGroup(p.now));
+  p.pump();
+  IS_EQUAL(ap.groupKeyId, 1U);
+  IS_TRUE(sta.gtk == ap.gtk);
+  IS_EQUAL(sta.gtkId, 1U);
+  END_IT
+}
+
+bool test_group_rekey_with_pmf() {
+  IT("replaces the IGTK with the group key for a station with PMF, alternating key IDs 4 and 5");
+  fresh();
+  Pair p;
+  p.config.psk = false;
+  p.config.sae = true;
+  p.config.pmf = Authenticator::Pmf::Required;
+  p.assocRsn = rsnElement(Ie::cipherCcmp, Ie::akmSae, Ie::capabilityMfpc | Ie::capabilityMfpr);
+  p.staRsn = p.assocRsn;
+  p.staAkm = Ie::akmSae;
+  p.staPmf = true;
+  memset(ap.saePmk, 0x5a, sizeof(ap.saePmk));
+  IS_TRUE(p.begin());
+  IS_TRUE(p.associate());
+  p.pump();
+  IS_EQUAL(sta.igtkId, 4U);
+  IS_TRUE(p.authenticator.rekeyGroup(p.now));
+  IS_EQUAL(ap.integrityInstalls, 1);
+  p.pump();
+  IS_EQUAL(ap.integrityInstalls, 2);
+  IS_EQUAL(ap.integrityKeyId, 5U);
+  IS_TRUE(sta.igtk == ap.igtk);
+  IS_EQUAL(sta.igtkId, 5U);
+  for(size_t i = 0U; i < 6U; i++) { IS_EQUAL(sta.ipn[i], 0U); }
+  IS_TRUE(sta.gtk == ap.gtk);
+  IS_EQUAL(sta.gtkId, 2U);
+  END_IT
+}
+
+bool test_group_rekey_timeout() {
+  IT("sends away a station that does not confirm the group key, then switches to the new key");
+  fresh();
+  Pair p;
+  IS_TRUE(p.begin());
+  IS_TRUE(p.associate());
+  p.pump();
+  IS_TRUE(p.authenticator.rekeyGroup(p.now));
+  uint32_t t = p.now;
+  for(uint8_t i = 1U; i < Authenticator::maxAttempts; i++) {
+    t += Authenticator::retryMs;
+    IS_TRUE(p.authenticator.tick(t));
+  }
+  IS_EQUAL(ap.toStation.size(), static_cast<size_t>(Authenticator::maxAttempts));
+  IS_EQUAL(ap.deauths, 0);
+  IS_EQUAL(ap.groupInstalls, 1);
+  IS_FALSE(p.authenticator.tick(t + Authenticator::retryMs));
+  IS_EQUAL(ap.deauths, 1);
+  IS_EQUAL(ap.reason, 16U);                         // group key handshake timeout
+  IS_FALSE(p.station.isAuthorized());
+  IS_EQUAL(ap.groupInstalls, 2);
+  IS_FALSE(p.authenticator.isRekeying());
+  END_IT
+}
+
+bool test_group_rekey_station_leaving() {
+  IT("switches to the new group key when the last station still to confirm leaves");
+  fresh();
+  Pair p;
+  IS_TRUE(p.begin());
+  IS_TRUE(p.associate());
+  p.pump();
+  IS_TRUE(p.authenticator.rekeyGroup(p.now));
+  IS_EQUAL(ap.groupInstalls, 1);
+  p.authenticator.remove(p.station);
+  IS_EQUAL(ap.groupInstalls, 2);
+  IS_FALSE(p.authenticator.isRekeying());
+  // Without stations a rekey switches at once.
+  IS_TRUE(p.authenticator.rekeyGroup(p.now));
+  IS_EQUAL(ap.groupInstalls, 3);
+  END_IT
+}
+
+bool test_group_rekey_joining_station() {
+  IT("hands a station that completes its 4-way handshake during a rekey the next group key as well");
+  fresh();
+  Pair p;
+  Second b;
+  IS_TRUE(p.begin());
+  IS_TRUE(p.associate());
+  p.pump();
+  IS_TRUE(b.join(p.authenticator, rsnElement(), p.now));
+  IS_TRUE(p.authenticator.rekeyGroup(p.now));       // A gets group message 1 and holds it
+  b.pump(p.authenticator, p.now);                   // B: the 4-way handshake, then the group one
+  IS_TRUE(b.station.isAuthorized());
+  IS_EQUAL(staB.groupInstalls, 2);
+  IS_EQUAL(staB.gtkId, 2U);
+  IS_TRUE(p.authenticator.isRekeying());            // A has not confirmed yet
+  IS_EQUAL(ap.groupInstalls, 1);
+  p.pump();
+  IS_FALSE(p.authenticator.isRekeying());
+  IS_EQUAL(ap.groupInstalls, 2);
+  IS_TRUE(staB.gtk == ap.gtk);
+  IS_TRUE(sta.gtk == ap.gtk);
+  p.authenticator.remove(b.station);
+  END_IT
+}
 
 bool test_handshake_with_own_supplicant() {
   IT("completes the 4-way handshake with the library's supplicant, both ends holding the same keys");
@@ -727,5 +926,10 @@ int main() {
   test_sae_needs_fresh_exchange();
   test_pmf_required();
   test_configurations_refused();
+  test_group_rekey_with_own_supplicant();
+  test_group_rekey_with_pmf();
+  test_group_rekey_timeout();
+  test_group_rekey_station_leaving();
+  test_group_rekey_joining_station();
   FINISH
 }

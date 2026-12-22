@@ -59,6 +59,7 @@ namespace WifiSecurity::Esp8266 {
   struct SoftApSettings {
     bool psk = true;                              ///< WPA2-PSK
     bool sae = false;                             ///< WPA3-SAE (hash-to-element, PMF); with psk, transition mode
+    uint16_t groupRekeyMinutes = 1440U;           ///< between group key replacements; 0: never
   };
 
   /// @brief Serves WPA2-PSK and WPA3-SAE, with CCMP, on a soft access point with a password
@@ -75,6 +76,10 @@ namespace WifiSecurity::Esp8266 {
   /// @brief Bench aid: SAE uses hunting-and-pecking from the next scan on, even where the AP
   /// offers hash-to-element.
   void debugHuntingAndPecking(bool on);
+
+  /// @brief Bench aid: starts a group rekey on the soft access point now. Links the soft
+  /// access point's authenticator.
+  void debugRekeyGroup();
 #endif
 
 } // namespace WifiSecurity::Esp8266
