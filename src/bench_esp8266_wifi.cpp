@@ -151,6 +151,9 @@ namespace {
 void setup() {
   Serial.begin(115200);
   Serial.setDebugOutput(true);
+#ifdef BENCH_TX_DBM
+  WiFi.setOutputPower(static_cast<float>(BENCH_TX_DBM));
+#endif
   Serial.println("\nwifiSecurity bench: q SA Query, h H&P, n scan, d disconnect, r reconnect, k keepalive, s status, a open AP, w WPA2 AP, x AP off, g group rekey, m mode");
 #ifdef BENCH_SOFTAP_AUTHENTICATOR
   WifiSecurity::Esp8266::SoftApSettings softAp;
