@@ -63,12 +63,12 @@ extern uint8_t sdkCipherCcmp[] asm("ccmp");
 extern uint8_t sdkCipherWep[] asm("wep");
 // The linker's --wrap fixes these names, so they cannot be anything else.
 // NOLINTBEGIN(bugprone-reserved-identifier)
-void* __real_ieee80211_getmgtframe(uint8_t** body, int headroom, int length);
 int __real_ppTxPkt(void* m);
 // NOLINTEND(bugprone-reserved-identifier)
-// The SDK's receive and send entry points in source (wifiSecuritySta/Hostap/Output.cpp), which
-// the filters below stand in front of under the SDK's names.
+// The SDK's receive, send and allocation entry points in source (wifiSecuritySta, Hostap, Output
+// and Ieee80211.cpp), which the filters below stand in front of under the SDK's names.
 uint32_t net80211_sta_input(void* vif, void* m, int rssi, int nf);
+void* net80211_getmgtframe(uint8_t** body, int headroom, int length);
 int net80211_send_mgmt(void* vif, int subtype, uint32_t argument);
 uint32_t net80211_hostap_input(void* vif, void* m, int rssi, int nf);
 void ppRecycleRxPkt(void* m);
@@ -1566,11 +1566,11 @@ int ieee80211_send_mgmt(void* vifArg, int subtype, uint32_t argument) {
   return net80211_send_mgmt(vifArg, subtype, argument);
 }
 
-void* __wrap_ieee80211_getmgtframe(uint8_t** body, int headroom, int length) {
+void* ieee80211_getmgtframe(uint8_t** body, int headroom, int length) {
   int size = length + static_cast<int>(frameSlack);
   if(saeSending() && (size < static_cast<int>(sae->bodyLength))) { size = static_cast<int>(sae->bodyLength); }
   if(apAuth.sending && (size < static_cast<int>(apAuth.length + frameSlack))) { size = static_cast<int>(apAuth.length + frameSlack); }
-  void* const m = __real_ieee80211_getmgtframe(body, headroom, size);
+  void* const m = net80211_getmgtframe(body, headroom, size);
   if(m != nullptr) {
     ownFrames[ownFrameNext] = m;
     ownFrameNext = (ownFrameNext + 1U) % 4U;

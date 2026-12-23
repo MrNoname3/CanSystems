@@ -57,9 +57,9 @@ uint8_t* ieee80211_add_htcap_vendor(uint8_t* frm, uint8_t* vif);
 uint8_t* ieee80211_add_htinfo_vendor(uint8_t* frm, uint8_t* vif);
 uint8_t* ieee80211_add_countryie(uint8_t* frm, uint8_t* ic);
 uint8_t ieee80211_chan2ieee(const uint8_t* channel);
-uint8_t* ieee80211_add_ie_vendor_esp_manufacturer(uint8_t* frm, uint8_t* oui, uint32_t data, uint8_t length);
-uint8_t* ieee80211_add_ie_vendor_esp_freq_annon(uint8_t* frm, int present, int mask, int value);
-uint8_t* ieee80211_add_ie_vendor_esp_simple_pair(uint8_t* frm, int a, int b, int c, int d, int e, int f);
+uint8_t* ieee80211_add_ie_vendor_esp_manufacturer(uint8_t* frm, const uint8_t* oui, const uint8_t* data, uint8_t length);
+uint8_t* ieee80211_add_ie_vendor_esp_freq_annon(uint8_t* frm, uint8_t present, uint8_t mask, uint16_t value);
+uint8_t* ieee80211_add_ie_vendor_esp_simple_pair(uint8_t* frm, uint8_t b7, uint8_t b8, uint8_t b9, uint8_t b10, const uint8_t* data, uint8_t length);
 // lwIP 2's gluedebug.h turns this one into newlib's printf, which would link all of stdio.
 int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 // The SDK-facing pbuf functions of the lwIP glue, bound by their symbols as lwIP 2 renames them.
@@ -126,8 +126,8 @@ namespace {
 
   uint8_t* addManufacturer(uint8_t* frm, uint32_t offset) {
     uint8_t* const ie = field<uint8_t*>(g_ic, offset);
-    if(ie == nullptr || field<uint32_t>(ie, 4) == 0U) { return frm; }
-    return ieee80211_add_ie_vendor_esp_manufacturer(frm, ie + 1, field<uint32_t>(ie, 4), ie[8]);
+    if(ie == nullptr || field<const uint8_t*>(ie, 4) == nullptr) { return frm; }
+    return ieee80211_add_ie_vendor_esp_manufacturer(frm, ie + 1, field<const uint8_t*>(ie, 4), ie[8]);
   }
 
   // The state the simple-pair module reports (g_ic + 0x1e0 -> its state function), -1 without one.
@@ -180,7 +180,7 @@ namespace {
 
   uint8_t* addFreqAnnouncement(uint8_t* frm) {
     const int16_t value = TestStaFreqCalValInput;
-    return ieee80211_add_ie_vendor_esp_freq_annon(frm, (value != 0) ? 1 : 0, (value != 0) ? 0xff : 0, value);
+    return ieee80211_add_ie_vendor_esp_freq_annon(frm, (value != 0) ? 1U : 0U, (value != 0) ? 0xffU : 0U, static_cast<uint16_t>(value));
   }
 
   bool erpChannel(uint32_t flags) { return ((~flags & 0xc0U) == 0U) || ((~flags & 0x480U) == 0U); }
@@ -649,7 +649,7 @@ int ieee80211_send_probereq(void* unused, const uint8_t* sa, const uint8_t* da, 
   if(field<void*>(g_ic, 0x13c) != nullptr) { frm = addKept(frm, 0x13c); }
   if(field<void*>(g_ic, 0x150) != nullptr) { frm = addKept(frm, 0x150); }
   frm = addManufacturer(frm, 0x168);
-  if(simplePair != 0U) { frm = ieee80211_add_ie_vendor_esp_simple_pair(frm, 0, 0, 0, 1, 0, 0); }
+  if(simplePair != 0U) { frm = ieee80211_add_ie_vendor_esp_simple_pair(frm, 0U, 0U, 0U, 1U, nullptr, 0U); }
   field<uint16_t>(m, 0x16) = static_cast<uint16_t>(frm - (bufferOf(m) + field<uint16_t>(m, 0x14)));
   setDescriptor(m);
   ieee80211_send_setup(vif, m, 0x40, 0x10, sa, da, bssid);
@@ -742,7 +742,7 @@ void* ieee80211_alloc_proberesp(uint8_t* vif, int legacy) {
   }
   if(field<void*>(g_ic, 0x140) != nullptr) { frm = addKept(frm, 0x140); }
   frm = addManufacturer(frm, 0x16c);
-  if(simplePair != 0U) { frm = ieee80211_add_ie_vendor_esp_simple_pair(frm, 1, 0, 0, 0, 0, 0); }
+  if(simplePair != 0U) { frm = ieee80211_add_ie_vendor_esp_simple_pair(frm, 1U, 0U, 0U, 0U, nullptr, 0U); }
   field<uint16_t>(m, 0x16) = static_cast<uint16_t>(frm - bufferOf(m) - 24);
   return m;
 }
@@ -896,7 +896,7 @@ namespace {
       field<uint8_t*>(offsets, 0x20) = frm;
       frm = ieee80211_add_htinfo(frm, vif);
     }
-    if(simplePairState() == 7) { frm = ieee80211_add_ie_vendor_esp_simple_pair(frm, 1, 0, 0, 0, 0, 0); }
+    if(simplePairState() == 7) { frm = ieee80211_add_ie_vendor_esp_simple_pair(frm, 1U, 0U, 0U, 0U, nullptr, 0U); }
     field<uint16_t>(offsets, 0x1a) = static_cast<uint16_t>(frm - field<uint8_t*>(offsets, 0x14));
     field<uint16_t>(m, 0x16) = static_cast<uint16_t>(frm - (bufferOf(m) + field<uint16_t>(m, 0x14)));
   }

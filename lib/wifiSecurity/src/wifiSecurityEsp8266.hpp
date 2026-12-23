@@ -8,12 +8,12 @@
 /// @brief Station security for the ESP8266 NonOS SDK 2.2.x (NONOSDK22x_190703): WPA3-Personal
 /// (SAE, hash-to-element and hunting-and-pecking), WPA2-Personal with CCMP (PSK and PSK-SHA256),
 /// management frame protection, and a receive filter against plaintext injection, fragment and
-/// A-MSDU attacks and CCMP replays. It defines every libwpa function the rest of the SDK calls, so
-/// the firmware links without libwpa. Its net80211 sources hand it every frame received and sent;
-/// the SDK's frame allocation and transmission it sees through link-time wraps, so the firmware
-/// must link with:
+/// A-MSDU attacks and CCMP replays. It defines every libwpa and libnet80211 function the rest of
+/// the SDK calls, so the firmware links without either. Its net80211 sources hand it every frame
+/// received, sent and allocated; the SDK's transmission it sees through a link-time wrap, so the
+/// firmware must link with:
 ///
-///     -Wl,--wrap=ieee80211_getmgtframe -Wl,--wrap=ppTxPkt
+///     -Wl,--wrap=ppTxPkt
 ///
 /// The SSID and password come from the station configuration as usual (WiFi.begin()). Nothing
 /// here needs a call for the defaults; configure() changes the policy.

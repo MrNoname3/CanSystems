@@ -83,7 +83,7 @@ void ieee80211_rfid_locp_recv(const uint8_t* frame, int length, int rssi);
 void ieee80211_node_pwrsave(uint8_t* node, int enable);
 void ieee80211_set_tim(uint8_t* node, int set);
 void ieee80211_psq_init(void* queue, int length);
-void ieee80211_mesh_quick_get(const uint8_t* settings, int which, int8_t* value);
+int ieee80211_mesh_quick_get(const uint8_t* settings, uint32_t which, void* value);
 void wpa_receive(void* authenticator, void* machine, uint8_t* data, size_t length);
 void* wpa_init(const uint8_t* address, const void* config, void* callbacks);
 int hostapd_setup_wpa_psk(const void* config);
@@ -335,7 +335,7 @@ namespace {
 
   uint8_t meshState() {
     int8_t value = -1;
-    ieee80211_mesh_quick_get(field<uint8_t*>(g_ic, 0x158) + 2, 0, &value);
+    (void)ieee80211_mesh_quick_get(field<uint8_t*>(g_ic, 0x158) + 2, 0U, &value);
     return static_cast<uint8_t>(value);
   }
 
