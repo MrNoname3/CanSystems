@@ -206,5 +206,9 @@ PRs would land where they cannot be merged.
     `-DBENCH_SOFTAP_REKEY_MINUTES=N` sets the period): the PC's supplicant logs the group rekey,
     and the broadcast the access point sends to UDP port 4445 (`-DBENCH_BROADCAST_PORT=N`) with
     every report keeps reaching it.
+  - a board within a metre or so of the PC overdrives its receiver: acknowledgements get lost both
+    ways, the link falls to 1 or 2 Mbit/s with a retry per frame and pings take a hundred
+    milliseconds or more. `-DBENCH_TX_DBM=0` turns the board's transmit power down for such a
+    measurement.
 - **urboot bootloader:** `scripts/build_urboot.sh [771|800|801]` (podman/docker); see
   [`bootloader/README.md`](../bootloader/README.md).
