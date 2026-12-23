@@ -58,7 +58,7 @@ int ieee80211_setup_rates(uint8_t* node, const uint8_t* rates, const uint8_t* xr
 void ieee80211_wme_updateparams(uint8_t* node, uint8_t* params);
 void ieee80211_ht_node_init(uint8_t* vif);
 void ieee80211_ht_updateparams(uint8_t* vif, const uint8_t* htcap, const uint8_t* htinfo);
-void ieee80211_setup_htrates(uint8_t* vif, const uint8_t* htcap, int flags);
+int ieee80211_setup_htrates(uint8_t* vif, const uint8_t* htcap, int flags);
 void ieee80211_setup_basic_htrates(uint8_t* vif, const uint8_t* htinfo);
 void ieee80211_set_shortslottime(uint8_t* ic, int on);
 void ic_bss_info_update(int interface, uint8_t* node, int a, int b);
@@ -376,7 +376,7 @@ namespace {
     if(elements.htcap != nullptr && elements.htinfo != nullptr && (field<uint32_t>(g_ic, 0x540) & (1UL << 19U)) != 0U) {
       ieee80211_ht_node_init(vif);
       ieee80211_ht_updateparams(vif, elements.htcap, elements.htinfo);
-      ieee80211_setup_htrates(vif, elements.htcap, 48);
+      (void)ieee80211_setup_htrates(vif, elements.htcap, 48);
       ieee80211_setup_basic_htrates(vif, elements.htinfo);
     }
     ieee80211_set_shortslottime(g_ic, static_cast<int>(field<uint16_t>(node, 0x1e) & 0x400U));
