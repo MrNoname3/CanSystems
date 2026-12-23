@@ -99,10 +99,6 @@ namespace WifiSecurity::Net80211Scan {
   /// @brief What the beacon's WPA and RSN elements say, the RSN element's ciphers over the WPA one's.
   EntrySecurity entrySecurity(const Net80211Input::Beacon& beacon);
 
-  /// @brief Whether a WPA or RSN element (or none) fits the 32 bytes a candidate keeps of it.
-  constexpr size_t candidateElementSize = 32U;
-  bool fitsCandidate(const uint8_t* ie);
-
   /// @brief How much of the ESP vendor element goes into a scan list entry's 27-byte copy.
   constexpr size_t espElementSize = 27U;
   size_t espElementLength(const uint8_t* ie);

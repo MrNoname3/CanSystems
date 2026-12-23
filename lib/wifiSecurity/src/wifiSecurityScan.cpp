@@ -477,11 +477,6 @@ namespace {
   // @return false when there is no room for a new candidate.
   bool updateCandidate(uint8_t* candidate, void* m, Input::Beacon* beacon, const uint8_t* wh, uint8_t* channel, int probeResponse) {
     const ScanState& s = scan();
-    // cnx_update_bss_more() copies the WPA or RSN element whole into a 32-byte field of the
-    // candidate; a longer one is withheld, as nothing reads that copy.
-    Input::Beacon forCandidate = *beacon;
-    if(!Scan::fitsCandidate(forCandidate.wpa)) { forCandidate.wpa = nullptr; }
-    if(!Scan::fitsCandidate(forCandidate.rsn)) { forCandidate.rsn = nullptr; }
     const int rssi = static_cast<int8_t>(*field<uint8_t*>(m, 0x10)) - rssiOffset;
     const uint8_t* const bssid = wh + 16;
     if(candidate == nullptr) {
@@ -494,7 +489,7 @@ namespace {
       cnx_rc_update_state_metric(candidate, 10, 0);
       cnx_rc_update_age(candidate, 5, 0);
       cnx_update_bss(candidate, beacon, wh);
-      cnx_update_bss_more(candidate, &forCandidate, probeResponse);
+      cnx_update_bss_more(candidate, beacon, probeResponse);
       cnx_add_rc(candidate);
     } else {
       field<uint8_t*>(candidate, 0x78) = channel;
@@ -505,7 +500,7 @@ namespace {
         candidate[0x23] = beacon->tim[2];
         candidate[0x22] = beacon->tim[3];
       }
-      cnx_update_bss_more(candidate, &forCandidate, probeResponse);
+      cnx_update_bss_more(candidate, beacon, probeResponse);
     }
     if(bssidSet() != 0U && memcmp(configBssid(), bssid, 6) == 0) { setState(stateFound); }
     if((s.type & typeStopOnTarget) != 0U) { setState(stateFound); }

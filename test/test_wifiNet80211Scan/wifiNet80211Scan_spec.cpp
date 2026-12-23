@@ -216,15 +216,6 @@ bool test_esp_element_length() {
   END_IT
 }
 
-bool test_candidate_element() {
-  IT("keeps for a candidate only a WPA or RSN element that fits its 32 bytes");
-  IS_TRUE(Scan::fitsCandidate(nullptr));
-  IS_TRUE(Scan::fitsCandidate(element(48, Bytes(30, 0)).data()));
-  IS_FALSE(Scan::fitsCandidate(element(48, Bytes(31, 0)).data()));
-  IS_FALSE(Scan::fitsCandidate(element(48, Bytes(253, 0)).data()));
-  END_IT
-}
-
 bool test_next_channel() {
   IT("walks the channels the scan type and the regulatory domain allow");
   const std::vector<uint8_t> table = channelTable();
@@ -259,7 +250,6 @@ int main() {
   test_entry_fields();
   test_entry_security();
   test_esp_element_length();
-  test_candidate_element();
   test_next_channel();
   FINISH
 }
