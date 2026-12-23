@@ -42,16 +42,20 @@ namespace WifiSecurity::Net80211Hostap {
   bool parseProbe(const uint8_t* elements, size_t length, Elements& out, VendorVisitor vendor, void* context);
 
   /// @brief Whether a (re)association request's elements are ones the soft AP takes: an SSID of at
-  ///        most 32 bytes, at most 15 rates between the two rate elements, a whole HT capabilities
-  ///        element when there is one, and a security element that fits the station's node.
+  ///        most 32 bytes, at most 15 rates between the two rate elements, and a whole HT
+  ///        capabilities element when there is one.
   bool associationAcceptable(const Elements& elements);
 
   /// @brief Whether a probe request's rates are ones the soft AP answers: at most 15 between the
   ///        two rate elements, and an SSID element of at most 32 bytes.
   bool probeAcceptable(const Elements& elements);
 
-  /// @brief The longest RSN or WPA element the station's node holds.
-  constexpr size_t securityElementMax = 0x78U - 0x25U;
+  /// @brief The bytes a station's node keeps of its RSN or WPA element, before its rates.
+  constexpr size_t nodeElementSize = 32U;
+
+  /// @brief How much of a station's RSN or WPA element its node keeps: all of it when it fits,
+  ///        otherwise none.
+  size_t keptElementLength(const uint8_t* security);
 
   /// @brief Which of a station's 17 sequence records a data or management frame updates: its QoS
   ///        TID, or 16 for every frame without one.

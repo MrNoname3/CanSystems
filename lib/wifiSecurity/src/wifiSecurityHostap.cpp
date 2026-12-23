@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "wifiSecurityCnx.hpp"
 #include "wifiSecurityNet80211Hostap.hpp"
 #include "wifiSecurityNet80211Input.hpp"
 
@@ -541,15 +542,17 @@ namespace {
       cnx_node_join(vif, node, response);
       return;
     }
-    if(elements.security != nullptr) {
-      node[0x24] = static_cast<uint8_t>(elements.security[1] + 2U);
-      memcpy(node + 0x25, elements.security, elements.security[1] + 2U);
-    }
+    // The node keeps 32 bytes of the element before its rates; the authenticator checks the
+    // whole element, PMKIDs included, from the frame.
+    const size_t kept = Hostap::keptElementLength(elements.security);
+    node[0x24] = static_cast<uint8_t>(kept);
+    if(kept != 0U) { memcpy(node + 0x25, elements.security, kept); }
     const uint32_t rates = static_cast<uint32_t>(ieee80211_setup_rates(node, elements.rates, elements.xrates, 0xf));
     if(((rates >> 7U) & 1U) != 0U) { return; }
     if((field<uint32_t>(g_ic, 0x1c) & 0x20U) != 0U && (rates & 0xffU) <= 0x2fU) { return; }
     vifNode(vif) = bssNode(vif);
-    cnx_node_join(vif, node, response);
+    const size_t securityLength = (elements.security != nullptr) ? elements.security[1] + 2U : 0U;
+    WifiSecurity::Cnx::joinStation(vif, node, response, elements.security, securityLength);
   }
 
   void receiveProbe(uint8_t* vif, const uint8_t* wh, const uint8_t* end, int rssi) {

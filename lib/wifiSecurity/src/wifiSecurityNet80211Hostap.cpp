@@ -102,8 +102,13 @@ namespace WifiSecurity::Net80211Hostap {
 
   bool associationAcceptable(const Elements& elements) {
     if(!ratesFit(elements) || elements.ssid == nullptr || elements.ssid[1] > ssidMax) { return false; }
-    if(elements.htcap != nullptr && elements.htcap[1] < htCapabilitiesLength) { return false; }
-    return elements.security == nullptr || elements.security[1] + 2U <= securityElementMax;
+    return elements.htcap == nullptr || elements.htcap[1] >= htCapabilitiesLength;
+  }
+
+  size_t keptElementLength(const uint8_t* security) {
+    if(security == nullptr) { return 0U; }
+    const size_t length = security[1] + 2U;
+    return (length <= nodeElementSize) ? length : 0U;
   }
 
   bool probeAcceptable(const Elements& elements) { return ratesFit(elements) && elements.ssid != nullptr && elements.ssid[1] <= ssidMax; }
