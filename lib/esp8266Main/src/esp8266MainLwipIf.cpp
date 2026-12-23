@@ -33,8 +33,6 @@ int wifi_station_dhcpc_status();
 void wifi_station_dhcpc_event();
 void dhcps_start(const uint32_t* info);
 void dhcps_stop();
-void* pvPortMalloc(size_t size, const char* file, int line);
-void* ets_memcpy(void* dst, const void* src, size_t length);
 }
 
 using NetifInit = int (*)(void* netif);

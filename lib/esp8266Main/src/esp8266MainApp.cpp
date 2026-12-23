@@ -98,7 +98,6 @@ void user_spi_flash_dio_to_qio_pre_init();
 void user_init();
 void sleep_reset_analog_rtcreg_8266();
 void* pvPortZalloc(size_t size, const char* file, int line);
-void vPortFree(void* pointer, const char* file, int line);
 void xthal_set_intclear(uint32_t mask);
 
 void phy_get_bb_evm();

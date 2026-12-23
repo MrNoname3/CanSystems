@@ -18,9 +18,7 @@ extern "C" {
 
 extern uint8_t g_ic[];
 
-void* pvPortMalloc(size_t size, const char* file, int line);
 void* pvPortZalloc(size_t size, const char* file, int line);
-void vPortFree(void* pointer, const char* file, int line);
 int ets_memcmp(const void* left, const void* right, size_t length);
 void ets_bzero(void* destination, size_t length);
 void ets_delay_us(uint32_t microseconds);

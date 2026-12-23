@@ -97,11 +97,8 @@ void pm_set_sleep_type_from_upper(uint8_t type);
 sleep_type_t pm_get_sleep_type();
 void pm_set_gpio_wakeup_pin(uint32_t pin, GPIO_INT_TYPE type);
 void pm_clear_gpio_wakeup_pin();
-void gpio_pin_wakeup_enable(uint32_t pin, GPIO_INT_TYPE type);
-void gpio_pin_wakeup_disable();
 int hexstr2bin(const char* hex, uint8_t* buffer, size_t length);
 int pbkdf2_sha1(const char* passphrase, const uint8_t* ssid, size_t ssidLength, int iterations, uint8_t* buffer, size_t length);
-char* ets_strcpy(char* destination, const char* source);
 }
 
 int sdkDhcpStart(void* netif) asm("dhcp_start");

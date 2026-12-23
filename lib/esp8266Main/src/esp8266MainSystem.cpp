@@ -31,8 +31,6 @@ void system_pp_recycle_rx_pkt(void* packet);
 void system_restart_hook(rst_info* record) __attribute__((weak));
 void system_restart_local();
 int32_t system_get_test_result();
-bool spi_flash_erase_protect_enable();
-bool spi_flash_erase_protect_disable();
 bool spi_flash_erase_sector_check(uint16_t sector);
 int32_t system_get_current_sumlength();
 int32_t get_irom0_bin_len(uint32_t address);
@@ -69,8 +67,6 @@ extern uint8_t status_led_output_level;
 extern const char SDK_VERSION[];
 extern uint8_t _data_start, _data_end, _rodata_start, _rodata_end, _bss_start, _bss_end, _heap_start;
 
-void system_restart_core();
-void system_deep_sleep_local_2();
 uint8_t system_get_checksum(const uint8_t* data, uint16_t length);
 void wifi_param_save_protect_with_check(uint16_t sector, uint32_t sectorSize, const void* data, uint16_t length);
 void system_station_got_ip_set(const ip_addr_t* address, const ip_addr_t* mask, const ip_addr_t* gateway);
