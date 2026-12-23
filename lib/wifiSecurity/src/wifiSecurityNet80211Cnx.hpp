@@ -58,6 +58,14 @@ namespace WifiSecurity::Net80211Cnx {
   ///        does not fit.
   uint8_t elementLength(const uint8_t* ie);
 
+  /// @brief The longest RSN or WPA element of a (re)association request the soft AP's copy into the
+  ///        station's node holds before it reaches the node's pointers.
+  constexpr size_t stationElementMax = 0x78U - 0x25U;
+
+  /// @brief Whether every RSN and WPA element among a (re)association request's elements fits
+  ///        stationElementMax; an element running past the frame is left to the request's parser.
+  bool stationElementsFit(const uint8_t* elements, size_t length);
+
   /// @brief Whether the connection manager takes an access point for an 802.11b one, as the SDK
   ///        decides it: the rates element's ID read as the count of rates and its length byte as
   ///        the one rate, so a length of 2, 4, 11 or 22.
