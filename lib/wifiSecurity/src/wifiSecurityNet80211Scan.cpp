@@ -159,8 +159,6 @@ namespace WifiSecurity::Net80211Scan {
     return security;
   }
 
-  bool fitsCandidate(const uint8_t* ie) { return ie == nullptr || ie[1] + 2U <= candidateElementSize; }
-
   size_t espElementLength(const uint8_t* ie) {
     const size_t length = ie[1] + 2U;
     return (length < espElementSize) ? length : espElementSize;
