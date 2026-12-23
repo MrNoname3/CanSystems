@@ -9,11 +9,11 @@
 /// (SAE, hash-to-element and hunting-and-pecking), WPA2-Personal with CCMP (PSK and PSK-SHA256),
 /// management frame protection, and a receive filter against plaintext injection, fragment and
 /// A-MSDU attacks and CCMP replays. It defines every libwpa function the rest of the SDK calls, so
-/// the firmware links without libwpa, and it sees the frames through link-time wraps, so the
-/// firmware must link with these flags:
+/// the firmware links without libwpa. Its net80211 sources hand it every frame received and sent;
+/// the SDK's frame allocation and transmission it sees through link-time wraps, so the firmware
+/// must link with:
 ///
-///     -Wl,--wrap=sta_input -Wl,--wrap=ieee80211_send_mgmt -Wl,--wrap=ieee80211_getmgtframe
-///     -Wl,--wrap=ppTxPkt -Wl,--wrap=hostap_input
+///     -Wl,--wrap=ieee80211_getmgtframe -Wl,--wrap=ppTxPkt
 ///
 /// The SSID and password come from the station configuration as usual (WiFi.begin()). Nothing
 /// here needs a call for the defaults; configure() changes the policy.

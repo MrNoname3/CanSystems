@@ -63,12 +63,14 @@ extern uint8_t sdkCipherCcmp[] asm("ccmp");
 extern uint8_t sdkCipherWep[] asm("wep");
 // The linker's --wrap fixes these names, so they cannot be anything else.
 // NOLINTBEGIN(bugprone-reserved-identifier)
-uint32_t __real_sta_input(void* vif, void* m, int rssi, int nf);
-int __real_ieee80211_send_mgmt(void* vif, int subtype, uint32_t argument);
 void* __real_ieee80211_getmgtframe(uint8_t** body, int headroom, int length);
 int __real_ppTxPkt(void* m);
-uint32_t __real_hostap_input(void* vif, void* m, int rssi, int nf);
 // NOLINTEND(bugprone-reserved-identifier)
+// The SDK's receive and send entry points in source (wifiSecuritySta/Hostap/Output.cpp), which
+// the filters below stand in front of under the SDK's names.
+uint32_t net80211_sta_input(void* vif, void* m, int rssi, int nf);
+int net80211_send_mgmt(void* vif, int subtype, uint32_t argument);
+uint32_t net80211_hostap_input(void* vif, void* m, int rssi, int nf);
 void ppRecycleRxPkt(void* m);
 int ppRegisterTxCallback(void* callback, int id);
 int ic_set_key(int unused, int algorithm, int keyIndex, const uint8_t* address, int hardwareIndex, const uint8_t* key, int keyLength);
@@ -572,7 +574,7 @@ namespace WifiSecurity::Esp8266 {
       if(vif() == nullptr) { return; }
       // Straight to the SDK: the wrap passes a deauthentication through, and a call to the wrapped
       // name from this file, which defines the wrap, is linked to a wrong address.
-      (void)__real_ieee80211_send_mgmt(vif(), subtypeDeauth, reason);
+      (void)net80211_send_mgmt(vif(), subtypeDeauth, reason);
       (void)ieee80211_sta_new_state(g_ic, 2, static_cast<int>((static_cast<uint32_t>(reason) << 8) | subtypeDeauth));
     }
 
@@ -708,7 +710,7 @@ namespace WifiSecurity::Esp8266 {
       memcpy(actionBody, body, length);
       actionLength = length;
       actionPending = true;
-      const int sent = __real_ieee80211_send_mgmt(vif(), subtypeDisassoc, 1U);
+      const int sent = net80211_send_mgmt(vif(), subtypeDisassoc, 1U);
       actionPending = false;
       SECURITY_LOG("action out %u -> %d\n", length, sent);
       return sent == 0;
@@ -805,7 +807,7 @@ namespace WifiSecurity::Esp8266 {
       if(!sae->bodyReady || !saeTargetCurrent()) { return; }
       sae->bodyReady = false;
       sae->sending = true;
-      (void)__real_ieee80211_send_mgmt(vif(), subtypeAuth, 1U);
+      (void)net80211_send_mgmt(vif(), subtypeAuth, 1U);
       sae->sending = false;
       holdBlobTimer(blobTimerHoldMs);
     }
@@ -1448,7 +1450,7 @@ namespace WifiSecurity::Esp8266 {
     apAuth.length = length;
     apAuth.subtype = subtype;
     apAuth.sending = true;
-    const int sent = __real_ieee80211_send_mgmt(apVif, subtypeAuth, le16(body + 2));
+    const int sent = net80211_send_mgmt(apVif, subtypeAuth, le16(body + 2));
     apAuth.sending = false;
     apAuth.body = nullptr;
     *sender = saved;
@@ -1507,13 +1509,13 @@ using namespace WifiSecurity::Esp8266;
 
 extern "C" {
 
-// The --wrap entry points: the linker fixes their names.
+// The SDK's own names for the filters, and the --wrap entry points, whose names the linker fixes.
 // NOLINTBEGIN(bugprone-reserved-identifier)
-uint32_t __wrap_sta_input(void* vifArg, void* m, int rssi, int nf) {
-  if(m == nullptr) { return __real_sta_input(vifArg, m, rssi, nf); }
+uint32_t sta_input(void* vifArg, void* m, int rssi, int nf) {
+  if(m == nullptr) { return net80211_sta_input(vifArg, m, rssi, nf); }
   uint8_t* const frame = rxFrame(m);
   const size_t received = rxLength(m);
-  if(received < headerLength + fcsLength) { return __real_sta_input(vifArg, m, rssi, nf); }
+  if(received < headerLength + fcsLength) { return net80211_sta_input(vifArg, m, rssi, nf); }
   const size_t length = received - fcsLength;
   const uint8_t type = static_cast<uint8_t>(frame[0] & typeMask);
   bool teardown = false;
@@ -1529,12 +1531,12 @@ uint32_t __wrap_sta_input(void* vifArg, void* m, int rssi, int nf) {
     ppRecycleRxPkt(m);
     return 0U;
   }
-  const uint32_t result = __real_sta_input(vifArg, m, rssi, nf);
+  const uint32_t result = net80211_sta_input(vifArg, m, rssi, nf);
   if(teardown) { endLink(); }
   return result;
 }
 
-int __wrap_ieee80211_send_mgmt(void* vifArg, int subtype, uint32_t argument) {
+int ieee80211_send_mgmt(void* vifArg, int subtype, uint32_t argument) {
   if((subtype == subtypeAuth) && ((argument & 0xffffU) == 1U) && !saeSending()) {
     // A new connection attempt: whatever ran before is over.
     endLink();
@@ -1561,7 +1563,7 @@ int __wrap_ieee80211_send_mgmt(void* vifArg, int subtype, uint32_t argument) {
       wipeConfig(config);
     }
   }
-  return __real_ieee80211_send_mgmt(vifArg, subtype, argument);
+  return net80211_send_mgmt(vifArg, subtype, argument);
 }
 
 void* __wrap_ieee80211_getmgtframe(uint8_t** body, int headroom, int length) {
@@ -1578,11 +1580,11 @@ void* __wrap_ieee80211_getmgtframe(uint8_t** body, int headroom, int length) {
 
 // The access point's protected frames from its stations, decrypted here; and their plaintext
 // data, dropped once the station has its key.
-uint32_t __wrap_hostap_input(void* vifArg, void* m, int rssi, int nf) {
-  if((m == nullptr) || (softApCipher == nullptr)) { return __real_hostap_input(vifArg, m, rssi, nf); }
+uint32_t hostap_input(void* vifArg, void* m, int rssi, int nf) {
+  if((m == nullptr) || (softApCipher == nullptr)) { return net80211_hostap_input(vifArg, m, rssi, nf); }
   uint8_t* const frame = rxFrame(m);
   const size_t received = rxLength(m);
-  if(received < headerLength + fcsLength) { return __real_hostap_input(vifArg, m, rssi, nf); }
+  if(received < headerLength + fcsLength) { return net80211_hostap_input(vifArg, m, rssi, nf); }
   size_t length = received - fcsLength;
   accessPointCryptoToSoftware();
   bool pass = true;
@@ -1614,7 +1616,7 @@ uint32_t __wrap_hostap_input(void* vifArg, void* m, int rssi, int nf) {
     ppRecycleRxPkt(m);
     return 0U;
   }
-  return __real_hostap_input(vifArg, m, rssi, nf);
+  return net80211_hostap_input(vifArg, m, rssi, nf);
 }
 
 int __wrap_ppTxPkt(void* m) {

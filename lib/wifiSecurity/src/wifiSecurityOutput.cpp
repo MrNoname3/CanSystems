@@ -1,7 +1,8 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
 // The SDK's libnet80211 ieee80211_output.o, in source: every global it defines is defined here, so
-// the linker never pulls that member in, and one left out fails the link as a duplicate.
+// the linker never pulls that member in, and one left out fails the link as a duplicate
+// (ieee80211_send_mgmt is wifiSecurityEsp8266.cpp's, in front of net80211_send_mgmt).
 // Offsets, register bits and signatures are those of NONOSDK22x_190703 (wifiSecurityEsp8266.cpp).
 #ifndef NONOSDK22x_190703
 #error "wifiSecurityOutput replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
@@ -74,7 +75,7 @@ uint8_t* ieee80211_add_rates(uint8_t* frm, const uint8_t* rates);
 uint8_t* ieee80211_add_xrates(uint8_t* frm, const uint8_t* rates);
 int ieee80211_send_probereq(void* unused, const uint8_t* sa, const uint8_t* da, const uint8_t* bssid, const uint8_t* ssid, uint32_t ssidLength, uint8_t queueBit);
 uint16_t ieee80211_getcapinfo(const uint8_t* channel);
-int ieee80211_send_mgmt(uint8_t* vif, int subtype, uint32_t argument);
+int net80211_send_mgmt(uint8_t* vif, int subtype, uint32_t argument);
 void* ieee80211_alloc_proberesp(uint8_t* vif, int legacy);
 int ieee80211_send_proberesp(uint8_t* vif, const uint8_t* da, int legacy);
 void* ieee80211_alloc_deauth(const uint8_t* vif, const uint8_t* da, int reason);
@@ -677,7 +678,7 @@ uint16_t ieee80211_getcapinfo(const uint8_t* channel) {
   return capability;
 }
 
-int ieee80211_send_mgmt(uint8_t* vif, int subtype, uint32_t argument) {
+int net80211_send_mgmt(uint8_t* vif, int subtype, uint32_t argument) {
   uint8_t* const node = field<uint8_t*>(vif, 0x90);
   if(node == nullptr) { return 1; }
   void* m = nullptr;
