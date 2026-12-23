@@ -1,7 +1,5 @@
 #include "wifiSecurityNet80211Cnx.hpp"
 
-#include <string.h>
-
 namespace WifiSecurity::Net80211Cnx {
 
   uint32_t utility(uint8_t weights, int rssi, int trend, int state, uint8_t boost) {
@@ -84,22 +82,6 @@ namespace WifiSecurity::Net80211Cnx {
   uint8_t elementLength(const uint8_t* ie) {
     const size_t length = ie[1] + 2U;
     return (length <= elementSize) ? static_cast<uint8_t>(length) : 0U;
-  }
-
-  bool stationElementsFit(const uint8_t* elements, size_t length) {
-    constexpr uint8_t ieRsn = 48U;
-    constexpr uint8_t ieVendor = 221U;
-    constexpr uint8_t wpaType[4] = { 0x00U, 0x50U, 0xf2U, 0x01U };
-    size_t at = 0U;
-    while(at + 2U <= length) {
-      const uint8_t* const ie = elements + at;
-      const size_t size = ie[1] + 2U;
-      if(at + size > length) { return true; }
-      const bool wpa = ie[0] == ieVendor && ie[1] > 3U && memcmp(ie + 2, wpaType, sizeof(wpaType)) == 0;
-      if((ie[0] == ieRsn || wpa) && size > stationElementMax) { return false; }
-      at += size;
-    }
-    return true;
   }
 
   bool takenFor11b(const uint8_t* rates) {

@@ -116,30 +116,6 @@ bool test_element_length() {
   END_IT
 }
 
-bool test_station_elements() {
-  IT("admits a (re)association request only with RSN and WPA elements its station's node holds");
-  Bytes request = element(0, { 'a', 'p' });
-  const Bytes rsn = element(48, Bytes(42, 0));      // with a PMKID and the BIP cipher
-  request.insert(request.end(), rsn.begin(), rsn.end());
-  IS_TRUE(Cnx::stationElementsFit(request.data(), request.size()));
-  Bytes longRsn = element(0, { 'a', 'p' });
-  const Bytes big = element(48, Bytes(Cnx::stationElementMax - 1U, 0));
-  longRsn.insert(longRsn.end(), big.begin(), big.end());
-  IS_FALSE(Cnx::stationElementsFit(longRsn.data(), longRsn.size()));
-  Bytes wpaBody = { 0x00, 0x50, 0xf2, 0x01 };
-  wpaBody.resize(Cnx::stationElementMax - 1U, 0);
-  const Bytes wpa = element(221, wpaBody);
-  IS_FALSE(Cnx::stationElementsFit(wpa.data(), wpa.size()));
-  Bytes wmmBody = { 0x00, 0x50, 0xf2, 0x02 };
-  wmmBody.resize(200, 0);
-  const Bytes wmm = element(221, wmmBody);
-  IS_TRUE(Cnx::stationElementsFit(wmm.data(), wmm.size()));
-  const Bytes fits = element(48, Bytes(Cnx::stationElementMax - 2U, 0));
-  IS_TRUE(Cnx::stationElementsFit(fits.data(), fits.size()));
-  IS_TRUE(Cnx::stationElementsFit(big.data(), big.size() - 1U));
-  END_IT
-}
-
 bool test_taken_for_11b() {
   IT("takes an access point for 802.11b as the SDK does, by the rates element's length byte");
   IS_FALSE(Cnx::takenFor11b(element(1, { 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24 }).data()));
@@ -157,7 +133,6 @@ int main() {
   test_rssi();
   test_state_metric();
   test_element_length();
-  test_station_elements();
   test_taken_for_11b();
   FINISH
 }

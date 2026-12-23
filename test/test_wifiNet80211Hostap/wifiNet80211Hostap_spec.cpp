@@ -1,0 +1,178 @@
+#include <vector>
+
+#include "BDDTest.h"
+#include "wifiSecurityNet80211Hostap.hpp"
+
+namespace {
+
+  namespace Hostap = WifiSecurity::Net80211Hostap;
+  using Bytes = std::vector<uint8_t>;
+
+  Bytes element(uint8_t id, const Bytes& body) {
+    Bytes b = { id, static_cast<uint8_t>(body.size()) };
+    b.insert(b.end(), body.begin(), body.end());
+    return b;
+  }
+
+  Bytes join(const std::vector<Bytes>& parts) {
+    Bytes b;
+    for(const Bytes& part : parts) { b.insert(b.end(), part.begin(), part.end()); }
+    return b;
+  }
+
+  Bytes filled(size_t size, uint8_t value) { return Bytes(size, value); }
+
+  void countVendor(const uint8_t* /*element*/, void* context) { (*static_cast<int*>(context))++; }
+
+  const Bytes ssid = element(0, { 'w', 's' });
+  const Bytes rates = element(1, { 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24 });
+  const Bytes rates11b = element(1, { 0x82, 0x84, 0x8b, 0x96 });
+  const Bytes xrates = element(50, { 0x30, 0x48, 0x60, 0x6c });
+
+} // namespace
+
+bool test_header_size() {
+  IT("sizes a header by its addresses and its QoS control field");
+  IS_EQUAL(Hostap::headerSize(0x40U, 0x00U), 24U);
+  IS_EQUAL(Hostap::headerSize(0x08U, 0x01U), 24U);
+  IS_EQUAL(Hostap::headerSize(0x88U, 0x01U), 26U);
+  IS_EQUAL(Hostap::headerSize(0x08U, 0x03U), 30U);
+  IS_EQUAL(Hostap::headerSize(0x88U, 0x03U), 32U);
+  END_IT
+}
+
+bool test_11b_client() {
+  IT("takes a station for 802.11b only by its rates alone being the b rates");
+  IS_TRUE(Hostap::is11bClient(rates11b.data(), nullptr));
+  IS_FALSE(Hostap::is11bClient(rates11b.data(), xrates.data()));
+  IS_FALSE(Hostap::is11bClient(rates.data(), nullptr));
+  IS_FALSE(Hostap::is11bClient(nullptr, nullptr));
+  IS_TRUE(Hostap::is11bClient(element(1, {}).data(), nullptr));
+  END_IT
+}
+
+bool test_parse_association() {
+  IT("collects an association request's elements and drops one whose element runs past the frame");
+  const Bytes rsn = element(48, filled(20, 1));
+  const Bytes wpa = element(221, { 0x00, 0x50, 0xf2, 0x01, 1, 0 });
+  const Bytes esp = element(221, { 0x18, 0xfe, 0x34, 0xdd, 0, 0, 0, 0 });
+  const Bytes body = join({ ssid, rates, xrates, element(45, filled(26, 0)), rsn, esp });
+  Hostap::Elements found;
+  int vendors = 0;
+  IS_TRUE(Hostap::parseAssociation(body.data(), body.size(), found, countVendor, &vendors));
+  IS_TRUE(found.ssid == body.data());
+  IS_TRUE(found.rates == body.data() + ssid.size());
+  IS_TRUE(found.xrates != nullptr && found.xrates[0] == 50U);
+  IS_TRUE(found.htcap != nullptr && found.security != nullptr && found.security[0] == 48U);
+  IS_EQUAL(vendors, 1);
+  const Bytes withWpa = join({ ssid, rates, wpa });
+  Hostap::Elements wpaFound;
+  IS_TRUE(Hostap::parseAssociation(withWpa.data(), withWpa.size(), wpaFound, nullptr, nullptr));
+  IS_TRUE(wpaFound.security != nullptr && wpaFound.security[0] == 221U);
+  Bytes cut = join({ ssid, rates });
+  cut.push_back(48U);
+  cut.push_back(10U);
+  Hostap::Elements cutFound;
+  IS_FALSE(Hostap::parseAssociation(cut.data(), cut.size(), cutFound, nullptr, nullptr));
+  END_IT
+}
+
+bool test_vendor_visitor() {
+  IT("hands the visitor only an Espressif element long enough for its header");
+  const Bytes body = join({ element(221, { 0x18, 0xfe, 0x34, 0xdd }), element(221, { 0x18, 0xfe, 0x34, 0xdd, 0, 0, 0 }),
+                            element(221, { 0x18, 0xfe, 0x34, 0xdd, 0, 0, 0, 0 }) });
+  Hostap::Elements found;
+  int vendors = 0;
+  IS_TRUE(Hostap::parseAssociation(body.data(), body.size(), found, countVendor, &vendors));
+  IS_EQUAL(vendors, 1);
+  vendors = 0;
+  IS_TRUE(Hostap::parseProbe(body.data(), body.size(), found, countVendor, &vendors));
+  IS_EQUAL(vendors, 1);
+  END_IT
+}
+
+bool test_parse_probe() {
+  IT("collects a probe request's elements, the mesh element among them");
+  const Bytes mesh = element(221, { 0x18, 0xfe, 0x34, 0x01, 0 });
+  const Bytes body = join({ ssid, rates, xrates, mesh });
+  Hostap::Elements found;
+  IS_TRUE(Hostap::parseProbe(body.data(), body.size(), found, nullptr, nullptr));
+  IS_TRUE(found.ssid != nullptr && found.rates != nullptr && found.xrates != nullptr);
+  IS_TRUE(found.mesh != nullptr && found.mesh[5] == 0x01U);
+  IS_TRUE(found.security == nullptr && found.htcap == nullptr);
+  END_IT
+}
+
+bool test_association_acceptable() {
+  IT("takes an association request only with a short SSID, 15 rates, a whole HT element and a security element the node holds");
+  Hostap::Elements found;
+  found.ssid = ssid.data();
+  found.rates = rates.data();
+  found.xrates = xrates.data();
+  IS_TRUE(Hostap::associationAcceptable(found));
+  const Bytes manyRates = element(50, filled(8, 0x6c));
+  found.xrates = manyRates.data();
+  IS_FALSE(Hostap::associationAcceptable(found));
+  found.xrates = nullptr;
+  const Bytes longSsid = element(0, filled(33, 'x'));
+  found.ssid = longSsid.data();
+  IS_FALSE(Hostap::associationAcceptable(found));
+  found.ssid = nullptr;
+  IS_FALSE(Hostap::associationAcceptable(found));
+  found.ssid = ssid.data();
+  const Bytes shortHt = element(45, filled(25, 0));
+  found.htcap = shortHt.data();
+  IS_FALSE(Hostap::associationAcceptable(found));
+  found.htcap = nullptr;
+  const Bytes fits = element(48, filled(Hostap::securityElementMax - 2U, 1));
+  found.security = fits.data();
+  IS_TRUE(Hostap::associationAcceptable(found));
+  const Bytes overruns = element(48, filled(Hostap::securityElementMax - 1U, 1));
+  found.security = overruns.data();
+  IS_FALSE(Hostap::associationAcceptable(found));
+  found.security = nullptr;
+  found.rates = nullptr;
+  IS_FALSE(Hostap::associationAcceptable(found));
+  END_IT
+}
+
+bool test_probe_acceptable() {
+  IT("answers a probe request only with rates and an SSID element");
+  Hostap::Elements found;
+  found.ssid = ssid.data();
+  found.rates = rates.data();
+  IS_TRUE(Hostap::probeAcceptable(found));
+  found.ssid = nullptr;
+  IS_FALSE(Hostap::probeAcceptable(found));
+  found.ssid = ssid.data();
+  found.rates = nullptr;
+  IS_FALSE(Hostap::probeAcceptable(found));
+  END_IT
+}
+
+bool test_sequence() {
+  IT("records a QoS frame's sequence by its TID and takes a retry not past the last one for a repeat");
+  const uint8_t qos[26] = { 0x88, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x05, 0 };
+  const uint8_t plain[24] = { 0x08, 0x01 };
+  const uint8_t management[24] = { 0xb0, 0x00 };
+  IS_EQUAL(Hostap::sequenceRecord(qos), 5U);
+  IS_EQUAL(Hostap::sequenceRecord(plain), 16U);
+  IS_EQUAL(Hostap::sequenceRecord(management), 16U);
+  IS_TRUE(Hostap::repeats(true, 0x100U, 0x100U));
+  IS_FALSE(Hostap::repeats(true, 0x110U, 0x100U));
+  IS_FALSE(Hostap::repeats(false, 0x100U, 0x100U));
+  IS_TRUE(Hostap::repeats(true, 0x000U, 0xfff0U));
+  END_IT
+}
+
+int main() {
+  test_header_size();
+  test_11b_client();
+  test_parse_association();
+  test_vendor_visitor();
+  test_parse_probe();
+  test_association_acceptable();
+  test_probe_acceptable();
+  test_sequence();
+  FINISH
+}

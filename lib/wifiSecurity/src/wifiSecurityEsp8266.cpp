@@ -22,7 +22,6 @@
 #include "wifiSecurityApCipher.hpp"
 #include "wifiSecurityCrypto.hpp"
 #include "wifiSecurityIe.hpp"
-#include "wifiSecurityNet80211Cnx.hpp"
 #include "wifiSecurityPmf.hpp"
 #include "wifiSecurityRandom.hpp"
 #include "wifiSecuritySae.hpp"
@@ -1577,28 +1576,9 @@ void* __wrap_ieee80211_getmgtframe(uint8_t** body, int headroom, int length) {
   return m;
 }
 
-namespace {
-
-  // The SDK copies a (re)association request's RSN or WPA element into the station's node with
-  // the element's own length; one that would reach the node's pointers is dropped with the request.
-  bool stationElementsFit(void* m) {
-    const uint8_t* const frame = rxFrame(m);
-    const size_t received = rxLength(m);
-    if((frame[0] != subtypeAssocRequest && frame[0] != subtypeReassocRequest) || received < headerLength + fcsLength) { return true; }
-    const size_t fixed = headerLength + ((frame[0] == subtypeReassocRequest) ? 10U : 4U);
-    const size_t length = received - fcsLength;
-    return length <= fixed || WifiSecurity::Net80211Cnx::stationElementsFit(frame + fixed, length - fixed);
-  }
-
-} // namespace
-
 // The access point's protected frames from its stations, decrypted here; and their plaintext
 // data, dropped once the station has its key.
 uint32_t __wrap_hostap_input(void* vifArg, void* m, int rssi, int nf) {
-  if((m != nullptr) && !stationElementsFit(m)) {
-    ppRecycleRxPkt(m);
-    return 0U;
-  }
   if((m == nullptr) || (softApCipher == nullptr)) { return __real_hostap_input(vifArg, m, rssi, nf); }
   uint8_t* const frame = rxFrame(m);
   const size_t received = rxLength(m);
