@@ -79,7 +79,7 @@ int ieee80211_parse_beacon(void* m, Input::Beacon* params, int probeResponse, in
 int ieee80211_recv_action(uint8_t* vif, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm);
 int ieee80211_setup_rates(uint8_t* node, const uint8_t* rates, const uint8_t* xrates, int flags);
 void ieee80211_rfid_locp_recv(const uint8_t* frame, int length, int rssi);
-void ieee80211_node_pwrsave(uint8_t* node);
+void ieee80211_node_pwrsave(uint8_t* node, int enable);
 void ieee80211_set_tim(uint8_t* node, int set);
 void ieee80211_psq_init(void* queue, int length);
 void ieee80211_mesh_quick_get(const uint8_t* settings, int which, int8_t* value);
@@ -704,7 +704,7 @@ namespace {
       (void)ieee80211_send_mgmt(vif, subtypeDisassoc, reasonNotAssociated);
       return false;
     }
-    if((wh[1] & powerSave) != (field<uint32_t>(node, 8) & powerSave)) { ieee80211_node_pwrsave(node); }
+    if((wh[1] & powerSave) != (field<uint32_t>(node, 8) & powerSave)) { ieee80211_node_pwrsave(node, static_cast<int>(wh[1] & powerSave)); }
     if((wh[1] & 0x40U) == 0U) {
       field<uint8_t*>(field<uint8_t*>(m, 4), 4) += headerLengthOf(m);
     } else {
