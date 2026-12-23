@@ -103,8 +103,18 @@ bool test_parse_probe() {
   END_IT
 }
 
+bool test_kept_element() {
+  IT("keeps a station's security element in its node only when the node's 32 bytes hold it");
+  const Bytes fits = element(48, filled(Hostap::nodeElementSize - 2U, 1));
+  IS_EQUAL(Hostap::keptElementLength(fits.data()), Hostap::nodeElementSize);
+  const Bytes withPmkid = element(48, filled(42U, 1));
+  IS_EQUAL(Hostap::keptElementLength(withPmkid.data()), 0U);
+  IS_EQUAL(Hostap::keptElementLength(nullptr), 0U);
+  END_IT
+}
+
 bool test_association_acceptable() {
-  IT("takes an association request only with a short SSID, 15 rates, a whole HT element and a security element the node holds");
+  IT("takes an association request only with a short SSID, 15 rates and a whole HT element");
   Hostap::Elements found;
   found.ssid = ssid.data();
   found.rates = rates.data();
@@ -124,12 +134,9 @@ bool test_association_acceptable() {
   found.htcap = shortHt.data();
   IS_FALSE(Hostap::associationAcceptable(found));
   found.htcap = nullptr;
-  const Bytes fits = element(48, filled(Hostap::securityElementMax - 2U, 1));
-  found.security = fits.data();
+  const Bytes withPmkid = element(48, filled(42U, 1));   // the authenticator reads it from the frame
+  found.security = withPmkid.data();
   IS_TRUE(Hostap::associationAcceptable(found));
-  const Bytes overruns = element(48, filled(Hostap::securityElementMax - 1U, 1));
-  found.security = overruns.data();
-  IS_FALSE(Hostap::associationAcceptable(found));
   found.security = nullptr;
   found.rates = nullptr;
   IS_FALSE(Hostap::associationAcceptable(found));
@@ -172,6 +179,7 @@ int main() {
   test_vendor_visitor();
   test_parse_probe();
   test_association_acceptable();
+  test_kept_element();
   test_probe_acceptable();
   test_sequence();
   FINISH

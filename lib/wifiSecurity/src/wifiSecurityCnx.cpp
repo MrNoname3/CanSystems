@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "wifiSecurityCnx.hpp"
 #include "wifiSecurityNet80211Cnx.hpp"
 #include "wifiSecurityNet80211Input.hpp"
 
@@ -1014,7 +1015,7 @@ bool wifi_softap_toomany_deny() {
   return false;
 }
 
-void cnx_node_join(uint8_t* vif, uint8_t* node, int subtype) {
+void WifiSecurity::Cnx::joinStation(uint8_t* vif, uint8_t* node, int subtype, const uint8_t* element, size_t length) {
   auto refuse = [vif, node, subtype]() -> void {
     (void)ieee80211_send_mgmt(vif, subtype, statusUnspecified);
     cnx_node_leave(vif, node);
@@ -1079,11 +1080,13 @@ void cnx_node_join(uint8_t* vif, uint8_t* node, int subtype) {
     wpa_auth_sta_deinit(field<void*>(node, 0xe4));
     field<void*>(node, 0xe4) = wpa_auth_sta_init(authenticator, node);
     if(field<void*>(node, 0xe4) == nullptr) { return; }
-    if(wpa_validate_wpa_ie(authenticator, field<void*>(node, 0xe4), node + 0x25, node[0x24]) != 0) { return; }
+    if(wpa_validate_wpa_ie(authenticator, field<void*>(node, 0xe4), element, length) != 0) { return; }
   }
   (void)wpa_auth_sta_associated(authenticator, field<void*>(node, 0xe4));
   node[0x18] = 1U;                                // EAPOL only until the 4-way handshake
 }
+
+void cnx_node_join(uint8_t* vif, uint8_t* node, int subtype) { WifiSecurity::Cnx::joinStation(vif, node, subtype, node + 0x25, node[0x24]); }
 
 void cnx_process_tim(uint8_t* /*candidate*/) {}
 
