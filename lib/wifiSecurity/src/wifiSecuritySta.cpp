@@ -1,8 +1,9 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
 // The SDK's libnet80211 ieee80211_sta.o, in source: every global it defines is defined here, so
-// the linker never pulls that member in, and one left out fails the link as a duplicate. The
-// parsing is wifiSecurityNet80211Sta's; this is the station's state machine and receive path.
+// the linker never pulls that member in, and one left out fails the link as a duplicate (sta_input
+// is wifiSecurityEsp8266.cpp's receive filter in front of net80211_sta_input). The parsing is
+// wifiSecurityNet80211Sta's; this is the station's state machine and receive path.
 // Offsets and signatures are those of NONOSDK22x_190703 (wifiSecurityOutput.cpp lists the layouts).
 #ifndef NONOSDK22x_190703
 #error "wifiSecuritySta replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
@@ -83,7 +84,7 @@ int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 
 int ieee80211_parse_wmeparams(uint8_t* node, const uint8_t* ie);
 int ieee80211_sta_new_state(uint8_t* ic, int state, int argument);
-uint32_t sta_input(uint8_t* vif, void* m, int rssi, int nf);
+uint32_t net80211_sta_input(uint8_t* vif, void* m, int rssi, int nf);
 void sta_status_set(uint8_t status);
 bool wifi_station_start();
 bool wifi_station_stop();
@@ -580,7 +581,7 @@ int ieee80211_sta_new_state(uint8_t* ic, int state, int argument) {
 
 // The station's receive path. Returns the frame's type bits (0xff when it got no further than
 // the version check), 8 for a data frame handed on; every other frame is dropped here.
-uint32_t sta_input(uint8_t* vif, void* m, int rssi, int nf) {
+uint32_t net80211_sta_input(uint8_t* vif, void* m, int rssi, int nf) {
   uint32_t type = 0xffU;
   const uint16_t length = (m != nullptr) ? receivedLength(m) : 0U;
   const uint8_t* const wh = (m != nullptr) ? frameOf(m) : nullptr;

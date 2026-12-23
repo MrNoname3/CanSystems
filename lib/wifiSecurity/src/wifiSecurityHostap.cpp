@@ -1,7 +1,8 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
 // The SDK's libnet80211 ieee80211_hostap.o, in source: every global it defines is defined here, so
-// the linker never pulls that member in, and one left out fails the link as a duplicate. The
+// the linker never pulls that member in, and one left out fails the link as a duplicate
+// (hostap_input is wifiSecurityEsp8266.cpp's receive filter in front of net80211_hostap_input). The
 // parsing is wifiSecurityNet80211Hostap's; this is the soft AP's receive path, its beacon, its
 // start and stop, and the tracking of its frequency offset.
 // Offsets and signatures are those of NONOSDK22x_190703 (wifiSecurityOutput.cpp lists the layouts).
@@ -123,7 +124,7 @@ void chip_v6_set_chan_offset(int channel, int offset);
 using ScanDone = void (*)(void* argument, int status);
 int scan_start(uint32_t type, uint8_t requester, ScanDone callback, void* argument);
 
-uint32_t hostap_input(uint8_t* vif, void* m, int rssi, int nf);
+uint32_t net80211_hostap_input(uint8_t* vif, void* m, int rssi, int nf);
 void hostap_handle_timer(void* node);
 void freqcal_scan_done(void* argument, int status);
 void ieee80211_hostap_attach(uint8_t* ic);
@@ -949,7 +950,7 @@ void hostap_handle_timer(void* nodeArg) {
   }
 }
 
-uint32_t hostap_input(uint8_t* vif, void* m, int rssi, int nf) {
+uint32_t net80211_hostap_input(uint8_t* vif, void* m, int rssi, int nf) {
   uint32_t result = dropped;
   const uint16_t length = receivedLength(m);
   uint8_t* const wh = frameOf(m);
