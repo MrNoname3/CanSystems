@@ -1,10 +1,12 @@
-"""Fails an ESP8266 build whose wifiSecurity prototypes pass the SDK too few arguments (see esp8266_sdk_args.py)."""
+"""Fails an ESP8266 build whose SDK-replacing prototypes pass the SDK too few arguments (see esp8266_sdk_args.py)."""
 
 import subprocess
 from pathlib import Path
 
 Import("env")
 from esp8266_sdk_args import argument_registers, offenders
+
+LIBRARIES = ("wifiSecurity", "esp8266Main")
 
 
 def linked_archives(env) -> list[Path]:
@@ -22,8 +24,11 @@ def linked_archives(env) -> list[Path]:
 
 def check_sdk_args(source, target, env):
     del source, target
-    sources = sorted(Path(env.subst("$PROJECT_DIR"), "lib", "wifiSecurity", "src").glob("*.cpp"))
-    if not sources or not any(Path(env.subst("$BUILD_DIR")).rglob("wifiSecurity*.o")):
+    build_dir = Path(env.subst("$BUILD_DIR"))
+    built = [name for name in LIBRARIES if any(build_dir.rglob(f"{name}*.o"))]
+    library_dir = Path(env.subst("$PROJECT_DIR"), "lib")
+    sources = sorted(path for name in built for path in (library_dir / name / "src").glob("*.cpp"))
+    if not sources:
         return
     objdump = env.subst("$CC").replace("-gcc", "-objdump")
     read: dict[str, int] = {}

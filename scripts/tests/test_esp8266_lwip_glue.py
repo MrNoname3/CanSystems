@@ -1,4 +1,4 @@
-"""Unit tests for scripts/esp8266_lwip_glue.py: the wifiSecurity objects call the SDK's lwIP glue."""
+"""Unit tests for scripts/esp8266_lwip_glue.py: the SDK-replacing objects call the SDK's lwIP glue."""
 
 import sys
 from pathlib import Path
@@ -12,6 +12,11 @@ def test_a_renamed_call_from_the_library_is_found() -> None:
                "libc5b/wifiSecurity/wifiSecurityCnx.cpp.o:         U dhcp_stop\n")
     assert esp8266_lwip_glue.offenders(listing) == [
         ("libc5b/wifiSecurity/wifiSecurityCnx.cpp.o", "netif_set_down_LWIP2")]
+
+
+def test_a_renamed_call_from_esp8266_main_is_found() -> None:
+    listing = "lib1f0/esp8266Main/esp8266MainLwipIf.cpp.o:         U pbuf_alloc_LWIP2\n"
+    assert esp8266_lwip_glue.offenders(listing) == [("lib1f0/esp8266Main/esp8266MainLwipIf.cpp.o", "pbuf_alloc_LWIP2")]
 
 
 def test_the_glue_name_is_fine() -> None:

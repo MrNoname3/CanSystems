@@ -1,4 +1,4 @@
-"""Fails an ESP8266 build whose wifiSecurity objects call lwIP 2 for the SDK (see esp8266_lwip_glue.py)."""
+"""Fails an ESP8266 build whose SDK-replacing objects call lwIP 2 for the SDK (see esp8266_lwip_glue.py)."""
 
 import subprocess
 from pathlib import Path
