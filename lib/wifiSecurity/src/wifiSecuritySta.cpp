@@ -68,6 +68,8 @@ void cnx_remove_all_rc();
 void cnx_connect_timeout(void* arg);
 void cnx_assoc_timeout(void* arg);
 void cnx_csa_fn(void* arg);
+uint8_t ieee80211_regdomain_min_chan();
+uint8_t ieee80211_regdomain_max_chan();
 void* eagle_lwip_if_alloc(uint8_t* vif, const uint8_t* mac, const uint8_t* ipInfo);
 void ic_set_vif(int interface, int on, const uint8_t* mac, int a, int b);
 void wDev_EnableUcRx(int interface);
@@ -290,7 +292,10 @@ namespace {
     const uint8_t current = ieee80211_chan2ieee(field<uint8_t*>(const_cast<uint8_t*>(node), 0x78));
     uint8_t channel = 0U;
     uint8_t count = 0U;
-    if(g_ic[0x208] == 1U || !Sta::parseChannelSwitch(ie, channel, count) || channel == current) { return; }
+    // A switch to a channel the country does not allow is ignored: the station would transmit there.
+    const uint8_t first = ieee80211_regdomain_min_chan();
+    const uint8_t last = ieee80211_regdomain_max_chan();
+    if(g_ic[0x208] == 1U || !Sta::parseChannelSwitch(ie, first, last, channel, count) || channel == current) { return; }
     g_ic[0x20a] = channel;
     g_ic[0x208] = 1U;
     g_ic[0x209] = count;

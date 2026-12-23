@@ -234,17 +234,30 @@ bool test_channel_switch() {
   uint8_t channel = 0;
   uint8_t count = 0;
   const Buffer csa(element(37, { 1, 11, 5 }));
-  IS_TRUE(Sta::parseChannelSwitch(csa.data.get(), channel, count));
+  IS_TRUE(Sta::parseChannelSwitch(csa.data.get(), 1U, 14U, channel, count));
   IS_EQUAL(channel, 11U);
   IS_EQUAL(count, 5U);
   const Buffer cut(element(37, { 1, 11 }));
-  IS_FALSE(Sta::parseChannelSwitch(cut.data.get(), channel, count));
+  IS_FALSE(Sta::parseChannelSwitch(cut.data.get(), 1U, 14U, channel, count));
   const Buffer fourteen(element(37, { 1, 14, 5 }));
-  IS_TRUE(Sta::parseChannelSwitch(fourteen.data.get(), channel, count));
+  IS_TRUE(Sta::parseChannelSwitch(fourteen.data.get(), 1U, 14U, channel, count));
   const Buffer zero(element(37, { 1, 0, 5 }));
-  IS_FALSE(Sta::parseChannelSwitch(zero.data.get(), channel, count));
+  IS_FALSE(Sta::parseChannelSwitch(zero.data.get(), 0U, 14U, channel, count));
   const Buffer beyond(element(37, { 1, 15, 5 }));
-  IS_FALSE(Sta::parseChannelSwitch(beyond.data.get(), channel, count));
+  IS_FALSE(Sta::parseChannelSwitch(beyond.data.get(), 1U, 15U, channel, count));
+  END_IT
+}
+
+bool test_channel_switch_country() {
+  IT("ignores a channel switch to a channel the country does not allow");
+  uint8_t channel = 0;
+  uint8_t count = 0;
+  const Buffer thirteen(element(37, { 1, 13, 5 }));
+  IS_FALSE(Sta::parseChannelSwitch(thirteen.data.get(), 1U, 11U, channel, count));
+  IS_TRUE(Sta::parseChannelSwitch(thirteen.data.get(), 1U, 13U, channel, count));
+  const Buffer one(element(37, { 1, 1, 5 }));
+  IS_FALSE(Sta::parseChannelSwitch(one.data.get(), 2U, 13U, channel, count));
+  IS_TRUE(Sta::parseChannelSwitch(one.data.get(), 1U, 13U, channel, count));
   END_IT
 }
 
@@ -329,6 +342,7 @@ int main() {
   test_wme_params();
   test_find_challenge();
   test_channel_switch();
+  test_channel_switch_country();
   test_header_and_tid();
   test_body_length();
   test_station_status();
