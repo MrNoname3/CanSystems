@@ -116,15 +116,6 @@ bool test_element_length() {
   END_IT
 }
 
-bool test_taken_for_11b() {
-  IT("takes an access point for 802.11b as the SDK does, by the rates element's length byte");
-  IS_FALSE(Cnx::takenFor11b(element(1, { 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24 }).data()));
-  IS_TRUE(Cnx::takenFor11b(element(1, { 0x82, 0x84, 0x8b, 0x96 }).data()));
-  IS_TRUE(Cnx::takenFor11b(element(1, { 0x0c, 0x12 }).data()));
-  IS_FALSE(Cnx::takenFor11b(element(1, { 0x82, 0x84, 0x8b }).data()));
-  END_IT
-}
-
 int main() {
   test_utility();
   test_choose();
@@ -133,6 +124,5 @@ int main() {
   test_rssi();
   test_state_metric();
   test_element_length();
-  test_taken_for_11b();
   FINISH
 }

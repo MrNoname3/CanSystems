@@ -26,6 +26,7 @@ namespace WifiSecurity::Net80211Input {
 
     constexpr uint32_t fixedFields = 12U;         // timestamp, beacon interval, capability
     constexpr uint32_t headerLength = 24U;
+    constexpr uint32_t rates11b = 0x00400814U;    // bits 2, 4, 11, 22: 1, 2, 5.5, 11 Mbit/s
     constexpr uint32_t ccmpHeaderLength = 8U;
     constexpr uint8_t categoryBlockAck = 3U;
     constexpr uint8_t categoryHt = 7U;
@@ -221,6 +222,15 @@ namespace WifiSecurity::Net80211Input {
       memcpy(set + 1 + count, xrates + 2, more);
     }
     set[0] = static_cast<uint8_t>(count + more);
+  }
+
+  bool only11bRates(const uint8_t* rates, const uint8_t* xrates) {
+    if(xrates != nullptr || rates == nullptr) { return false; }
+    for(size_t i = 0U; i < rates[1]; i++) {
+      const uint8_t rate = rates[2U + i] & 0x7fU;
+      if(rate > 22U || ((rates11b >> rate) & 1U) == 0U) { return false; }
+    }
+    return true;
   }
 
   bool dropAction(const uint8_t* wh, uint32_t length, const uint8_t* bss) {

@@ -96,6 +96,10 @@ namespace WifiSecurity::Net80211Input {
   /// optional extended one, both cut to what the set holds.
   void setupRates(uint8_t* set, const uint8_t* rates, const uint8_t* xrates);
 
+  /// @brief Whether a rates element and an optional extended one offer 802.11b alone: no extended
+  ///        rates, and every rate one of 1, 2, 5.5 and 11 Mbit/s. No rates element does not.
+  bool only11bRates(const uint8_t* rates, const uint8_t* xrates);
+
   /// @brief Whether an action frame is to be dropped: from another than bss (if there is one), or
   /// a block-ack or HT action too short for its fixed fields. A vendor action never is.
   /// @param wh the 802.11 header, the body after it (and after a CCMP header if protected)

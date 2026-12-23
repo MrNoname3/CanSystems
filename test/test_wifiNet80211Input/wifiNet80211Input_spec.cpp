@@ -389,6 +389,20 @@ bool test_setup_rates() {
   END_IT
 }
 
+bool test_only_11b_rates() {
+  IT("takes rates for 802.11b alone only when no extended rates come and each is a b rate");
+  const Bytes rates11b = element(1, { 0x82, 0x84, 0x8b, 0x96 });
+  const Bytes xrates = element(50, { 0x0c, 0x12, 0x18, 0x24, 0x30, 0x48, 0x60, 0x6c });
+  IS_TRUE(Input::only11bRates(rates11b.data(), nullptr));
+  IS_TRUE(Input::only11bRates(element(1, { 0x82, 0x84 }).data(), nullptr));
+  IS_TRUE(Input::only11bRates(element(1, {}).data(), nullptr));
+  IS_FALSE(Input::only11bRates(rates11b.data(), xrates.data()));
+  IS_FALSE(Input::only11bRates(element(1, { 0x0c, 0x12 }).data(), nullptr));
+  IS_FALSE(Input::only11bRates(element(1, { 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24 }).data(), nullptr));
+  IS_FALSE(Input::only11bRates(nullptr, nullptr));
+  END_IT
+}
+
 bool test_drop_action() {
   IT("drops an action frame from another access point or too short for its fixed fields");
   IS_FALSE(drops(action(0, 3, 0, 9), 9, accessPoint));
@@ -459,6 +473,7 @@ int main() {
   test_rsn_bounds();
   test_wpa_profile();
   test_setup_rates();
+  test_only_11b_rates();
   test_drop_action();
   test_decap_rfc1042();
   test_decap_other_bodies();

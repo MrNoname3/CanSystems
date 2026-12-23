@@ -584,7 +584,7 @@ namespace {
       const uint8_t state = meshState();
       if(state != 0U && state != 1U && elements.mesh == nullptr) { return; }
     }
-    (void)ieee80211_send_proberesp(vif, wh + 10, Hostap::is11bClient(elements.rates, elements.xrates) ? 1 : 0);
+    (void)ieee80211_send_proberesp(vif, wh + 10, Input::only11bRates(elements.rates, elements.xrates) ? 1 : 0);
   }
 
   void receiveManagement(uint8_t* vif, void* m, uint8_t subtype, int rssi) {
