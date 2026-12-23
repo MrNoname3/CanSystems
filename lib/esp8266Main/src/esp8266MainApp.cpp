@@ -225,9 +225,13 @@ namespace {
   alignas(4) const char cause26[] PROGMEM = "(LoadStorePrivilegeCause):\n";
   alignas(4) const char cause28[] PROGMEM = "(LoadProhibitedCause):\n";
   alignas(4) const char cause29[] PROGMEM = "(StoreProhibitedCause):\n";
-  const char* const causeNames[] PROGMEM = { cause0, cause1, cause2, cause3, cause4, cause5, cause6, nullptr, cause8, cause9,
-                                             nullptr, nullptr, cause12, cause13, cause14, cause15, cause16, cause17, cause18, nullptr,
-                                             cause20, nullptr, nullptr, nullptr, cause24, cause25, cause26, nullptr, cause28, cause29 };
+  // clang-format off
+  const char* const causeNames[] PROGMEM = {
+    cause0, cause1, cause2, cause3, cause4, cause5, cause6, nullptr, cause8, cause9,
+    nullptr, nullptr, cause12, cause13, cause14, cause15, cause16, cause17, cause18, nullptr,
+    cause20, nullptr, nullptr, nullptr, cause24, cause25, cause26, nullptr, cause28, cause29,
+  };
+  // clang-format on
 
   const uint32_t fatalCauses[] PROGMEM = { 9U, 0U, 2U, 3U, 28U, 29U, 8U };
 
@@ -363,7 +367,7 @@ namespace {
   __attribute__((noinline)) void printFatal() {
     const ResetRecord fault = readFault(reasonException);
     sdkPrintf(fatalText, fault.exccause);
-    const char* const name = (fault.exccause < 30U) ? static_cast<const char*>(pgm_read_ptr(&causeNames[fault.exccause])) : nullptr;
+    const char* const name = (fault.exccause < 30U) ? static_cast<const char*>(pgm_read_ptr(static_cast<const void*>(&causeNames[fault.exccause]))) : nullptr;
     sdkPrintf((name != nullptr) ? name : newlineText);
     sdkPrintf(registersText, fault.epc1, fault.epc2, fault.epc3, fault.excvaddr, fault.depc);
     reg(resetCause) = reasonException;
@@ -380,7 +384,8 @@ namespace {
   }
 
   __attribute__((noinline)) void clearBss() {
-    for(uint8_t* byte = _bss_start; byte < _bss_end; ++byte) { *byte = 0U; }
+    const uint32_t length = reinterpret_cast<uint32_t>(_bss_end) - reinterpret_cast<uint32_t>(_bss_start);
+    for(uint32_t i = 0U; i < length; ++i) { _bss_start[i] = 0U; }
   }
 
   __attribute__((noinline)) void reportParamError() { sdkPrintf(paramErrorText); }
@@ -503,11 +508,9 @@ namespace {
     if(done_cb != nullptr) { done_cb(); }
   }
 
-  // Everything after the cache is on: MAC, network stack, configuration, RF calibration, radio,
-  // watchdog, user_init and the interfaces.
-  __attribute__((noinline)) void startSystem() {
-    for(const uint32_t& cause : fatalCauses) { _xtos_set_exception_handler(pgm_read_dword(&cause), fatalExceptionHandler); }
-    sleep_reset_analog_rtcreg_8266();
+  // The station MAC: the efuse one, saved when it differs; when its CRC fails, the saved one if that
+  // is unicast, else the efuse's last three bytes under the 5c:cf:7f prefix, saved.
+  void selectStationMac() {
     uint8_t* const savedMac = &g_ic[staMacOffset];
     if(readMacFromOtp(info.stationMac) != 0U) {
       if(ets_memcmp(info.stationMac, savedMac, sizeof(info.stationMac)) != 0) {
@@ -523,6 +526,28 @@ namespace {
       ets_memcpy(savedMac, info.stationMac, sizeof(info.stationMac));
       system_save_sys_param();
     }
+  }
+
+  // With frequency calibration on, a wake from deep sleep takes the offset back from the RTC
+  // register, any other boot clears it.
+  void restoreFrequencyCalibration() {
+    if((g_ic[0x1df] & 1U) == 0U) { return; }
+    if(rst_if.reason == reasonDeepSleepWake) {
+      TestStaFreqCalValInput = static_cast<int16_t>(reg(frequencyCalibration) >> 16U);
+      chip_v6_set_chan_offset(1, TestStaFreqCalValInput);
+      TestStaFreqCalValDev = TestStaFreqCalValInput;
+    } else {
+      TestStaFreqCalValInput = 0;
+      reg(frequencyCalibration) &= 0xffffU;
+    }
+  }
+
+  // Everything after the cache is on: MAC, network stack, configuration, RF calibration, radio,
+  // watchdog, user_init and the interfaces.
+  __attribute__((noinline)) void startSystem() {
+    for(const uint32_t& cause : fatalCauses) { _xtos_set_exception_handler(pgm_read_dword(&cause), fatalExceptionHandler); }
+    sleep_reset_analog_rtcreg_8266();
+    selectStationMac();
     wifi_set_backup_mac(info.stationMac);
     wifi_softap_cacl_mac(info.accessPointMac, info.stationMac);
     info.accessPoint.address = 0x0104a8c0U;
@@ -584,16 +609,7 @@ namespace {
 
     sdkPrintf(sdkVersionText, SDK_VERSION);
     sdkPrintf(phyVersionText, (reg(phyVersion) >> 16U) & 0xfffU, reg(phyVersion) >> 28U, (reg(ppVersion) & 0xff00U) >> 8U, reg(ppVersion) & 0xffU);
-    if((g_ic[0x1df] & 1U) != 0U) {
-      if(rst_if.reason == reasonDeepSleepWake) {
-        TestStaFreqCalValInput = static_cast<int16_t>(reg(frequencyCalibration) >> 16U);
-        chip_v6_set_chan_offset(1, TestStaFreqCalValInput);
-        TestStaFreqCalValDev = TestStaFreqCalValInput;
-      } else {
-        TestStaFreqCalValInput = 0;
-        reg(frequencyCalibration) &= 0xffffU;
-      }
-    }
+    restoreFrequencyCalibration();
     system_rtc_mem_write(0U, cleared, sizeof(ResetRecord));
     vPortFree(cleared, appMainFile, 0x555);
 
@@ -707,12 +723,12 @@ void IRAM_ATTR NMI_Handler() {
 
 // CRC-8 with the reflected polynomial 0x8c.
 uint8_t IRAM_ATTR esp_crc8(const uint8_t* data, uint32_t length) {
-  uint8_t crc = 0U;
+  uint32_t crc = 0U;
   for(uint32_t i = 0U; i < length; ++i) {
     crc ^= data[i];
-    for(uint32_t bit = 0U; bit < 8U; ++bit) { crc = ((crc & 1U) != 0U) ? static_cast<uint8_t>((crc >> 1U) ^ 0x8cU) : static_cast<uint8_t>(crc >> 1U); }
+    for(uint32_t bit = 0U; bit < 8U; ++bit) { crc = ((crc & 1U) != 0U) ? ((crc >> 1U) ^ 0x8cU) : (crc >> 1U); }
   }
-  return crc;
+  return static_cast<uint8_t>(crc);
 }
 
 // The RF calibration data's checksum: the complement of the sum of its first 26 words, words 24

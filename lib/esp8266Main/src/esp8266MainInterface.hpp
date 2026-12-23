@@ -37,6 +37,11 @@ namespace esp8266MainInterface {
     return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset);
   }
 
+  template<typename T>
+  const T& field(const void* base, size_t offset) {
+    return *reinterpret_cast<const T*>(static_cast<const uint8_t*>(base) + offset);
+  }
+
   // The size of the system parameters, kept live at g_ic + 0x20c and in the last three sectors.
   constexpr uint32_t sysParamSize = 0x49cU;
   // The file name the SDK passes the heap calls of user_interface.c.
@@ -48,11 +53,11 @@ namespace esp8266MainInterface {
   // The arguments of a request system_func1 holds: whether its configuration is to be saved.
   struct DeferredStation {
     station_config config;
-    bool save;
+    bool save = false;
   };
   struct DeferredAccessPoint {
     softap_config config;
-    bool save;
+    bool save = false;
   };
   struct DeferredOpmode {
     uint8_t mode;

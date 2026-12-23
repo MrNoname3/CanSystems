@@ -114,8 +114,8 @@ extern void* sdkNetifDefault asm("netif_default");
 struct InterfaceAddresses {
   ip_info accessPoint;
   ip_info station;
-  uint8_t accessPointMac[6];
-  uint8_t stationMac[6];
+  uint8_t accessPointMac[6] = {};
+  uint8_t stationMac[6] = {};
 };
 extern "C" InterfaceAddresses info;
 
@@ -340,7 +340,7 @@ namespace {
   void storeStationConfig(uint8_t* params, const station_config* config, bool save) {
     const uint8_t count = params[kApNumber];
     for(uint8_t i = 0; i < count; ++i) {
-      uint8_t* const entry = slot(params, i);
+      const uint8_t* const entry = slot(params, i);
       if(ets_memcmp(entry + kSlotSsid, config->ssid, 32U) != 0 || ets_memcmp(entry + kSlotPassword, config->password, 64U) != 0) { continue; }
       if(config->bssid_set == 1U && ets_memcmp(slotBssid(params, i) + 1, config->bssid, 6U) != 0) { continue; }
       if(static_cast<uint8_t>(config->threshold.rssi) != params[kRssiThreshold] || static_cast<uint32_t>(config->threshold.authmode) != params[kAuthThreshold]) {
@@ -415,39 +415,67 @@ namespace {
     return true;
   }
 
+  enum class AccessPointChange : uint8_t {
+    none,
+    keepPsk,
+    derivePsk,
+  };
+
+  // What config changes against the stored soft AP: nothing, or settings that keep the PSK, or
+  // the SSID, the password or a move off an open network, which need it derived again.
+  AccessPointChange accessPointChange(const uint8_t* params, const softap_config* config) {
+    if(ets_memcmp(params + kApSsid, config->ssid, 32U) != 0 || ets_memcmp(params + kApPassword, config->password, 64U) != 0) { return AccessPointChange::derivePsk; }
+    const uint32_t stored = params[kApAuthmode];
+    const uint32_t wanted = static_cast<uint32_t>(config->authmode);
+    if(wanted != stored) {
+      const bool secured = wanted == AUTH_WPA_PSK || wanted == AUTH_WPA2_PSK || wanted == AUTH_WPA_WPA2_PSK;
+      return (stored == AUTH_OPEN && secured) ? AccessPointChange::derivePsk : AccessPointChange::keepPsk;
+    }
+    if(config->channel == params[kApChannel] && config->max_connection == params[kApMaxConnection] && config->ssid_hidden == params[kApHidden] &&
+       config->beacon_interval == field<uint16_t>(params, kBeaconInterval)) {
+      return AccessPointChange::none;
+    }
+    return AccessPointChange::keepPsk;
+  }
+
+  // The SSID of config, or the default one when config leaves it unset.
+  void storeAccessPointSsid(uint8_t* params, const softap_config* config) {
+    if(config->ssid[0] == emptySlot && config->ssid[1] == emptySlot) {
+      wifi_softap_set_default_ssid();
+      return;
+    }
+    uint32_t length = config->ssid_len;
+    if(length == 0U) { length = static_cast<uint8_t>(ets_strlen(reinterpret_cast<const char*>(config->ssid))); }
+    if(length > 32U) { length = 32U; }
+    field<uint32_t>(params, kApSsidLength) = length;
+    ets_memcpy(params + kApSsid, config->ssid, 32U);
+  }
+
+  // A running soft AP takes a new configuration by a restart; in a special mode only its beacon
+  // is rebuilt.
+  void restartAccessPoint() {
+    if(!specialMode()) {
+      wifi_softap_stop(0U);
+      wifi_softap_start(0U);
+    } else {
+      BcnEb_update = 1U;
+    }
+  }
+
   // Stores config as the soft AP's; with save false it also takes effect: the beacon interval,
   // and a restart of a running soft AP. The PSK is derived again only when the SSID, the
   // password or a move off an open network calls for it.
   bool storeAccessPointConfig(uint8_t* params, const softap_config* config, bool save) {
-    bool derive = true;
-    if(ets_memcmp(params + kApSsid, config->ssid, 32U) == 0 && ets_memcmp(params + kApPassword, config->password, 64U) == 0) {
-      const uint32_t stored = params[kApAuthmode];
-      const uint32_t wanted = static_cast<uint32_t>(config->authmode);
-      if(wanted == stored) {
-        if(config->channel == params[kApChannel] && config->max_connection == params[kApMaxConnection] && config->ssid_hidden == params[kApHidden] &&
-           config->beacon_interval == field<uint16_t>(params, kBeaconInterval)) {
-          return true;
-        }
-        derive = false;
-      } else {
-        derive = stored == AUTH_OPEN && (wanted == AUTH_WPA_PSK || wanted == AUTH_WPA2_PSK || wanted == AUTH_WPA_WPA2_PSK);
-      }
-    }
+    const AccessPointChange change = accessPointChange(params, config);
+    if(change == AccessPointChange::none) { return true; }
+    const bool derive = change == AccessPointChange::derivePsk;
     const char* const password = reinterpret_cast<const char*>(config->password);
     if(static_cast<uint32_t>(config->authmode) >= AUTH_WPA_PSK) {
       const int length = ets_strlen(password);
       if(length < 8) { return false; }
       if(length >= 64 && hexstr2bin(password, params + kApPsk, 32U) == -1) { return false; }
     }
-    if(config->ssid[0] == emptySlot && config->ssid[1] == emptySlot) {
-      wifi_softap_set_default_ssid();
-    } else {
-      uint32_t length = config->ssid_len;
-      if(length == 0U) { length = static_cast<uint8_t>(ets_strlen(reinterpret_cast<const char*>(config->ssid))); }
-      if(length > 32U) { length = 32U; }
-      field<uint32_t>(params, kApSsidLength) = length;
-      ets_memcpy(params + kApSsid, config->ssid, 32U);
-    }
+    storeAccessPointSsid(params, config);
     ets_memcpy(params + kApPassword, config->password, 64U);
     params[kApPasswordEnd] = 0U;
     const uint32_t authmode = static_cast<uint32_t>(config->authmode);
@@ -464,14 +492,10 @@ namespace {
       pbkdf2_sha1(reinterpret_cast<const char*>(params + kApPassword), params + kApSsid, field<uint32_t>(params, kApSsidLength), pskIterations, params + kApPsk, 32U);
       system_restoreclock();
     }
-    if(save) { saveParams(params); }
-    if(!save && accessPointVif() != nullptr) {
-      if(!specialMode()) {
-        wifi_softap_stop(0U);
-        wifi_softap_start(0U);
-      } else {
-        BcnEb_update = 1U;
-      }
+    if(save) {
+      saveParams(params);
+    } else if(accessPointVif() != nullptr) {
+      restartAccessPoint();
     }
     return true;
   }
@@ -481,7 +505,7 @@ namespace {
   // The AIDs a node table holds: 1 to the soft AP's maximum connections, plus one.
   uint32_t lastAid() { return static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(liveParams()[kApMaxConnection])) + 1); }
 
-  bool aidsValid() { return static_cast<int8_t>(liveParams()[kApMaxConnection]) >= 0; }
+  bool aidsValid() { return (liveParams()[kApMaxConnection] & 0x80U) == 0U; }
 
   void eventTask(ETSEvent* event) {
     System_Event_t* const payload = reinterpret_cast<System_Event_t*>(event->par);
@@ -783,7 +807,7 @@ bool wifi_station_ap_change(uint8_t current_ap_id) {
 }
 
 bool wifi_station_scan(scan_config* config, scan_done_cb_t cb) {
-  uint8_t* const vif = stationVif();
+  const uint8_t* const vif = stationVif();
   const uint8_t mode = wifi_get_opmode();
   if(!hasStation(mode) || vif == nullptr || specialMode()) { return false; }
   scannum = 0U;
@@ -819,7 +843,7 @@ void wifi_station_save_pmk2cache() {
   const uint8_t count = live[kApNumber];
   uint8_t index = 0U;
   for(; index < count; ++index) {
-    uint8_t* const entry = slot(live, index);
+    const uint8_t* const entry = slot(live, index);
     if(ets_memcmp(entry + kSlotSsid, live + kSsid, 32U) == 0 && ets_memcmp(entry + kSlotPassword, live + kPassword, 64U) == 0) {
       ets_memcpy(slotPmk(live, index), live + kPmk, 32U);
       break;
@@ -847,7 +871,7 @@ void wifi_station_save_bssid() {
 
 // Connects to the current AP, on the channel the RTC memory remembers from the last connection.
 bool wifi_station_connect() {
-  uint8_t* const vif = stationVif();
+  const uint8_t* const vif = stationVif();
   const uint8_t mode = wifi_get_opmode();
   if(!hasStation(mode) || vif == nullptr || specialMode()) { return false; }
   if(system_func1(2U) == -1) { return true; }
@@ -887,9 +911,10 @@ bool wifi_station_disconnect() {
   return true;
 }
 
+// 0xff, outside the enum, without a station, as the SDK returns and its callers test for.
 station_status_t wifi_station_get_connect_status() {
   const uint8_t mode = wifi_get_opmode();
-  if(!hasStation(mode) || stationVif() == nullptr) { return static_cast<station_status_t>(0xff); }
+  if(!hasStation(mode) || stationVif() == nullptr) { return static_cast<station_status_t>(0xff); }  // NOLINT(clang-analyzer-optin.core.EnumCastOutOfRange)
   return static_cast<station_status_t>(stationVif()[vifStatus]);
 }
 

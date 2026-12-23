@@ -299,6 +299,7 @@ SpiFlashOpResult IRAM_ATTR spi_flash_enable_qmode() {
 }
 
 // The size is rounded up to whole words.
+// cppcheck-suppress constParameterPointer ; the SDK's prototype in spi_flash.h
 SpiFlashOpResult IRAM_ATTR spi_flash_write(uint32_t des_addr, uint32_t* src_addr, uint32_t size) {
   if(src_addr == nullptr) { return SPI_FLASH_RESULT_ERR; }
   spi_flash_check_wr_protect();

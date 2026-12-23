@@ -2,8 +2,8 @@
 
 // The SDK's libmain eagle_lib.o, in source: every global it defines is defined here, so the linker
 // never pulls that member in. A small vsnprintf and the string helpers around it, as the SDK has
-// them: no precision, %o printed in hex (divide() knows bases 10 and 16 only), and the digit and
-// "<NULL>" strings read from the boot ROM's data.
+// them: no precision, %o printed in hex (divide() knows bases 10 and 16 only), and the "<NULL>"
+// string read from the boot ROM's data.
 #ifndef NONOSDK22x_190703
 #error "esp8266MainLib replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif
@@ -37,8 +37,6 @@ namespace {
   constexpr uint32_t special = 0x20U;
   constexpr uint32_t large = 0x40U;
 
-  const char* const lowerDigits = reinterpret_cast<const char*>(0x3fffd848U);
-  const char* const upperDigits = reinterpret_cast<const char*>(0x3fffd85cU);
   const char* const nullString = reinterpret_cast<const char*>(0x3fffd870U);
 
   // Writes one character at str when it is still inside the buffer; the caller moves str on.
@@ -46,27 +44,89 @@ namespace {
     if(str <= end) { *str = c; }
   }
 
+  // The digit of a value below 16, upper case when type asks for it.
+  char digit(uint32_t value, uint32_t type) {
+    if(value < 10U) { return static_cast<char>('0' + value); }
+    return static_cast<char>((((type & large) != 0U) ? 'A' : 'a') + (value - 10U));
+  }
+
+  // The sign a signed conversion of num writes; a negative num is made its magnitude.
+  char takeSign(uint32_t& num, uint32_t type) {
+    if((type & sign) == 0U) { return '\0'; }
+    if(static_cast<int32_t>(num) < 0) {
+      num = 0U - num;
+      return '-';
+    }
+    if((type & plus) != 0U) { return '+'; }
+    return ((type & space) != 0U) ? ' ' : '\0';
+  }
+
+  // The flag characters from fmt on; fmt is left on the first character that is not one.
+  uint32_t parseFlags(const char*& fmt) {
+    uint32_t flags = 0U;
+    for(;; ++fmt) {
+      if(*fmt == '-') {
+        flags |= left;
+      } else if(*fmt == '+') {
+        flags |= plus;
+      } else if(*fmt == ' ') {
+        flags |= space;
+      } else if(*fmt == '#') {
+        flags |= special;
+      } else if(*fmt == '0') {
+        flags |= zeroPad;
+      } else {
+        return flags;
+      }
+    }
+  }
+
+  // The field width from fmt on, -1 when none is given; a negative * width left-aligns.
+  int parseWidth(const char*& fmt, va_list& args, uint32_t& flags) {
+    if(*fmt >= '0' && *fmt <= '9') { return skip_atoi(&fmt); }
+    if(*fmt != '*') { return -1; }
+    ++fmt;
+    const int width = va_arg(args, int);
+    if(width >= 0) { return width; }
+    flags |= left;
+    return -width;
+  }
+
+  // A %c field: the character padded with spaces to width, on the left unless flags say left.
+  char* charField(char* str, const char* end, char c, int width, uint32_t flags) {
+    if((flags & left) == 0U) {
+      while(--width > 0) { put(str++, end, ' '); }
+    }
+    put(str++, end, c);
+    while(--width > 0) { put(str++, end, ' '); }
+    return str;
+  }
+
+  // A %s field: the string, or the ROM's "<NULL>" for a null one, padded with spaces to width.
+  char* stringField(char* str, const char* end, const char* s, int width, uint32_t flags) {
+    if(s == nullptr) { s = nullString; }
+    const int len = static_cast<int>(ets_strlen(s));
+    if((flags & left) == 0U) {
+      while(len < width--) { put(str++, end, ' '); }
+    }
+    for(int i = 0; i < len; ++i) { put(str++, end, *s++); }  // NOLINT(clang-analyzer-optin.core.FixedAddressDereference): "<NULL>" is the ROM's
+    while(len < width) {
+      put(str++, end, ' ');
+      --width;
+    }
+    return str;
+  }
+
   // The sign is counted out of the width only where it is written, so a field cut off by the end
   // of the buffer pads one more.
   char* number(char* str, const char* end, uint32_t num, int base, int size, uint32_t type) {
-    const char* const digits = ((type & large) != 0U) ? upperDigits : lowerDigits;
     if((type & left) != 0U) { type &= ~zeroPad; }
-    char signChar = '\0';
-    if((type & sign) != 0U && static_cast<int32_t>(num) < 0) {
-      num = static_cast<uint32_t>(-static_cast<int32_t>(num));
-      signChar = '-';
-    } else if((type & sign) != 0U && (type & plus) != 0U) {
-      signChar = '+';
-    } else if((type & sign) != 0U && (type & space) != 0U) {
-      signChar = ' ';
-    }
+    const char signChar = takeSign(num, type);
     char tmp[16];
     int count = 0;
-    if(num == 0U) {
-      tmp[count++] = '0';
-    } else {
-      while(num != 0U) { tmp[count++] = digits[divide(&num, base)]; }
-    }
+    do {
+      tmp[count++] = digit(divide(&num, base), type);
+    } while(num != 0U);
     size -= count;
     if((type & (zeroPad | left)) == 0U) {
       if(signChar != '\0' && size > 0) { --size; }
@@ -120,60 +180,20 @@ int ets_vsnprintf(char* buf, size_t size, const char* fmt, va_list args) {
       put(str++, end, *fmt);
       continue;
     }
-    uint32_t flags = 0U;
-    for(;;) {
-      ++fmt;
-      if(*fmt == '-') {
-        flags |= left;
-      } else if(*fmt == '+') {
-        flags |= plus;
-      } else if(*fmt == ' ') {
-        flags |= space;
-      } else if(*fmt == '#') {
-        flags |= special;
-      } else if(*fmt == '0') {
-        flags |= zeroPad;
-      } else {
-        break;
-      }
-    }
-    int fieldWidth = -1;
-    if(*fmt >= '0' && *fmt <= '9') {
-      fieldWidth = skip_atoi(&fmt);
-    } else if(*fmt == '*') {
-      ++fmt;
-      fieldWidth = va_arg(args, int);
-      if(fieldWidth < 0) {
-        fieldWidth = -fieldWidth;
-        flags |= left;
-      }
-    }
+    ++fmt;
+    uint32_t flags = parseFlags(fmt);
+    int fieldWidth = parseWidth(fmt, args, flags);
     char qualifier = '\0';
     if(*fmt == 'h' || *fmt == 'l') { qualifier = *fmt++; }
 
     int base = 10;
     switch(*fmt) {
       case 'c':
-        if((flags & left) == 0U) {
-          while(--fieldWidth > 0) { put(str++, end, ' '); }
-        }
-        put(str++, end, static_cast<char>(va_arg(args, int)));
-        while(--fieldWidth > 0) { put(str++, end, ' '); }
+        str = charField(str, end, static_cast<char>(va_arg(args, int)), fieldWidth, flags);
         continue;
-      case 's': {
-        const char* s = va_arg(args, const char*);
-        if(s == nullptr) { s = nullString; }
-        const int len = static_cast<int>(ets_strlen(s));
-        if((flags & left) == 0U) {
-          while(len < fieldWidth--) { put(str++, end, ' '); }
-        }
-        for(int i = 0; i < len; ++i) { put(str++, end, *s++); }
-        while(len < fieldWidth) {
-          put(str++, end, ' ');
-          --fieldWidth;
-        }
+      case 's':
+        str = stringField(str, end, va_arg(args, const char*), fieldWidth, flags);
         continue;
-      }
       case 'p':
         if(fieldWidth == -1) {
           fieldWidth = 8;

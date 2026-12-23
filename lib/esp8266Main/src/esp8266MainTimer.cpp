@@ -75,6 +75,47 @@ namespace {
   // Inlined, so the IRAM callers never reach into flash for it.
   inline __attribute__((always_inline)) bool due(uint32_t expire, uint32_t now) { return static_cast<int32_t>(expire - now) < 1; }
 
+  // FRC2 ticks (5 per microsecond) of a time in ms or us; false, reported, when it is out of range.
+  inline __attribute__((always_inline)) bool fastTicks(uint32_t value, bool milliseconds, uint32_t& ticks) {
+    if(milliseconds) {
+      if(value > maxMs) {
+        sdkPrintf(tooLongMsText);
+        return false;
+      }
+      value *= 1000U;
+    } else if(value > maxUs) {
+      sdkPrintf(tooLongUsText);
+      return false;
+    }
+    if(dbg_timer_flag != 0U) { sdkPrintf(time0Text, value); }
+    if(value == 0U) {
+      ticks = 0U;
+    } else if(value <= 0x35aU) {
+      ticks = value * 5000000U / 1000000U;
+    } else {
+      ticks = (value >> 2U) * 20U + (value & 3U) * 5U;
+    }
+    return true;
+  }
+
+  // FRC2 ticks (312.5 per millisecond) of a time in ms; false, reported, when it is out of range.
+  inline __attribute__((always_inline)) bool slowTicks(uint32_t value, uint32_t& ticks) {
+    if(value > maxMsSlow) {
+      sdkPrintf(tooLongSlowText);
+      return false;
+    }
+    if(dbg_timer_flag != 0U) { sdkPrintf(time1Text, value); }
+    if(value == 0U) {
+      ticks = 0U;
+    } else if(value > 0x35afU) {
+      ticks = (value & 3U) * 0x138U + (value >> 2U) * 0x4e2U;
+    } else {
+      ticks = value * 312500U / 1000U;
+    }
+    if(dbg_timer_flag != 0U) { sdkPrintf(time2Text, ticks); }
+    return true;
+  }
+
   // An alarm already due is set 80 ticks ahead instead, so the compare is not missed.
   void IRAM_ATTR ets_rtc_timer_arm(uint32_t expire) {
     if(dbg_timer_flag != 0U) { sdkPrintf(time8Text, expire); }
@@ -130,6 +171,7 @@ namespace {
 
   void IRAM_ATTR ets_timer_handler_dsr(void* /*argument*/, void* /*frame*/) { ets_post(timerTaskPriority, 0U, 0U); }
 
+  // cppcheck-suppress constParameterCallback ; ets_task's callback type
   void timerTask(ETSEvent* event) {
     if(event->sig == 0U) { ets_timer_handler_isr(); }
   }
@@ -173,42 +215,9 @@ void IRAM_ATTR ets_timer_arm_new(ETSTimer* timer, int time, int repeat, int isMs
     sdkPrintf(nullCallbackText, timer);
     return;
   }
-  uint32_t value = static_cast<uint32_t>(time);
   uint32_t ticks = 0U;
-  if(timer2_ms_flag == 0U) {
-    if(isMstimer == 1) {
-      if(value > maxMs) {
-        sdkPrintf(tooLongMsText);
-        return;
-      }
-      value *= 1000U;
-    } else if(value > maxUs) {
-      sdkPrintf(tooLongUsText);
-      return;
-    }
-    if(dbg_timer_flag != 0U) { sdkPrintf(time0Text, value); }
-    if(value == 0U) {
-      ticks = 0U;
-    } else if(value <= 0x35aU) {
-      ticks = value * 5000000U / 1000000U;
-    } else {
-      ticks = (value >> 2U) * 20U + (value & 3U) * 5U;
-    }
-  } else {
-    if(value > maxMsSlow) {
-      sdkPrintf(tooLongSlowText);
-      return;
-    }
-    if(dbg_timer_flag != 0U) { sdkPrintf(time1Text, value); }
-    if(value == 0U) {
-      ticks = 0U;
-    } else if(value > 0x35afU) {
-      ticks = (value & 3U) * 0x138U + (value >> 2U) * 0x4e2U;
-    } else {
-      ticks = value * 312500U / 1000U;
-    }
-    if(dbg_timer_flag != 0U) { sdkPrintf(time2Text, ticks); }
-  }
+  const bool inRange = (timer2_ms_flag == 0U) ? fastTicks(static_cast<uint32_t>(time), isMstimer == 1, ticks) : slowTicks(static_cast<uint32_t>(time), ticks);
+  if(!inRange) { return; }
   if(repeat != 0) { timer->timer_period = ticks; }
   ets_intr_lock();
   const uint32_t now = *frc2Count;
@@ -261,7 +270,7 @@ void ets_timer_init() {
   timer_list = nullptr;
   ets_isr_attach(frc2Interrupt, ets_timer_handler_dsr, nullptr);
   *edgeInterruptEnable |= frc2EdgeInterrupt;
-  ets_isr_unmask(1 << frc2Interrupt);
+  ets_isr_unmask(1U << static_cast<uint32_t>(frc2Interrupt));
   ets_task(timerTask, timerTaskPriority, timerQueue, 4U);
   *frc2Alarm = 0U;
   *frc2Control = frc2Enable;

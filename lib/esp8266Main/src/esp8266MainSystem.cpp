@@ -181,12 +181,12 @@ namespace {
 
   // The requests system_func1 holds while the radio sleeps, run in order from a 10 ms timer.
   struct Deferred {
-    bool timerReady;
+    bool timerReady = false;
     ETSTimer timer;
-    bool armed;
-    uint8_t count;
-    uint8_t first;
-    uint8_t requests[deferredSlots];
+    bool armed = false;
+    uint8_t count = 0U;
+    uint8_t first = 0U;
+    uint8_t requests[deferredSlots] = {};
   };
   Deferred deferred;
 
@@ -310,6 +310,43 @@ namespace {
 
   void restartFromTimer(void* /*argument*/) { system_restart_local(); }
 
+  // XORs count whole 16-byte blocks from next into checksum, the last one left in words.
+  bool sumBlocks(uint32_t& next, uint32_t count, uint32_t* words, uint8_t& checksum) {
+    const uint8_t* const block = reinterpret_cast<const uint8_t*>(words);
+    for(uint32_t i = 0U; i < count; ++i) {
+      if(spi_flash_read(next, words, 16U) != SPI_FLASH_RESULT_OK) {
+        sdkPrintf(readErrorText, 1000);
+        return false;
+      }
+      next += 16U;
+      for(uint32_t k = 0U; k < 16U; ++k) { checksum ^= block[k]; }
+    }
+    return true;
+  }
+
+  // The length in the 8-byte segment header at position, read on into the block at next when the
+  // header straddles two; position moves past it.
+  bool nextSegmentLength(uint32_t& next, uint32_t& position, uint32_t* words, uint32_t& length) {
+    uint8_t* const block = reinterpret_cast<uint8_t*>(words);
+    const uint32_t room = 16U - position;
+    if(room >= 8U) {
+      length = little32(&block[position + 4U]);
+      position += 8U;
+      return true;
+    }
+    uint8_t header[8];  // NOLINT(cppcoreguidelines-pro-type-member-init): filled from the two blocks
+    ets_memcpy(header, &block[position], room);
+    if(spi_flash_read(next, words, 16U) != SPI_FLASH_RESULT_OK) { return false; }
+    ets_memcpy(&header[room], block, 8U - room);
+    next += 16U;
+    position = 8U - room;
+    length = little32(&header[4]);
+    return true;
+  }
+
+  // The bytes between two linker symbols, which are not one array to C++.
+  uint32_t span(const uint8_t* start, const uint8_t* end) { return reinterpret_cast<uint32_t>(end) - reinterpret_cast<uint32_t>(start); }
+
 }  // namespace
 
 extern "C" {
@@ -323,7 +360,7 @@ int32_t system_func1(uint32_t request) {
     ets_timer_setfn(&deferred.timer, runDeferred, nullptr);
     deferred.timerReady = true;
   }
-  if(pm_is_waked() != 0 && deferred.armed != 1U) { return 0; }
+  if(pm_is_waked() != 0 && !deferred.armed) { return 0; }
   if(!deferred.armed) {
     pm_post(1);
     ets_timer_disarm(&deferred.timer);
@@ -371,7 +408,7 @@ void system_restart_local() {
     reg(dport + 0x218U) = 0xffff00ffU;
     pm_open_rf();
   }
-  rst_info record;  // NOLINT(cppcoreguidelines-pro-type-member-init): read from RTC memory
+  rst_info record = {};
   system_rtc_mem_read(0U, &record, sizeof(record));
   if(record.reason != 3U && record.reason != 2U) {
     ets_memset(&record, 0, sizeof(record));
@@ -541,7 +578,7 @@ bool spi_flash_erase_sector_check(uint16_t sector) {
     sdkPrintf(sumLengthText);
     return false;
   }
-  const uint32_t sectors = static_cast<uint32_t>((length / 0x1000) + (((length & 0xfff) != 0) ? 1 : 0));
+  const uint32_t sectors = (bin_sum_len / 0x1000U) + (((bin_sum_len & 0xfffU) != 0U) ? 1U : 0U);
   if((sector < first || sector > sectors) && sector < flashchip->chip_size / flashchip->sector_size && sector != 0U) { return true; }
   sdkPrintf(eraseErrorText, sector);
   return false;
@@ -579,7 +616,6 @@ int32_t get_irom0_bin_len(uint32_t address) {
 int32_t get_flash_bin_len(uint32_t address) {
   uint32_t words[4];  // NOLINT(cppcoreguidelines-pro-type-member-init): spi_flash_read fills it
   uint8_t* const block = reinterpret_cast<uint8_t*>(words);
-  uint8_t header[8];  // NOLINT(cppcoreguidelines-pro-type-member-init): filled from the blocks
   if(spi_flash_read(address, words, sizeof(words)) != SPI_FLASH_RESULT_OK) { return -1; }
   uint32_t segments = block[1];
   if(block[0] != imageMagic) {
@@ -595,25 +631,13 @@ int32_t get_flash_bin_len(uint32_t address) {
   uint32_t position = 0U;
   for(;;) {
     const uint32_t left = 16U - position;
-    const bool spans = remaining >= left;
     const uint8_t* cursor = &block[position];
     uint32_t tail = remaining;
-    uint32_t fullBlocks = 0U;
-    if(spans) {
+    if(remaining >= left) {
       for(uint32_t i = 0U; i < left; ++i) { checksum ^= *cursor++; }
-      fullBlocks = (remaining - left) >> 4U;
       tail = (remaining + position - 16U) & 0xfU;
       position = 0U;
-    }
-    for(uint32_t i = 0U; i < fullBlocks; ++i) {
-      if(spi_flash_read(next, words, sizeof(words)) != SPI_FLASH_RESULT_OK) {
-        sdkPrintf(readErrorText, 1000);
-        return -1;
-      }
-      next += 16U;
-      for(uint32_t k = 0U; k < 16U; ++k) { checksum ^= block[k]; }
-    }
-    if(spans) {
+      if(!sumBlocks(next, (remaining - left) >> 4U, words, checksum)) { return -1; }
       if(spi_flash_read(next, words, sizeof(words)) != SPI_FLASH_RESULT_OK) {
         sdkPrintf(tailReadErrorText, 1021);
         return -1;
@@ -624,18 +648,7 @@ int32_t get_flash_bin_len(uint32_t address) {
     for(uint32_t i = 0U; i < tail; ++i) { checksum ^= *cursor++; }
     if(--segments == 0U) { return (block[15] == checksum) ? static_cast<int32_t>(total) : -1; }
     position += tail;
-    const uint32_t room = 16U - position;
-    if(room < 8U) {
-      ets_memcpy(header, &block[position], room);
-      if(spi_flash_read(next, words, sizeof(words)) != SPI_FLASH_RESULT_OK) { return -1; }
-      ets_memcpy(&header[room], block, 8U - room);
-      next += 16U;
-      position = 8U - room;
-      remaining = little32(&header[4]);
-    } else {
-      remaining = little32(&block[position + 4U]);
-      position += 8U;
-    }
+    if(!nextSegmentLength(next, position, words, remaining)) { return -1; }
     total += remaining;
   }
 }
@@ -750,6 +763,7 @@ void IRAM_ATTR system_deep_sleep_local_2() {
   Wait_SPI_Idle(flashchip);
   Cache_Read_Disable();
   reg(0x60000200U) = 0x200000U;
+  // cppcheck-suppress knownConditionTrueFalse ; a hardware register the chip clears
   while(reg(0x60000200U) != 0U) {}
   reg(rtc + 0x230U) = (reg(rtc + 0x230U) & ~0x130U) | 0x30U;
   gpio_output_set(0x800U, 0U, 0x800U, 0U);
@@ -855,7 +869,8 @@ uint32_t system_relative_time(uint32_t time) { return reg(0x3ff20c00U) + WdevTim
 void system_station_got_ip_set(const ip_addr_t* address, const ip_addr_t* mask, const ip_addr_t* gateway) {
   uint8_t* const station = field<uint8_t*>(g_ic, 16);
   uint8_t* const netif = *reinterpret_cast<uint8_t**>(station);
-  if(netif != nullptr && event_cb != nullptr &&
+  if(netif == nullptr) { return; }
+  if(event_cb != nullptr &&
      (address->addr != field<uint32_t>(netif, 4) || mask->addr != field<uint32_t>(netif, 8) || gateway->addr != field<uint32_t>(netif, 12))) {
     uint32_t* const event = static_cast<uint32_t*>(pvPortZalloc(sizeof(System_Event_t), sourceFile, 0x5b9));
     if(event != nullptr) {
@@ -881,9 +896,9 @@ void system_station_got_ip_set(const ip_addr_t* address, const ip_addr_t* mask, 
 
 void system_print_meminfo() {
   const uint32_t heapEnd = 0x3fffc000U;
-  sdkPrintf(dataText, &_data_start, &_data_end, &_data_end - &_data_start);
-  sdkPrintf(rodataText, &_rodata_start, &_rodata_end, &_rodata_end - &_rodata_start);
-  sdkPrintf(bssText, &_bss_start, &_bss_end, &_bss_end - &_bss_start);
+  sdkPrintf(dataText, &_data_start, &_data_end, span(&_data_start, &_data_end));
+  sdkPrintf(rodataText, &_rodata_start, &_rodata_end, span(&_rodata_start, &_rodata_end));
+  sdkPrintf(bssText, &_bss_start, &_bss_end, span(&_bss_start, &_bss_end));
   sdkPrintf(heapText, &_heap_start, heapEnd, heapEnd - reinterpret_cast<uint32_t>(&_heap_start));
 }
 
