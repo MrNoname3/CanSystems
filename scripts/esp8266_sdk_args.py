@@ -1,7 +1,7 @@
-"""SDK functions the wifiSecurity library declares with fewer arguments than the SDK reads.
+"""SDK functions the SDK-replacing libraries declare with fewer arguments than the SDK reads.
 
-The library calls into, and stands in for, objects of the ESP8266 NonOS SDK, whose prototypes it
-writes itself. A prototype short of an argument compiles and links, and the SDK function then takes
+The libraries call into, and stand in for, objects of the ESP8266 NonOS SDK, whose prototypes they
+write themselves. A prototype short of an argument compiles and links, and the SDK function then takes
 whatever the register held. Under the call0 ABI the arguments travel in a2 to a7, a 64-bit one in
 an even-numbered pair, so the highest of them a function reads before writing it bounds what its
 prototype must pass.
@@ -18,6 +18,8 @@ PROTOTYPE = re.compile(r'^(?:extern\s+)?[A-Za-z_][\w\s*:&<>]*?\b(\w+)\(([^;{}()]
 FUNCTION = re.compile(r"^[0-9a-f]+ <([^>]+)>:$")
 REGISTER = re.compile(r"a(\d+)")
 WIDE = re.compile(r"\b(?:u?int64_t|long\s+long|double)\b")
+VA_LIST = re.compile(r"\bva_list\b")
+VA_LIST_REGISTERS = 3  # the Xtensa va_list is a three-word struct passed by value
 
 
 def registers_of(parameters: str) -> int | None:
@@ -29,7 +31,9 @@ def registers_of(parameters: str) -> int | None:
         return None
     used = 0
     for parameter in parameters.split(","):
-        if WIDE.search(parameter) and "*" not in parameter:
+        if VA_LIST.search(parameter) and "*" not in parameter:
+            used += VA_LIST_REGISTERS
+        elif WIDE.search(parameter) and "*" not in parameter:
             used += used % 2 + 2  # an even-numbered pair: a2/a3, a4/a5, a6/a7
         else:
             used += 1

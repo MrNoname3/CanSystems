@@ -45,6 +45,7 @@ def test_prototypes_count_their_argument_registers() -> None:
         "int sdkPrintf(const char* format, ...) asm(\"os_printf_plus\");\n"
         "void pm_keep_active_enable();\n"
         "void timer(int id, uint64_t delay);\n"
+        "int ets_vsnprintf(char* buf, size_t size, const char* fmt, va_list args);\n"
         "    void indented(int a, int b);\n"
         "bool defined(int a) { return a != 0; }\n"
     )
@@ -54,6 +55,7 @@ def test_prototypes_count_their_argument_registers() -> None:
         "pbuf_free": 1,
         "pm_keep_active_enable": 0,
         "timer": 4,  # the 64-bit delay takes the pair a4/a5
+        "ets_vsnprintf": 6,  # the va_list fills a5 to a7
     }
 
 
