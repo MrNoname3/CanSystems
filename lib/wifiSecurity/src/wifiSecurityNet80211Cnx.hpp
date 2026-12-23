@@ -58,9 +58,4 @@ namespace WifiSecurity::Net80211Cnx {
   ///        does not fit.
   uint8_t elementLength(const uint8_t* ie);
 
-  /// @brief Whether the connection manager takes an access point for an 802.11b one, as the SDK
-  ///        decides it: the rates element's ID read as the count of rates and its length byte as
-  ///        the one rate, so a length of 2, 4, 11 or 22.
-  bool takenFor11b(const uint8_t* rates);
-
 } // namespace WifiSecurity::Net80211Cnx

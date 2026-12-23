@@ -12,10 +12,6 @@ namespace WifiSecurity::Net80211Hostap {
   ///        DS bits are set, a QoS control field on a QoS data frame.
   size_t headerSize(uint8_t frameControl0, uint8_t frameControl1);
 
-  /// @brief Whether a station that sent these rates can only do 802.11b: no extended rates, and
-  ///        every rate one of 1, 2, 5.5 and 11 Mbit/s. A station without a rates element is not.
-  bool is11bClient(const uint8_t* rates, const uint8_t* xrates);
-
   /// @brief The elements of a station's request the soft AP looks at; nullptr when absent, the last
   ///        one when an element comes more than once.
   struct Elements {

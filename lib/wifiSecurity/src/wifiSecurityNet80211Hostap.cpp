@@ -18,7 +18,6 @@ namespace WifiSecurity::Net80211Hostap {
     constexpr size_t ssidMax = 32U;
     constexpr size_t ratesMax = 15U;
     constexpr size_t htCapabilitiesLength = 26U;
-    constexpr uint32_t rates11b = 0x00400814U;      // bits 2, 4, 11, 22: 1, 2, 5.5, 11 Mbit/s
 
     bool vendorIs(const uint8_t* element, const uint8_t (&oui)[4]) { return element[1] > 3U && memcmp(element + 2, oui, 4) == 0; }
 
@@ -51,15 +50,6 @@ namespace WifiSecurity::Net80211Hostap {
     size_t size = ((frameControl1 & 0x03U) == 0x03U) ? 30U : 24U;
     if((frameControl0 & 0x8cU) == 0x88U) { size += 2U; }
     return size;
-  }
-
-  bool is11bClient(const uint8_t* rates, const uint8_t* xrates) {
-    if(xrates != nullptr || rates == nullptr) { return false; }
-    for(size_t i = 0U; i < rates[1]; i++) {
-      const uint8_t rate = rates[2U + i] & 0x7fU;
-      if(rate > 22U || ((rates11b >> rate) & 1U) == 0U) { return false; }
-    }
-    return true;
   }
 
   bool parseAssociation(const uint8_t* elements, size_t length, Elements& out, VendorVisitor vendor, void* context) {

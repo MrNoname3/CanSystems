@@ -26,7 +26,6 @@ namespace {
 
   const Bytes ssid = element(0, { 'w', 's' });
   const Bytes rates = element(1, { 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24 });
-  const Bytes rates11b = element(1, { 0x82, 0x84, 0x8b, 0x96 });
   const Bytes xrates = element(50, { 0x30, 0x48, 0x60, 0x6c });
 
 } // namespace
@@ -38,16 +37,6 @@ bool test_header_size() {
   IS_EQUAL(Hostap::headerSize(0x88U, 0x01U), 26U);
   IS_EQUAL(Hostap::headerSize(0x08U, 0x03U), 30U);
   IS_EQUAL(Hostap::headerSize(0x88U, 0x03U), 32U);
-  END_IT
-}
-
-bool test_11b_client() {
-  IT("takes a station for 802.11b only by its rates alone being the b rates");
-  IS_TRUE(Hostap::is11bClient(rates11b.data(), nullptr));
-  IS_FALSE(Hostap::is11bClient(rates11b.data(), xrates.data()));
-  IS_FALSE(Hostap::is11bClient(rates.data(), nullptr));
-  IS_FALSE(Hostap::is11bClient(nullptr, nullptr));
-  IS_TRUE(Hostap::is11bClient(element(1, {}).data(), nullptr));
   END_IT
 }
 
@@ -174,7 +163,6 @@ bool test_sequence() {
 
 int main() {
   test_header_size();
-  test_11b_client();
   test_parse_association();
   test_vendor_visitor();
   test_parse_probe();

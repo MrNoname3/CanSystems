@@ -807,7 +807,7 @@ void cnx_update_bss(uint8_t* candidate, const Input::Beacon* params, const uint8
   ieee80211_setup_rateset(candidate + 0x45, params->rates, params->xrates, 0xf);
 }
 
-int ieee80211_is_11b_rate(const Input::Beacon* params) { return Cnx::takenFor11b(params->rates) ? 1 : 0; }
+int ieee80211_is_11b_rate(const Input::Beacon* params) { return Input::only11bRates(params->rates, params->xrates) ? 1 : 0; }
 
 void cnx_update_bss_more(uint8_t* candidate, const Input::Beacon* params, int probeResponse) {
   const bool current = state.current == candidate;

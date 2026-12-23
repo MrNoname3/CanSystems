@@ -84,19 +84,4 @@ namespace WifiSecurity::Net80211Cnx {
     return (length <= elementSize) ? static_cast<uint8_t>(length) : 0U;
   }
 
-  bool takenFor11b(const uint8_t* rates) {
-    constexpr uint8_t rates11b[] = { 2U, 4U, 11U, 22U };
-    const size_t count = rates[0];
-    if(count > 4U) { return false; }
-    for(size_t i = 0U; i < count; i++) {
-      bool found = false;
-      for(const uint8_t rate : rates11b) {
-        // cppcheck-suppress useStlAlgorithm ; the loop is shorter than std::any_of here
-        if((rates[1U + i] & 0x7fU) == rate) { found = true; }
-      }
-      if(!found) { return false; }
-    }
-    return true;
-  }
-
 } // namespace WifiSecurity::Net80211Cnx
