@@ -1,0 +1,7 @@
+{
+  "name": "esp8266Main",
+  "description": "The ESP8266 NonOS SDK's libmain built from source: boot, exception vectors, timers, flash access and the user_interface API.",
+  "build": {
+    "libArchive": false
+  }
+}
