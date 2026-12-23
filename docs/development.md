@@ -157,6 +157,8 @@ moves that pin too. A file that defines a link-time wrap calls the SDK function 
 `__real_` name: an ESP8266 build stops otherwise (`scripts/check_esp8266_wraps.py` says why).
 The stack calls the lwIP glue the SDK calls, bound by symbol, never a name lwIP 2 renamed: an
 ESP8266 build stops otherwise (`scripts/esp8266_lwip_glue.py` says why).
+Each SDK prototype the stack declares passes every argument the SDK function reads: an ESP8266
+build stops otherwise (`scripts/esp8266_sdk_args.py` says why).
 The ESP8266 images link no float printf or scanf, so a float conversion in a format string stops
 the build (`scripts/esp8266_float_io.py` says why).
 
