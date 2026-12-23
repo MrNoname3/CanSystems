@@ -67,6 +67,13 @@ def test_cppcheck_keeps_the_project_include_directories_alone() -> None:
     assert arguments == [GCC, "-DNAME=1", "-Ilib/a/src", "-c", entry.file]
 
 
+def test_only_the_projects_own_c_and_cpp_files_are_analysed() -> None:
+    entries = [_entry(file="lib/a/src/a.cpp"), _entry(file="lib/a/src/vectors.S"), _entry(file="lib/a/src/b.c")]
+    outside = Entry("/opt/framework/core.cpp", str(PROJECT), (GCC, "-c", "/opt/framework/core.cpp"))
+    kept = analysis_check.own_entries([*entries, outside])
+    assert [Path(entry.file).name for entry in kept] == ["a.cpp", "b.c"]
+
+
 def test_a_library_file_no_build_reaches_is_uncovered(tmp_path: Path, monkeypatch: object) -> None:
     monkeypatch.setattr(analysis_check, "PROJECT_DIR", tmp_path)   # type: ignore[attr-defined]
     files = {"src/main.cpp": '#include "used.hpp"\n', "lib/u/src/used.hpp": '#include <deep.hpp>\n',

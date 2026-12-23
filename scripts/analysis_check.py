@@ -129,8 +129,8 @@ def compile_database(pio: str, environment: str) -> list[Entry]:
 
 
 def own_entries(entries: Iterable[Entry]) -> list[Entry]:
-    """The entries that compile one of the project's own files."""
-    return [entry for entry in entries if project_file(entry.file) is not None]
+    """The entries that compile one of the project's own C or C++ files; assembly has no analyser."""
+    return [entry for entry in entries if project_file(entry.file) is not None and Path(entry.file).suffix in SOURCES]
 
 
 def compile_flags(entry: Entry) -> list[str]:
