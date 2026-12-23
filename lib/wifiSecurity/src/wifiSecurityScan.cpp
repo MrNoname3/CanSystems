@@ -66,7 +66,7 @@ extern "C" {
 //    count, + 0x78 its channel, 0x118 bytes; a channel: + 8 bit 2 "a probed SSID", bit 3 "a
 //    candidate".
 extern uint8_t g_ic[];
-extern uint8_t ethbroadcast[6];
+extern uint8_t ethbroadcast[6] asm("ethbroadcast");   // the glue's symbol: lwIP 2's cc.h renames the plain name
 extern uint8_t ap_freq_force_to_scan;
 extern uint8_t test_freq_val_force_flag;
 

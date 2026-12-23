@@ -38,7 +38,7 @@ extern "C" {
 //    interval, + 0x138 when data last went out; g_ic + 0x13c ... + 0x174 elements kept as a
 //    16-bit length and the bytes (+ 0x164 ... + 0x174 the ESP manufacturer elements).
 extern uint8_t g_ic[];
-extern uint8_t ethbroadcast[6];
+extern uint8_t ethbroadcast[6] asm("ethbroadcast");   // the glue's symbol: lwIP 2's cc.h renames the plain name
 extern int16_t TestStaFreqCalValInput;
 
 void* ieee80211_getmgtframe(uint8_t** body, int headroom, int length);

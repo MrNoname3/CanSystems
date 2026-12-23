@@ -72,7 +72,7 @@ extern "C" {
 //    + 0xe8 the key entry (the station's is 4, a soft AP station's its index + 7), + 0xe9 ...
 //    + 0xee the key state, + 0xf0 a soft AP station's timer.
 extern uint8_t g_ic[];
-extern uint8_t ethbroadcast[6];
+extern uint8_t ethbroadcast[6] asm("ethbroadcast");   // the glue's symbol: lwIP 2's cc.h renames the plain name
 extern uint8_t auth_type;
 extern uint8_t BcnEb_update;
 extern void* event_cb;
@@ -115,10 +115,11 @@ void pm_keep_active_enable();
 void pm_keep_active_disable();
 void pwrsave_flushq(uint8_t* node, int all);
 void sta_status_set(uint8_t status);
-void netif_set_down(void* netif);
-void dhcp_release(void* netif);
-void dhcp_stop(void* netif);
-void dhcp_cleanup(void* netif);
+// lwIP 2's cc.h renames these to its own functions; the SDK's versions take its netif.
+void sdkNetifSetDown(void* netif) asm("netif_set_down");
+void sdkDhcpRelease(void* netif) asm("dhcp_release");
+void sdkDhcpStop(void* netif) asm("dhcp_stop");
+void sdkDhcpCleanup(void* netif) asm("dhcp_cleanup");
 void scan_add_probe_ssid(uint32_t slot, const uint8_t* ssid, uint32_t length, uint8_t mode);
 void scan_remove_probe_ssid(uint32_t slot);
 void scan_add_bssid(const uint8_t* bssid);
@@ -841,11 +842,11 @@ void cnx_sta_leave(uint8_t* vif, uint8_t* node) {
   uint8_t* const netif = field<uint8_t*>(vif, 0);
   pm_keep_active_disable();
   if(field<uint16_t>(node, 0x1a) != 0U) { ic_set_sta(0, 0, node, 0, static_cast<int>(field<uint16_t>(node, 0x1a) & 0xfffU), ieee80211_phy_type_get(), 0, 0); }
-  netif_set_down(netif);
+  sdkNetifSetDown(netif);
   if((netif[0x39] & 8U) != 0U) {
-    dhcp_release(netif);
-    dhcp_stop(netif);
-    dhcp_cleanup(netif);
+    sdkDhcpRelease(netif);
+    sdkDhcpStop(netif);
+    sdkDhcpCleanup(netif);
   }
   memset(netif + 4, 0, 12);                       // the address, the mask and the gateway
   wDev_remove_KeyEntry_all_cnx(0);

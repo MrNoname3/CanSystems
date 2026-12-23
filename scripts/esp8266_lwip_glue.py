@@ -1,0 +1,26 @@
+"""Objects of the wifiSecurity library that reach lwIP 2 where the SDK expects its lwIP 1.4 glue.
+
+lwIP 2's arch/cc.h, which user_interface.h pulls in, renames netif_set_up, pbuf_free, dhcp_stop and
+the glue's other entry points to their *_LWIP2 forms by macro. The library stands in for SDK
+objects that pass these the SDK's own netif and pbuf structures, which only the glue under the bare
+name understands; a call through the renamed name runs lwIP 2 on the wrong structure. Such a name is
+declared with asm("name") instead.
+"""
+
+from esp8266_wraps import NM_LINE
+
+LIBRARY = "wifiSecurity"
+RENAMED = "_LWIP2"
+
+
+def offenders(nm_output: str, library: str = LIBRARY) -> list[tuple[str, str]]:
+    """(file, name) for every object under a directory named library that refers to a renamed name."""
+    found: set[tuple[str, str]] = set()
+    for line in nm_output.splitlines():
+        match = NM_LINE.match(line)
+        if match is None:
+            continue
+        path, kind, symbol = match.groups()
+        if kind == "U" and symbol.endswith(RENAMED) and library in path.replace("\\", "/").split("/"):
+            found.add((path, symbol))
+    return sorted(found)
