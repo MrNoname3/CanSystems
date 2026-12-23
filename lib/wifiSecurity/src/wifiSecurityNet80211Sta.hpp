@@ -47,8 +47,8 @@ namespace WifiSecurity::Net80211Sta {
 
   /// @brief Reads a channel switch announcement element (header included).
   /// @return false when it is too short to carry the new channel and the count, or names a
-  ///         channel outside 1..14.
-  bool parseChannelSwitch(const uint8_t* ie, uint8_t& channel, uint8_t& count);
+  ///         channel outside 1..14 or outside first..last, the channels the country allows.
+  bool parseChannelSwitch(const uint8_t* ie, uint8_t first, uint8_t last, uint8_t& channel, uint8_t& count);
 
   /// @brief The length of a received frame's 802.11 header: four addresses and QoS counted.
   uint32_t headerLength(const uint8_t* wh);
