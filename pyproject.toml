@@ -37,6 +37,7 @@ select = [
 "scripts/check_esp8266_memory.py" = ["F821"]
 "scripts/check_esp8266_wraps.py" = ["F821", "E402"]
 "scripts/check_esp8266_lwip_glue.py" = ["F821", "E402"]
+"scripts/check_esp8266_sdk_args.py" = ["F821", "E402"]
 "scripts/compiledb_path.py" = ["F821"]
 "scripts/elf_to_bin.py" = ["F821", "E402"]
 "scripts/esp32_drop_matter.py" = ["F821"]
@@ -70,6 +71,7 @@ exclude = [
     "scripts/check_esp8266_memory.py",
     "scripts/check_esp8266_wraps.py",
     "scripts/check_esp8266_lwip_glue.py",
+    "scripts/check_esp8266_sdk_args.py",
     "scripts/compiledb_path.py",
     "scripts/elf_to_bin.py",
     "scripts/esp32_drop_matter.py",
