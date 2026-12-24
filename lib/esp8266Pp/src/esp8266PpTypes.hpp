@@ -32,8 +32,8 @@ struct RateSched {
 
 // The control block of a frame buffer: the frame's flags; in info the tries spent (bits 4..7), the
 // short and long retries (8..13, 14..19), the access category (20..22) and the NAV (23..31); the
-// rate chosen, the ACK's RSSI, the airtime, a PHY setting, the transmit status, when the frame
-// was queued and its rate schedule.
+// rate chosen, the ACK's RSSI, the airtime, a PHY setting, the transmit status, a bit for each
+// transmit callback to call, when the frame was queued and its rate schedule.
 struct TxControl {
   uint32_t flags;
   uint32_t info;
@@ -43,7 +43,8 @@ struct TxControl {
   uint8_t phy;
   uint8_t reserved[2];
   uint8_t status;
-  uint8_t reserved2[8];
+  uint32_t callbacks;
+  uint8_t reserved2[4];
   uint32_t queuedAt;
   RateSched* sched;
 };
@@ -126,7 +127,7 @@ struct LmacConfMib {
 };
 
 static_assert(sizeof(RateSched) == 12U, "the SDK's schedule is 12 bytes");
-static_assert(offsetof(TxControl, airtime) == 10U && offsetof(TxControl, status) == 15U, "the SDK's control block layout");
+static_assert(offsetof(TxControl, airtime) == 10U && offsetof(TxControl, status) == 15U && offsetof(TxControl, callbacks) == 16U, "the SDK's control block layout");
 static_assert(offsetof(TxControl, queuedAt) == 24U && offsetof(TxControl, sched) == 28U, "the SDK's control block layout");
 static_assert(sizeof(EsfBuf) == 40U && offsetof(EsfBuf, trc) == 28U && offsetof(EsfBuf, control) == 36U, "the SDK's buffer layout");
 static_assert(sizeof(LmacConfMib) == 32U && offsetof(LmacConfMib, rtsThreshold) == 10U, "the SDK's lmacConfMib layout");
