@@ -13,6 +13,8 @@ namespace WifiSecurity::Net80211Hostap {
     constexpr uint8_t elementExtendedRates = 50U;
     constexpr uint8_t elementVendor = 221U;
     constexpr uint8_t ouiWpa[4] = { 0x00, 0x50, 0xf2, 0x01 };
+    constexpr uint8_t ouiWmm[4] = { 0x00, 0x50, 0xf2, 0x02 };
+    constexpr size_t wmmInfoLength = 7U;          // OUI, type, subtype, version, QoS info
     constexpr uint8_t ouiEspressif[4] = { 0x18, 0xfe, 0x34, 0xdd };
     constexpr uint8_t ouiMesh[4] = { 0x18, 0xfe, 0x34, 0x01 };
     constexpr size_t ssidMax = 32U;
@@ -63,6 +65,8 @@ namespace WifiSecurity::Net80211Hostap {
         case elementVendor:
           if(vendorIs(element, ouiWpa)) {
             out.security = element;
+          } else if(vendorIs(element, ouiWmm)) {
+            if(element[1] >= wmmInfoLength && element[6] <= 1U && element[7] == 1U) { out.wmm = element; }
           } else {
             visitVendor(element, vendor, context);
           }

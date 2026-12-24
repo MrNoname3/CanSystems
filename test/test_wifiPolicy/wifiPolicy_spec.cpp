@@ -114,6 +114,19 @@ bool test_wmm_info_element_is_built() {
   END_IT
 }
 
+bool test_wmm_parameter_element_is_built() {
+  IT("the access point's WMM Parameter element carries the WMM defaults for BE, BK, VI and VO, and is recognised");
+  uint8_t buf[32] = { 0U };
+  IS_EQUAL(Ie::buildWmmParameter(buf, Ie::wmmParameterLength - 1U), 0U);
+  const size_t length = Ie::buildWmmParameter(buf, sizeof(buf));
+  const Bytes expected = { 221U, 24U, 0x00, 0x50, 0xf2, 2U, 1U, 1U, 0U, 0U, 0x03, 0xa4, 0x00, 0x00, 0x27, 0xa4, 0x00,
+                           0x00, 0x42, 0x43, 0x5e, 0x00, 0x62, 0x32, 0x2f, 0x00 };
+  IS_EQUAL(length, Ie::wmmParameterLength);
+  IS_TRUE(Bytes(buf, buf + length) == expected);
+  IS_TRUE(Ie::hasWmm(buf, length));
+  END_IT
+}
+
 bool test_build_rsn_roundtrip() {
   IT("builds an RSN element that parses back to the selection, PMKID included");
   Ie::RsnSelection sel;
@@ -569,6 +582,7 @@ int main() {
   test_find_element_stops_at_malformed_list();
   test_wmm_element_is_recognised();
   test_wmm_info_element_is_built();
+  test_wmm_parameter_element_is_built();
   test_build_rsn_roundtrip();
   test_parse_key_data();
   test_policy_prefers_sae_in_transition_mode();

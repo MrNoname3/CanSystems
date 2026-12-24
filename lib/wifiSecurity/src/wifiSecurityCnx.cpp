@@ -204,6 +204,7 @@ namespace {
     return *reinterpret_cast<const T*>(static_cast<const uint8_t*>(base) + offset);
   }
 
+  constexpr uint32_t nodeQos = 2U;                // node + 8: the station associated with WMM
   constexpr int lockRefused = 3;
   constexpr int requesterConnect = 2;
   constexpr int requesterChannel = 3;
@@ -1067,12 +1068,17 @@ void WifiSecurity::Cnx::joinStation(uint8_t* vif, uint8_t* node, int subtype, co
     refuse();
     return;
   }
+  // The response goes out as the access point's own node, with the station's address, AID and
+  // WMM flag for the time it takes.
   uint8_t* const own = vifNode(vif);
+  const uint32_t ownFlags = field<uint32_t>(own, 8);
   memcpy(own, node, 6);
   field<uint16_t>(own, 0x1a) = field<uint16_t>(node, 0x1a);
+  field<uint32_t>(own, 8) = (ownFlags & ~nodeQos) | (field<uint32_t>(node, 8) & nodeQos);
   (void)ieee80211_send_mgmt(vif, subtype, 0U);
   memset(own, 0xff, 6);
   field<uint16_t>(own, 0x1a) = 0U;
+  field<uint32_t>(own, 8) = ownFlags;
   const uint8_t* const elements = field<const uint8_t*>(vif, 0xcc);
   if(elements == nullptr) { return; }
   void* const authenticator = field<void*>(elements, 0x18);
