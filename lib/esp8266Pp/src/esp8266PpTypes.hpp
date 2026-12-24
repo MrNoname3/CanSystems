@@ -30,19 +30,25 @@ struct RateSched {
   uint8_t probing;
 };
 
-// The control block of a frame buffer as rate control reads it: the frame's flags, the tries
-// spent (high nibble), the rate chosen, the ACK's RSSI, the transmit status and the schedule.
+// The control block of a frame buffer: the frame's flags; in info the tries spent (bits 4..7), the
+// short and long retries (8..13, 14..19), the access category (20..22) and the NAV (23..31); the
+// rate chosen, the ACK's RSSI, the airtime, a PHY setting, the transmit status, when the frame
+// was queued and its rate schedule.
 struct TxControl {
   uint32_t flags;
-  uint8_t tries;
-  uint8_t reserved[3];
+  uint32_t info;
   uint8_t rate;
   uint8_t ackRssi;
-  uint8_t reserved2[5];
+  uint16_t airtime;
+  uint8_t phy;
+  uint8_t reserved[2];
   uint8_t status;
-  uint8_t reserved3[12];
+  uint8_t reserved2[8];
+  uint32_t queuedAt;
   RateSched* sched;
 };
+
+struct Trc;
 
 struct EsfBuf {
   void* pbuf;
@@ -53,7 +59,8 @@ struct EsfBuf {
   uint8_t* data;
   uint16_t headerLength;
   uint16_t length;
-  uint8_t reserved2[8];
+  uint8_t reserved2[4];
+  Trc* trc;
   EsfBuf* next;
   uint32_t* control;
 };
@@ -101,9 +108,29 @@ struct Trc {
   uint8_t reserved6[2];
 };
 
+// lmac's configuration: the MSDU lifetime in TU, the long and short retry limits, the RTS and
+// fragmentation thresholds and the basic rates.
+struct LmacConfMib {
+  uint32_t lifetime;
+  uint32_t reserved;
+  uint8_t longRetryLimit;
+  uint8_t shortRetryLimit;
+  uint16_t rtsThreshold;
+  uint16_t fragThreshold;
+  uint8_t reserved2[2];
+  uint16_t slot;
+  uint8_t reserved3[6];
+  uint16_t basicRates;
+  uint16_t rateMask;
+  uint8_t reserved4[4];
+};
+
 static_assert(sizeof(RateSched) == 12U, "the SDK's schedule is 12 bytes");
-static_assert(offsetof(TxControl, status) == 15U && offsetof(TxControl, sched) == 28U, "the SDK's control block layout");
-static_assert(sizeof(EsfBuf) == 40U && offsetof(EsfBuf, control) == 36U, "the SDK's buffer layout");
+static_assert(offsetof(TxControl, airtime) == 10U && offsetof(TxControl, status) == 15U, "the SDK's control block layout");
+static_assert(offsetof(TxControl, queuedAt) == 24U && offsetof(TxControl, sched) == 28U, "the SDK's control block layout");
+static_assert(sizeof(EsfBuf) == 40U && offsetof(EsfBuf, trc) == 28U && offsetof(EsfBuf, control) == 36U, "the SDK's buffer layout");
+static_assert(sizeof(LmacConfMib) == 32U && offsetof(LmacConfMib, rtsThreshold) == 10U, "the SDK's lmacConfMib layout");
+static_assert(offsetof(LmacConfMib, slot) == 16U && offsetof(LmacConfMib, basicRates) == 24U, "the SDK's lmacConfMib layout");
 static_assert(offsetof(Trc, flags) == 20U && offsetof(Trc, node) == 26U && offsetof(Trc, aid) == 32U, "the SDK's trc layout");
 static_assert(offsetof(Trc, probeInterval) == 88U && offsetof(Trc, rateToIndex) == 108U, "the SDK's trc layout");
 static_assert(offsetof(Trc, index) == 118U && sizeof(Trc) == 124U, "the SDK's trc layout");

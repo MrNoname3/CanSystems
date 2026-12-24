@@ -19,7 +19,7 @@ extern "C" {
 #include <ets_sys.h>
 
 extern uint8_t g_ic[];
-extern uint8_t lmacConfMib[];
+extern LmacConfMib lmacConfMib;
 
 uint8_t bit_popcount(uint32_t value);
 int ets_memcmp(const void* first, const void* second, size_t length);
@@ -96,9 +96,6 @@ namespace {
   constexpr uint32_t gFixedRateMask = 0x1faU;
   constexpr uint32_t gFixedRate = 0x1fbU;
   constexpr uint32_t gRateLimitMask = 0x1feU;
-  // lmacConfMib: the retry limit and the RTS threshold.
-  constexpr uint32_t mibRetryLimit = 8U;
-  constexpr uint32_t mibRtsThreshold = 10U;
 
   alignas(4) const char unknownText[] PROGMEM = "==dl\n";
   alignas(4) const char mismatchText[] PROGMEM = "add mismatch\n";
@@ -163,6 +160,8 @@ namespace {
   Trc trcs[peers];
 
   inline __attribute__((always_inline)) uint32_t macClock() { return *reinterpret_cast<volatile uint32_t*>(0x3ff20c00U); }
+
+  inline __attribute__((always_inline)) uint32_t triesOf(const TxControl* control) { return (control->info >> 4U) & 0xfU; }
 
   inline __attribute__((always_inline)) uint32_t since(uint32_t now, uint32_t then) { return now < then ? now - then - 1U : now - then; }
 
@@ -491,7 +490,7 @@ void IRAM_ATTR rcUpdateTxDone(Trc* trc, TxControl* control) {
       const int8_t paired = previous == noRssi ? 0 : static_cast<int8_t>((static_cast<int32_t>(sample) + previous) >> 1);
       trc->txRssiAvg = smoothed(trc->txRssiAvg, paired);
     }
-    rcTxUpdatePer(trc, control->tries >> 4U);
+    rcTxUpdatePer(trc, triesOf(control));
   } else if(control->status == statusFailed || control->status == statusDropped) {
     rcTxUpdatePer(trc, trc->current->failTries);
   }
@@ -555,7 +554,7 @@ void IRAM_ATTR rcGetSched(Trc* trc, TxControl* control) {
 void IRAM_ATTR rcGetRate(Trc* trc, TxControl* control) {
   const uint32_t flags = control->flags;
   if((flags & frameOwnRate) != 0U) { return; }
-  const int32_t tries = control->tries >> 4U;
+  const int32_t tries = static_cast<int32_t>(triesOf(control));
   const RateSched* const sched = control->sched;
   const bool fixed = ((g_ic[gFixedRateMask] >> ((flags & frameInterface) != 0U ? 1U : 0U)) & 1U) != 0U;
   uint8_t spent = 0U;
@@ -567,7 +566,7 @@ void IRAM_ATTR rcGetRate(Trc* trc, TxControl* control) {
       } else if(fixed) {
         control->rate = g_ic[gFixedRate];
       } else {
-        control->rate = tries < static_cast<int32_t>(lmacConfMib[mibRetryLimit]) - 2 ? step.rate : sched->steps[3].rate;
+        control->rate = tries < static_cast<int32_t>(lmacConfMib.longRetryLimit) - 2 ? step.rate : sched->steps[3].rate;
       }
       return;
     }
@@ -575,7 +574,7 @@ void IRAM_ATTR rcGetRate(Trc* trc, TxControl* control) {
   control->rate = fixed ? g_ic[gFixedRate] : sched->steps[3].rate;
 }
 
-uint32_t IRAM_ATTR rcReachRetryLimit(const TxControl* control) { return (control->tries >> 4U) >= lmacConfMib[mibRetryLimit] ? 1U : 0U; }
+uint32_t IRAM_ATTR rcReachRetryLimit(const TxControl* control) { return triesOf(control) >= lmacConfMib.longRetryLimit ? 1U : 0U; }
 
 // Whether a frame of this length needs RTS at its rate.
 uint32_t IRAM_ATTR trc_NeedRTS(const EsfBuf* buffer) {
@@ -603,7 +602,7 @@ uint32_t IRAM_ATTR trc_NeedRTS(const EsfBuf* buffer) {
       threshold = 1050U;
       break;
     default:
-      threshold = *reinterpret_cast<const uint16_t*>(&lmacConfMib[mibRtsThreshold]);
+      threshold = lmacConfMib.rtsThreshold;
       break;
   }
   return static_cast<int32_t>(threshold) < static_cast<int32_t>(length) ? 1U : 0U;
