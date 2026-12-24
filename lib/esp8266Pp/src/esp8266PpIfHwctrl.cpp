@@ -13,6 +13,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266PpTypes.hpp"
+
 extern "C" {
 #include <ets_sys.h>
 
@@ -36,11 +38,11 @@ extern uint8_t g_ic[];
 uint8_t bit_popcount(uint32_t value);
 void* ets_memcpy(void* destination, const void* source, size_t length);
 int32_t rc_only_sta_trc();
-uint8_t* rc_enable_trc(uint32_t interface, const uint8_t* node, uint32_t index, uint32_t aid);
+Trc* rc_enable_trc(uint32_t interface, const uint8_t* node, uint32_t index, uint32_t aid);
 void rc_disable_trc(uint32_t interface, const uint8_t* node, uint32_t index);
 void rc_disable_trc_by_interface(uint32_t interface);
-uint8_t* rc_get_trc(uint32_t interface, const uint8_t* node);
-void rcUpdatePhyMode(uint8_t* trc, uint32_t mode, uint32_t p2p);
+Trc* rc_get_trc(uint32_t interface, const uint8_t* node);
+void rcUpdatePhyMode(Trc* trc, uint32_t margin, uint32_t ht);
 void pm_open(int32_t interface);
 void pm_shutdown();
 void pm_force_scan_unlock();
@@ -220,11 +222,11 @@ void ic_set_vif(uint32_t interface, uint32_t action, const uint8_t* mac, uint32_
 void ic_set_sta(uint32_t interface, uint32_t set, const uint8_t* node, uint32_t index, uint32_t aid, uint32_t phyMode, uint32_t /*a*/,
                 uint32_t /*b*/) {
   if(set != 0U) {
-    uint8_t* const trc = rc_enable_trc(interface, node, index, aid);
+    Trc* const trc = rc_enable_trc(interface, node, index, aid);
     sdkPrintf(aidText, aid);
     if(trc != nullptr) {
       const uint32_t p2p = ic_interface_is_p2p(interface);
-      reinterpret_cast<uint32_t*>(trc)[23] = phyMode;
+      trc->phyType = phyMode;
       ets_intr_lock();
       rcUpdatePhyMode(trc, 0U, p2p);
       ets_intr_unlock();
@@ -298,9 +300,9 @@ void ic_remove_key(uint32_t entry) { wDev_remove_KeyEntry(entry); }
 
 // The link's signal in dBm, 31 when no link to node is open.
 int8_t ic_get_rssi(uint32_t interface, const uint8_t* node) {
-  const uint8_t* const trc = rc_get_trc(interface, node);
+  const Trc* const trc = rc_get_trc(interface, node);
   if(trc == nullptr) { return 31; }
-  return static_cast<int8_t>(trc[3] - 96U);
+  return static_cast<int8_t>(static_cast<uint8_t>(trc->rxRssiAvg) - 96U);
 }
 
 }  // extern "C"

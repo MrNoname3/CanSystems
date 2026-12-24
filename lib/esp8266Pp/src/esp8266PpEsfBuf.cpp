@@ -14,29 +14,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266PpTypes.hpp"
+
 extern "C" {
 #include <ets_sys.h>
-
-// The MAC's DMA descriptor: size and flags, the buffer, the next descriptor.
-struct DmaDescriptor {
-  uint32_t control;
-  uint8_t* buffer;
-  DmaDescriptor* next;
-};
-
-struct EsfBuf {
-  void* pbuf;
-  DmaDescriptor* first;
-  DmaDescriptor* last;
-  uint16_t descriptors;
-  uint16_t reserved;
-  uint8_t* data;
-  uint16_t reserved2;
-  uint16_t length;
-  uint8_t reserved3[8];
-  EsfBuf* next;
-  uint32_t* control;
-};
 
 extern uint8_t wDevCtrl[];
 
