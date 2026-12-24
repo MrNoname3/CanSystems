@@ -51,9 +51,7 @@ extern EsfBuf* our_tx_eb;
 extern WDevCtrl wDevCtrl;
 extern uint32_t WdevTimOffSet;
 
-void* pvPortMalloc(size_t size, const char* file, int line);
 int ets_memcmp(const void* left, const void* right, size_t length);
-void vPortFree(void* pointer, const char* file, int line);
 void lldesc_build_chain(DmaDescriptor* descriptors, uint32_t descriptorBytes, void* buffer, uint32_t bufferBytes, uint32_t blockSize, uint32_t owner, DmaDescriptor** head,
                         DmaDescriptor** tail);
 uint32_t roundup2(uint32_t value, uint32_t multiple);
@@ -329,74 +327,91 @@ namespace {
     lmacRxDone(buffer);
   }
 
+  // The PHY's frequency offset for a frame heard well enough, corrected by the station's
+  // calibration unless the offset is out of range.
+  int16_t IRAM_ATTR rxFreqOffset(const uint8_t* header) {
+    if(static_cast<int8_t>(header[0]) <= -90 || TestStaFreqCalValOK != 1U) { return noFreqOffset; }
+    const int16_t offset = static_cast<int16_t>(phy_get_bb_freqoffset());
+    return (offset > 299 || offset <= -300) ? offset : static_cast<int16_t>(TestStaFreqCalValDev + offset);
+  }
+
+  // Whether a frame an interface's own filter passed is dropped, counted by type: a beacon by the
+  // filter bits and whether it is the last of the burst, other management frames, PS-Polls and
+  // data always go on. keep marks management frames, which go on with the receive buffers low.
+  bool IRAM_ATTR dropFiltered(uint32_t flags, uint32_t frameControl, uint32_t isLast, bool& keep) {
+    const uint32_t type = frameControl & 0xfU;
+    if(type == 0U) {
+      rxManagement++;
+      keep = true;
+      if((frameControl & 0xf0U) != 0x80U) { return false; }
+      if((flags & rxBit28) != 0U && (flags & rxBit30) != 0U) { return isLast == 0U; }
+      return (flags & rxBit29) == 0U || (flags & rxBit31) == 0U;
+    }
+    if(type == 4U) {
+      const uint32_t subtype = frameControl & 0xf0U;
+      if(subtype == 0x80U) {
+        rxBlockAckRequests++;
+      } else if(subtype == 0x90U) {
+        rxBlockAcks++;
+      } else if(subtype == 0xa0U) {
+        rxPsPolls++;
+        return false;
+      } else {
+        rxControl++;
+      }
+      return true;
+    }
+    if(type == 8U) {
+      rxData++;
+      rcUpdateDataRxDone();
+      return false;
+    }
+    rxUnknown++;
+    return true;
+  }
+
+  // Whether a frame only the broadcast or BSSID filters passed is dropped: probe requests,
+  // actions, data and the last beacon of a burst go on. keep marks management frames.
+  bool IRAM_ATTR dropOther(uint32_t frameControl, uint32_t isLast, bool& keep) {
+    const uint32_t type = frameControl & 0xfU;
+    bool drop = true;
+    if(type == 0U) {
+      const uint32_t subtype = frameControl & 0xffU;
+      if(subtype == 0x40U || subtype == 0xd0U || subtype == 0xe0U) {
+        drop = false;
+      } else if(subtype == 0x80U) {
+        drop = isLast == 0U;
+        if(isLast != 0U) { rxLastBeacons++; }
+      }
+      keep = true;
+    } else if(type == 8U) {
+      drop = false;
+    } else if(type != 4U) {
+      rxUnknown++;
+    }
+    rxOther++;
+    return drop;
+  }
+
   // Decides whether a frame that came whole in one descriptor goes to lmac: by the filter that
   // passed it and its type, and whether the receive buffers run low.
   void IRAM_ATTR processRxSucData(DmaDescriptor* last, uint32_t count, uint32_t timestamp, uint32_t isLast) {
-    uint8_t* const header = wDevCtrl.rxHead->buffer;
+    uint8_t* const header = wDevCtrl.rxHead->buffer;  // NOLINT(clang-analyzer-core.NullDereference): the chain holds the frame the MAC reported
     const uint32_t* const words = reinterpret_cast<const uint32_t*>(header);
     const uint32_t aggregated = (words[1] >> 27U) & 1U;
     const uint8_t* const channel = chm_get_current_channel();
     if(channel == nullptr) { halt(378U); }
     const uint16_t frameControl = *reinterpret_cast<const uint16_t*>(header + rxHeaderBytes);
     markChannel(header, channel);
-    int16_t freqOffset = noFreqOffset;
-    if(static_cast<int8_t>(header[0]) > -90 && TestStaFreqCalValOK == 1U) {
-      const int16_t offset = static_cast<int16_t>(phy_get_bb_freqoffset());
-      freqOffset = (offset > 299 || offset <= -300) ? offset : static_cast<int16_t>(TestStaFreqCalValDev + offset);
-    }
+    const int16_t freqOffset = rxFreqOffset(header);
     bool drop = true;
     bool keep = false;
     if(aggregated == 0U) {
       const uint32_t flags = words[0];
-      const uint32_t type = frameControl & 0xfU;
       if((flags & (rxBit28 | rxBit29)) != 0U) {
-        if(type == 0U) {
-          if((frameControl & 0xf0U) == 0x80U) {
-            if((flags & rxBit28) != 0U && (flags & rxBit30) != 0U) {
-              drop = isLast == 0U;
-            } else {
-              drop = (flags & rxBit29) == 0U || (flags & rxBit31) == 0U;
-            }
-          } else {
-            drop = false;
-          }
-          rxManagement++;
-          keep = true;
-        } else if(type == 4U) {
-          const uint32_t subtype = frameControl & 0xf0U;
-          if(subtype == 0x80U) {
-            rxBlockAckRequests++;
-          } else if(subtype == 0x90U) {
-            rxBlockAcks++;
-          } else if(subtype == 0xa0U) {
-            rxPsPolls++;
-            drop = false;
-          } else {
-            rxControl++;
-          }
-        } else if(type == 8U) {
-          rxData++;
-          rcUpdateDataRxDone();
-          drop = false;
-        } else {
-          rxUnknown++;
-        }
+        drop = dropFiltered(flags, frameControl, isLast, keep);
       } else if((flags & (rxBit30 | rxBit31)) != 0U) {
-        if(type == 0U) {
-          const uint32_t subtype = frameControl & 0xffU;
-          if(subtype == 0x40U || subtype == 0xd0U || subtype == 0xe0U) {
-            drop = false;
-          } else if(subtype == 0x80U) {
-            drop = isLast == 0U;
-            if(isLast != 0U) { rxLastBeacons++; }
-          }
-          keep = true;
-        } else if(type == 8U) {
-          drop = false;
-        } else if(type != 4U) {
-          rxUnknown++;
-        }
-        rxOther++;
+        drop = dropOther(frameControl, isLast, keep);
       } else {
         drop = g_ic[0x1de] != 1U;
       }
@@ -467,13 +482,37 @@ namespace {
     reg(macBase + 0x270U) |= 2U;
   }
 
+  // Fills an A-MPDU report: for each MPDU the length chain lists, while its header lies inside the
+  // first receive buffer, its length, sequence and third address.
+  void IRAM_ATTR reportMpdus(uint8_t* report, const uint8_t* header, const DmaDescriptor* lens) {
+    const uint8_t* payload = header + rxHeaderBytes;
+    uint16_t* const reported = reinterpret_cast<uint16_t*>(report + 48);
+    *reported = 0U;
+    uint8_t* entry = report + snifferAmpduBytes;
+    const uint8_t* length = lens->buffer;
+    while(length < lens->buffer + ((lens->control & 0xffffffU) >> lengthShift) && *reported < header[9]) {
+      if(*length == 0U || (*length > 224U && *length <= 252U)) {
+        if(payload + 24 >= wDevCtrl.rxHead->buffer + (wDevCtrl.rxHead->control & sizeMask)) { break; }
+        *reported = static_cast<uint16_t>(*reported + 1U);
+        reinterpret_cast<uint16_t*>(entry)[0] = static_cast<uint16_t>((*reinterpret_cast<const uint32_t*>(length) >> 8U) & 0xfffU);
+        reinterpret_cast<uint16_t*>(entry)[1] = *reinterpret_cast<const uint16_t*>(payload + 22);
+        ets_memcpy(entry + 4, payload + 16, 6);
+        entry += snifferEntryBytes;
+        const uint8_t frameFlags = payload[1];
+        uint16_t headerLength = static_cast<uint16_t>(((frameFlags & 3U) == 3U ? 34U : 28U) + 2U);
+        if((frameFlags & 0x80U) != 0U) { headerLength = static_cast<uint16_t>(headerLength + 4U); }
+        payload += roundup2(headerLength, 4U) & 0xffffU;
+      }
+      length += 4;
+    }
+  }
+
   // Posts what the sniffer reports of a received frame to pp's task: the start of a management
   // frame, or the header, length, sequence and third address of a data frame or of each MPDU of
   // an A-MPDU.
   void IRAM_ATTR snifferRxData() {
     DmaDescriptor* last = wDevCtrl.rxHead;
     uint8_t* const header = last->buffer;
-    uint8_t* payload = header + rxHeaderBytes;
     uint16_t count = 1U;
     if(eofOf(last) == 0U) {
       do {
@@ -484,7 +523,7 @@ namespace {
     const uint32_t* const words = reinterpret_cast<const uint32_t*>(header);
     uint8_t* report = nullptr;
     if((words[1] & rxAggregated) != 0U) {
-      DmaDescriptor* const lens = wDevCtrl.lensHead;
+      const DmaDescriptor* const lens = wDevCtrl.lensHead;
       report = static_cast<uint8_t*>(pvPortMalloc(header[9] * snifferEntryBytes + snifferAmpduBytes, sourceFile, 2205));
       if(report == nullptr) {
         discardFrame(last, count);
@@ -492,25 +531,7 @@ namespace {
         return;
       }
       ets_memcpy(report, header, snifferDataBytes);
-      uint16_t* const reported = reinterpret_cast<uint16_t*>(report + 48);
-      *reported = 0U;
-      uint8_t* entry = report + snifferAmpduBytes;
-      const uint8_t* length = lens->buffer;
-      while(length < lens->buffer + ((lens->control & 0xffffffU) >> lengthShift) && *reported < header[9]) {
-        if(*length == 0U || (*length > 224U && *length <= 252U)) {
-          if(payload + 24 >= wDevCtrl.rxHead->buffer + (wDevCtrl.rxHead->control & sizeMask)) { break; }
-          *reported = static_cast<uint16_t>(*reported + 1U);
-          reinterpret_cast<uint16_t*>(entry)[0] = static_cast<uint16_t>((*reinterpret_cast<const uint32_t*>(length) >> 8U) & 0xfffU);
-          reinterpret_cast<uint16_t*>(entry)[1] = *reinterpret_cast<const uint16_t*>(payload + 22);
-          ets_memcpy(entry + 4, payload + 16, 6);
-          entry += snifferEntryBytes;
-          const uint8_t frameFlags = payload[1];
-          uint16_t headerLength = static_cast<uint16_t>(((frameFlags & 3U) == 3U ? 34U : 28U) + 2U);
-          if((frameFlags & 0x80U) != 0U) { headerLength = static_cast<uint16_t>(headerLength + 4U); }
-          payload += roundup2(headerLength, 4U) & 0xffffU;
-        }
-        length += 4;
-      }
+      reportMpdus(report, header, lens);
       discardFrame(last, count);
       discardAmpduLen(wDevCtrl.lensHead, 1U);
     } else {
@@ -613,6 +634,81 @@ namespace {
       blocks = static_cast<uint16_t>(blocks + 1U);
     }
     return blocks;
+  }
+
+  // The sniffer's frames, from the receive chain's head to the last one the DMA filled.
+  void IRAM_ATTR receiveSniffed() {
+    const DmaDescriptor* const filled = reinterpret_cast<const DmaDescriptor*>(reg(dmaBase + 0x214U));
+    touch(timerBase + 0x2fcU);
+    touch(dmaBase + 0x218U);
+    if(filled == nullptr) { halt(1129U); }
+    if(filled->next == nullptr) { halt(1130U); }
+    if(eofOf(filled) != 1U) { halt(1131U); }
+    DmaDescriptor* frame = wDevCtrl.rxHead;
+    while(frame != nullptr) {
+      DmaDescriptor* last = frame;
+      while(eofOf(last) == 0U) { last = last->next; }
+      snifferRxData();
+      rxFrames++;
+      if(filled == last) { break; }
+      frame = last->next;
+    }
+  }
+
+  // The frames up to the last one the DMA filled: one whole in a descriptor goes on to
+  // processRxSucData, a longer one is discarded.
+  void IRAM_ATTR receiveFrames() {
+    DmaDescriptor* const filled = reinterpret_cast<DmaDescriptor*>(reg(dmaBase + 0x214U));
+    const uint32_t timestamp = reg(timerBase + 0x2fcU);
+    touch(dmaBase + 0x218U);
+    if(filled == nullptr) { halt(1162U); }
+    if(filled->next == nullptr) { halt(1163U); }
+    DmaDescriptor* frame = wDevCtrl.rxHead;
+    DmaDescriptor* next = nullptr;
+    while(true) {
+      uint8_t count = 1U;
+      DmaDescriptor* last = frame;
+      while(last != nullptr && eofOf(last) == 0U) {
+        last = last->next;
+        count = static_cast<uint8_t>(count + 1U);
+      }
+      if(last != nullptr) { next = last->next; }
+      if(count >= 2U) {
+        if(last == nullptr) {
+          if(eofOf(filled) != 0U) { discardFrame(filled, count); }
+          break;
+        }
+        discardFrame(last, count);
+      } else {
+        processRxSucData(last, 1U, timestamp, filled == last ? 1U : 0U);
+        rxFrames++;
+      }
+      if(filled == last) { break; }
+      frame = next;
+    }
+  }
+
+  // A transmit's end, its result to lmac. Without a frame of the driver's own in flight a start
+  // reported along is served first; whether a start is still to serve.
+  bool IRAM_ATTR transmitDone(uint32_t txStatus, bool txStart) {
+    const uint32_t ack = reg(timerBase + 4U);
+    const uint32_t rssi = (ack & (1U << 24U)) != 0U ? ack >> 16U : 127U;
+    const uint32_t queue = (txStatus >> 12U) & 0xfU;
+    if(queue >= 8U && queue != 10U) { halt(1223U); }
+    if(our_tx_eb == nullptr && txStart) {
+      lmacProcessTXStartData(queue);
+      txStart = false;
+    }
+    switch(txStatus >> 28U) {
+      case 0U: lmacProcessTxSuccess(queue, rssi & 0xffU); break;
+      case 1U: lmacProcessTxRtsError((txStatus >> 16U) & 0xffU, queue); break;
+      case 2U: lmacProcessCtsTimeout(queue); break;
+      case 4U: lmacProcessTxError((txStatus >> 16U) & 0xffU); break;
+      case 5U: lmacProcessAckTimeout(); break;
+      default: halt(1250U);
+    }
+    txDone[queue]++;
+    return txStart;
   }
 
 }  // namespace
@@ -866,7 +962,7 @@ void IRAM_ATTR wDev_MacTim1Arm(uint32_t microseconds) {
 // the end of a transmit.
 void IRAM_ATTR wDev_ProcessFiq(void* /*argument*/, void* /*frame*/) {
   const uint32_t enabled = reg(macBase + 0x218U);
-  uint32_t causes = reg(macBase + 0x220U);
+  const uint32_t causes = reg(macBase + 0x220U);
   const uint32_t txStatus = reg(macBase + 0x284U);
   reg(macBase + 0x218U) = 0U;
   reg(macBase + 0x224U) = causes;
@@ -886,75 +982,15 @@ void IRAM_ATTR wDev_ProcessFiq(void* /*argument*/, void* /*frame*/) {
     const uint8_t sniffer = wDevCtrl.sniffer;
     touch(dmaBase + 0x21cU);
     if(sniffer != 0U) {
-      DmaDescriptor* const filled = reinterpret_cast<DmaDescriptor*>(reg(dmaBase + 0x214U));
-      touch(timerBase + 0x2fcU);
-      touch(dmaBase + 0x218U);
-      if(filled == nullptr) { halt(1129U); }
-      if(filled->next == nullptr) { halt(1130U); }
-      if(eofOf(filled) != 1U) { halt(1131U); }
-      DmaDescriptor* frame = wDevCtrl.rxHead;
-      while(frame != nullptr) {
-        DmaDescriptor* last = frame;
-        while(eofOf(last) == 0U) { last = last->next; }
-        snifferRxData();
-        rxFrames++;
-        if(filled == last) { break; }
-        frame = last->next;
-      }
+      receiveSniffed();
     } else {
-      DmaDescriptor* const filled = reinterpret_cast<DmaDescriptor*>(reg(dmaBase + 0x214U));
-      const uint32_t timestamp = reg(timerBase + 0x2fcU);
-      touch(dmaBase + 0x218U);
-      if(filled == nullptr) { halt(1162U); }
-      if(filled->next == nullptr) { halt(1163U); }
-      DmaDescriptor* frame = wDevCtrl.rxHead;
-      DmaDescriptor* next = nullptr;
-      while(true) {
-        uint8_t count = 1U;
-        DmaDescriptor* last = frame;
-        while(last != nullptr && eofOf(last) == 0U) {
-          last = last->next;
-          count = static_cast<uint8_t>(count + 1U);
-        }
-        if(last != nullptr) { next = last->next; }
-        if(count >= 2U) {
-          if(last == nullptr) {
-            if(eofOf(filled) != 0U) { discardFrame(filled, count); }
-            break;
-          }
-          discardFrame(last, count);
-        } else {
-          processRxSucData(last, 1U, timestamp, filled == last ? 1U : 0U);
-          rxFrames++;
-        }
-        if(filled == last) { break; }
-        frame = next;
-      }
+      receiveFrames();
     }
   }
   if((causes & causeRtsStart) != 0U) { lmacProcessRtsStart((txStatus >> 12U) & 0xfU); }
-  uint32_t txStart = causes & causeTxStart;
-  if((causes & causeTxDone) != 0U) {
-    const uint32_t ack = reg(timerBase + 4U);
-    const uint32_t rssi = (ack & (1U << 24U)) != 0U ? ack >> 16U : 127U;
-    const uint32_t queue = (txStatus >> 12U) & 0xfU;
-    if(queue >= 8U && queue != 10U) { halt(1223U); }
-    if(our_tx_eb == nullptr && txStart != 0U) {
-      lmacProcessTXStartData(queue);
-      causes &= ~causeTxStart;
-      txStart = 0U;
-    }
-    switch(txStatus >> 28U) {
-      case 0U: lmacProcessTxSuccess(queue, rssi & 0xffU); break;
-      case 1U: lmacProcessTxRtsError((txStatus >> 16U) & 0xffU, queue); break;
-      case 2U: lmacProcessCtsTimeout(queue); break;
-      case 4U: lmacProcessTxError((txStatus >> 16U) & 0xffU); break;
-      case 5U: lmacProcessAckTimeout(); break;
-      default: halt(1250U);
-    }
-    txDone[queue]++;
-  }
-  if(txStart != 0U) {
+  bool txStart = (causes & causeTxStart) != 0U;
+  if((causes & causeTxDone) != 0U) { txStart = transmitDone(txStatus, txStart); }
+  if(txStart) {
     const uint32_t queue = (txStatus >> 12U) & 0xfU;
     if(queue >= 8U && queue != 10U) { halt(1257U); }
     lmacProcessTXStartData(queue);

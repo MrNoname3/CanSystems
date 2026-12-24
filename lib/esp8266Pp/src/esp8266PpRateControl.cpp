@@ -29,8 +29,8 @@ namespace {
     uint32_t airtime;
     uint8_t rtsRate;
     uint8_t ackRate;
-    uint8_t lowRate;
-    uint8_t reserved;
+    uint8_t lowRate;                            // cppcheck-suppress unusedStructMember ; the SDK's layout
+    uint8_t reserved;                           // cppcheck-suppress unusedStructMember ; the SDK's layout
   };
 
   constexpr uint32_t rateCount = 32U;
@@ -75,9 +75,40 @@ namespace {
   };
 
   // The ACK duration, in microseconds, of a frame at each rate.
-  const uint16_t ackTimes[rateCount] = { 0x13aU, 0x102U, 0xdfU, 0xd5U, 0x13aU, 0xa2U, 0x7fU, 0x75U, 0x2cU, 0x2cU, 0x30U,
-                                         0x3cU, 0x2cU, 0x2cU, 0x30U, 0x3cU, 0x3cU, 0x30U, 0x30U, 0x2cU, 0x2cU, 0x2cU,
-                                         0x2cU, 0x2cU, 0x3cU, 0x30U, 0x30U, 0x2cU, 0x2cU, 0x2cU, 0x2cU, 0x2cU };
+  const uint16_t ackTimes[rateCount] = {
+    0x13aU,
+    0x102U,
+    0xdfU,
+    0xd5U,
+    0x13aU,
+    0xa2U,
+    0x7fU,
+    0x75U,
+    0x2cU,
+    0x2cU,
+    0x30U,
+    0x3cU,
+    0x2cU,
+    0x2cU,
+    0x30U,
+    0x3cU,
+    0x3cU,
+    0x30U,
+    0x30U,
+    0x2cU,
+    0x2cU,
+    0x2cU,
+    0x2cU,
+    0x2cU,
+    0x3cU,
+    0x30U,
+    0x30U,
+    0x2cU,
+    0x2cU,
+    0x2cU,
+    0x2cU,
+    0x2cU,
+  };
 
   RateEntry rates[rateCount];
 

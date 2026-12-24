@@ -37,7 +37,6 @@ void ets_set_idle_cb(void (*callback)(void* argument), void* argument);
 int ets_memcmp(const void* left, const void* right, size_t length);
 void ets_bzero(void* pointer, size_t length);
 void* pvPortZalloc(size_t size, const char* file, int line);
-void vPortFree(void* pointer, const char* file, int line);
 uint32_t gpio_input_get();
 void reset_noise_timer(uint16_t interval);
 void periodic_cal_top(int a);
@@ -112,7 +111,9 @@ uint32_t pm_get_idle_wait_time();
 
 int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 
-// The power save state. The SDK's layout, as pm_rtc_clock_cali keeps its calibration at 4.
+// The power save state. The SDK's layout, as pm_rtc_clock_cali keeps its calibration at 4. No
+// member initialisers: it lives in .bss, zeroed before any code runs.
+// cppcheck-suppress-begin uninitMemberVarNoCtor
 struct Pmc {
   uint32_t reserved;
   uint32_t period;
@@ -181,6 +182,7 @@ struct Pmc {
   uint8_t sleepNullTries;
   uint8_t wakeNullTries;
 };
+// cppcheck-suppress-end uninitMemberVarNoCtor
 
 static_assert(offsetof(Pmc, flags) == 48U && offsetof(Pmc, interface) == 66U && offsetof(Pmc, aid) == 74U, "the SDK's pmc layout");
 static_assert(offsetof(Pmc, beaconTimer) == 84U && offsetof(Pmc, modemTimer) == 204U && offsetof(Pmc, sleepResult) == 224U, "the SDK's pmc layout");
@@ -195,24 +197,27 @@ namespace {
 
   enum : uint8_t { typeNone = 0U,
                    typeLight = 1U,
-                   typeModem = 2U };
+                   typeModem = 2U,
+  };
 
   // The state in flags: idle, the sleep null frame out, the idle callback armed, the RF closed,
   // waiting for the beacon, woken, the wake null frame out and awake.
-  enum : uint32_t { stateIdle = 0U,
-                    stateSleepNull = 1U,
-                    stateArmed = 2U,
-                    stateAsleep = 3U,
-                    stateBeacon = 4U,
-                    stateWoken = 5U,
-                    stateWakeNull = 6U,
-                    stateAwake = 7U };
+  enum : uint8_t { stateIdle = 0U,
+                   stateSleepNull = 1U,
+                   stateArmed = 2U,
+                   stateAsleep = 3U,
+                   stateBeacon = 4U,
+                   stateWoken = 5U,
+                   stateWakeNull = 6U,
+                   stateAwake = 7U,
+  };
 
   // The wake causes woke() takes: the RF opened again, a GPIO, the modem sleep timer and the RTC.
-  enum : uint32_t { causeRf = 2U,
-                    causeGpio = 4U,
-                    causeTimer = 8U,
-                    causeRtc = 16U };
+  enum : uint8_t { causeRf = 2U,
+                   causeGpio = 4U,
+                   causeTimer = 8U,
+                   causeRtc = 16U,
+  };
 
   // Sleeps follow the beacons; three wake options for pm_wakeup_opt; GPIO wakeup is enabled.
   constexpr uint32_t flagBeacons = 1U << 0U;
@@ -414,7 +419,7 @@ namespace {
     }
     setWakeOptions(ticks - spent - 300U);
     if(state() != stateArmed && (pmc.flags & flagBeacons) != 0U) { halt(288U); }
-    pmc.flags = ((pmc.flags & ~stateMask) | (stateAsleep << stateShift)) & ~flagsReserved;
+    pmc.flags = ((pmc.flags & ~stateMask) | (static_cast<uint32_t>(stateAsleep) << stateShift)) & ~flagsReserved;
     pmc.rtcAtSleep = reg(rtcCounter);
     pmc.clockAtSleep = reg(macClock);
     pmc.frc2AtSleep = reg(frc2Count);
@@ -457,7 +462,7 @@ namespace {
       if(report) { sdkPrintf(wakeupText, state(), cause); }
       if(state() != stateAsleep) { halt(line); }
     }
-    pmc.flags = (pmc.flags & ~stateMask) | ((pmc.flags & flagOpen) != 0U ? stateWoken << stateShift : 0U);
+    pmc.flags = (pmc.flags & ~stateMask) | ((pmc.flags & flagOpen) != 0U ? static_cast<uint32_t>(stateWoken) << stateShift : 0U);
     pmc.flags = (pmc.flags & ~(0xffU << causeShift)) | (cause << causeShift);
   }
 
@@ -592,6 +597,41 @@ namespace {
     return sleepMode;
   }
 
+  // Back from a light sleep: the clocks moved on by the time slept, unless the sleep was cut
+  // short, and the wake handled.
+  void lightSleepEnded() {
+    if(pmc.sleepResult == 0U) {
+      const uint32_t slept = pm_rtc2usec(reg(rtcCounter) - pmc.rtcAtSleep, pmc.period);
+      const uint32_t advance = slept + pmc.clockAtSleep - reg(macClock);
+      advanceClocks(advance);
+      reg(frc2Load) = pmc.frc2AtSleep + frc2Ticks(advance);
+    }
+    wokeFromLightSleep(lightSleepCause());
+    if(pmc.lightSleepWoken != nullptr) { pmc.lightSleepWoken(); }
+  }
+
+  // Sleeps light or modem, as the type and the application allow; waits for the beacon instead
+  // when the sleep cannot start.
+  void sleepFor(uint32_t microseconds) {
+    if(pmc.type == typeLight) {
+      chooseMode(microseconds);
+    } else {
+      sleepMode = typeModem;
+    }
+    if(pmc.stopLightSleep != nullptr && pmc.stopLightSleep() == 1) { sleepMode = typeModem; }
+    uint32_t failed = 0U;
+    if(sleepMode == typeLight) {
+      failed = lightSleep(microseconds);
+    } else if(sleepMode == typeModem) {
+      failed = modemSleep(microseconds);
+    }
+    if(failed != 0U) {
+      awaitBeacon();
+    } else if(sleepMode == typeLight) {
+      lightSleepEnded();
+    }
+  }
+
   // Idle callback: sleeps until the next DTIM, or for a second, once nothing is to be sent.
   void idle(void* /*argument*/) {
     ets_intr_unlock();
@@ -608,30 +648,7 @@ namespace {
       if(!sleep) {
         awaitBeacon();
       } else {
-        if(pmc.type == typeLight) {
-          chooseMode(microseconds);
-        } else {
-          sleepMode = typeModem;
-        }
-        if(pmc.stopLightSleep != nullptr && pmc.stopLightSleep() == 1) { sleepMode = typeModem; }
-        uint32_t failed = 0U;
-        if(sleepMode == typeLight) {
-          failed = lightSleep(microseconds);
-        } else if(sleepMode == typeModem) {
-          failed = modemSleep(microseconds);
-        }
-        if(failed != 0U) {
-          awaitBeacon();
-        } else if(sleepMode == typeLight) {
-          if(pmc.sleepResult == 0U) {
-            const uint32_t slept = pm_rtc2usec(reg(rtcCounter) - pmc.rtcAtSleep, pmc.period);
-            const uint32_t advance = slept + pmc.clockAtSleep - reg(macClock);
-            advanceClocks(advance);
-            reg(frc2Load) = pmc.frc2AtSleep + frc2Ticks(advance);
-          }
-          wokeFromLightSleep(lightSleepCause());
-          if(pmc.lightSleepWoken != nullptr) { pmc.lightSleepWoken(); }
-        }
+        sleepFor(microseconds);
       }
       ets_set_idle_cb(nullptr, nullptr);
     }
@@ -660,7 +677,7 @@ namespace {
 
   // Transmit callback of the sleep null frame: acknowledged, sleep; lost, send it again while the
   // DTIM is far enough.
-  void sleepNullSent(EsfBuf* buffer) {
+  void sleepNullSent(EsfBuf* buffer) {  // cppcheck-suppress constParameterCallback ; the transmit callback type's
     ets_timer_disarm(&pmc.nullTimer);
     if(state() == stateIdle) { return; }
     pmc.sleepNullOut = 0U;
@@ -735,7 +752,7 @@ namespace {
   void beaconAwaited(uint32_t closing) {
     const uint16_t waits = static_cast<uint16_t>(pmc.waits + 1U);
     pmc.waits = waits;
-    if(waits != 0U) {
+    if(waits != 0U) {  // cppcheck-suppress knownConditionTrueFalse ; zero once the count wraps
       const uint32_t caught = static_cast<uint16_t>(pmc.beacons / waits);
       if(caught <= 10U) {
         if(pmc.wakeMargin <= 3900U) { pmc.wakeMargin += 100U; }
@@ -813,7 +830,7 @@ namespace {
   }
 
   // The power save task: 0 sleep once idle, 1 stop sleeping, 2 restart the idle sleep timer.
-  void task(ETSEvent* event) {
+  void task(ETSEvent* event) {  // cppcheck-suppress constParameterCallback ; the task type's
     const uint32_t signal = event->sig;
     if(signal == 0U) {
       pmc.posted[signal]--;
@@ -833,6 +850,120 @@ namespace {
       pmc.posted[signal]--;
       ets_intr_unlock();
       pm_reset_idle_sleep();
+    }
+  }
+
+  // The beacon's TIM element, nullptr without one; false when an element runs past the end.
+  bool findTim(const uint8_t* body, const uint8_t* end, const uint8_t*& tim) {
+    tim = nullptr;
+    for(const uint8_t* element = body + 12; end - element >= 2; element += element[1] + 2) {
+      if(end - element < element[1] + 2) { return false; }
+      if(element[0] == timElement) { tim = element; }
+    }
+    return true;
+  }
+
+  // Whether the TIM announces group frames or frames for the station's AID; the latter is noted
+  // when it comes between arming the idle callback and the wake null frame.
+  bool timBuffered(const uint8_t* tim) {
+    const uint32_t aid = pmc.aid & 0x3fffU;
+    const uint32_t first = tim[4] & 0xfeU;
+    const uint32_t last = (tim[1] + first - 4U) & 0xffU;
+    const uint8_t multicast = tim[4] & 1U;
+    uint8_t unicast = 1U;
+    if(aid != 0U) {
+      const uint32_t byte = (aid >> 3U) & 0x7ffU;
+      if(byte < first || last < byte || ((static_cast<uint32_t>(tim[5 + byte - first]) >> (aid & 7U)) & 1U) == 0U) { unicast = 0U; }
+    }
+    pmc.multicast = multicast;
+    pmc.unicast = unicast;
+    if(unicast != 0U && state() >= stateArmed && state() < stateWakeNull) { pmc.unicastSeen = 1U; }
+    return multicast != 0U || unicast != 0U;
+  }
+
+  // Counts beacons in runs of up to 15 (fewer for a short DTIM period). At a run's end, unicast
+  // traffic in two runs in a row sets the idle wait to 1300, else an idle check in the run sets
+  // it to pm_get_idle_wait_time().
+  void countBeaconRuns(uint8_t dtimPeriod) {
+    const uint8_t limit = dtimPeriod < 4U && dtimPeriod != 0U ? static_cast<uint8_t>(15 / dtimPeriod) : 15U;
+    const uint8_t run = static_cast<uint8_t>(pmc.beaconRun + 1U);
+    if(run < limit) {
+      pmc.beaconRun = run;
+    } else {
+      pmc.beaconRun = 0U;
+      if(pmc.unicastSeen != 0U) {
+        const uint8_t unicastRun = static_cast<uint8_t>(pmc.unicastRun + 1U);
+        if(unicastRun < 2U) {
+          pmc.unicastRun = unicastRun;
+        } else {
+          pmc.unicastRun = 0U;
+          sleep_start_wait_time = 1300U;
+        }
+      } else {
+        pmc.unicastRun = 0U;
+        pmc.waitRun = 0U;
+        if(pmc.idleChecked != 0U) { sleep_start_wait_time = static_cast<uint16_t>(pm_get_idle_wait_time()); }
+      }
+      pmc.unicastSeen = 0U;
+      pmc.idleChecked = 0U;
+    }
+  }
+
+  // Counts the beacons in a row without anything buffered, starting over past 16 DTIM periods.
+  void countQuietBeacons(bool buffered, uint8_t dtimPeriod) {
+    if(buffered) {
+      pmc.quietBeacons = 0U;
+    } else {
+      uint8_t quiet = pmc.quietBeacons;
+      if(static_cast<int16_t>(quiet * dtimPeriod) >= 16) {
+        quiet = 0U;
+        pmc.quietBeacons = 0U;
+      }
+      pmc.quietBeacons = static_cast<uint8_t>(quiet + 1U);
+    }
+  }
+
+  // Woken by the timer or a GPIO: stays awake for buffered frames, else sleeps again.
+  void beaconWhileWoken(bool buffered) {
+    if(buffered) {
+      ets_timer_disarm(&pmc.wakingTimer);
+      if((pmc.flags & flagPowerSave) != 0U) { sendWakeNull(); }
+    } else if(lastCause() == causeTimer || lastCause() == causeGpio) {
+      armIdle();
+    }
+  }
+
+  // What a beacon does in each state: wake up for buffered frames, else go on to sleep.
+  void actOnBeacon(bool buffered) {
+    switch(state()) {
+      case stateIdle:
+      case stateAsleep:
+        if(buffered) { pm_post(1); }
+        break;
+      case stateSleepNull:
+        if(buffered && ((pmc.flags & flagPowerSave) != 0U || pmc.sleepNullOut != 0U)) { sendWakeNull(); }
+        break;
+      case stateArmed:
+        if(buffered) {
+          ets_set_idle_cb(nullptr, nullptr);
+          if((pmc.flags & flagPowerSave) != 0U) { sendWakeNull(); }
+        }
+        break;
+      case stateBeacon:
+        if(buffered) {
+          sendWakeNull();
+        } else if((pmc.flags & flagPowerSave) != 0U) {
+          armIdle();
+        } else {
+          sendSleepNull();
+        }
+        break;
+      case stateWoken: beaconWhileWoken(buffered); break;
+      case stateAwake:
+        if(!buffered && pm_scan_unlocked() != 0U) { pp_try_enable_idle_timer(); }
+        break;
+      default:
+        break;
     }
   }
 
@@ -989,6 +1120,7 @@ void pm_open(int32_t interface) {
 
 // A beacon of the access point: the beacon timing taken from it, and from its TIM whether frames
 // wait for the station, which decides whether to sleep or stay awake.
+// cppcheck-suppress constParameterPointer ; the SDK's prototype
 void pm_onBcnRx(EsfBuf* buffer, const uint8_t* body, const uint8_t* end) {
   if(end - body < 12) { return; }
   uint16_t beaconInterval = 0U;
@@ -996,10 +1128,7 @@ void pm_onBcnRx(EsfBuf* buffer, const uint8_t* body, const uint8_t* end) {
   pmc.interval = static_cast<uint32_t>(beaconInterval) << 10U;
   if(pmc.interval == 0U) { halt(982U); }
   const uint8_t* tim = nullptr;
-  for(const uint8_t* element = body + 12; end - element >= 2; element += element[1] + 2) {
-    if(end - element < element[1] + 2) { return; }
-    if(element[0] == timElement) { tim = element; }
-  }
+  if(!findTim(body, end, tim)) { return; }
   if(tim == nullptr) {
     sdkPrintf(noTimText);
     return;
@@ -1017,102 +1146,14 @@ void pm_onBcnRx(EsfBuf* buffer, const uint8_t* body, const uint8_t* end) {
   pmc.nextDtim = dtimSpan + lastTbtt;
   pmc.nextTbtt = lastTbtt + interval;
 
-  const uint32_t aid = pmc.aid & 0x3fffU;
   if(seenBeacon() == 0U) { pmc.dtimPeriod = tim[3]; }
   setSeenBeacon(1U);
-  const uint32_t first = tim[4] & 0xfeU;
-  const uint32_t last = (tim[1] + first - 4U) & 0xffU;
-  const uint8_t multicast = tim[4] & 1U;
-  uint8_t unicast = 1U;
-  if(aid != 0U) {
-    const uint32_t byte = (aid >> 3U) & 0x7ffU;
-    if(byte < first || last < byte || ((tim[5 + byte - first] >> (aid & 7U)) & 1U) == 0U) { unicast = 0U; }
-  }
-  pmc.multicast = multicast;
-  pmc.unicast = unicast;
-  const bool buffered = multicast != 0U || unicast != 0U;
-  if(unicast != 0U && state() >= stateArmed && state() < stateWakeNull) { pmc.unicastSeen = 1U; }
+  const bool buffered = timBuffered(tim);
 
-  const uint8_t dtimPeriod = tim[3];
-  const uint8_t limit = dtimPeriod < 4U && dtimPeriod != 0U ? static_cast<uint8_t>(15 / dtimPeriod) : 15U;
-  const uint8_t run = static_cast<uint8_t>(pmc.beaconRun + 1U);
-  if(run < limit) {
-    pmc.beaconRun = run;
-  } else {
-    pmc.beaconRun = 0U;
-    if(pmc.unicastSeen != 0U) {
-      const uint8_t unicastRun = static_cast<uint8_t>(pmc.unicastRun + 1U);
-      if(unicastRun < 2U) {
-        pmc.unicastRun = unicastRun;
-      } else {
-        pmc.unicastRun = 0U;
-        sleep_start_wait_time = 1300U;
-      }
-    } else {
-      pmc.unicastRun = 0U;
-      if(pmc.idleChecked != 0U) {
-        const uint8_t waitRun = static_cast<uint8_t>(pmc.waitRun + 1U);
-        if(waitRun == 0U) {
-          pmc.waitRun = waitRun;
-        } else {
-          pmc.waitRun = 0U;
-          sleep_start_wait_time = static_cast<uint16_t>(pm_get_idle_wait_time());
-        }
-      } else {
-        pmc.waitRun = 0U;
-      }
-    }
-    pmc.unicastSeen = 0U;
-    pmc.idleChecked = 0U;
-  }
-  if(buffered) {
-    pmc.quietBeacons = 0U;
-  } else {
-    uint8_t quiet = pmc.quietBeacons;
-    if(static_cast<int16_t>(quiet * tim[3]) >= 16) {
-      quiet = 0U;
-      pmc.quietBeacons = 0U;
-    }
-    pmc.quietBeacons = static_cast<uint8_t>(quiet + 1U);
-  }
+  countBeaconRuns(tim[3]);
+  countQuietBeacons(buffered, tim[3]);
 
-  switch(state()) {
-    case stateIdle:
-    case stateAsleep:
-      if(buffered) { pm_post(1); }
-      break;
-    case stateSleepNull:
-      if(buffered && ((pmc.flags & flagPowerSave) != 0U || pmc.sleepNullOut != 0U)) { sendWakeNull(); }
-      break;
-    case stateArmed:
-      if(buffered) {
-        ets_set_idle_cb(nullptr, nullptr);
-        if((pmc.flags & flagPowerSave) != 0U) { sendWakeNull(); }
-      }
-      break;
-    case stateBeacon:
-      if(buffered) {
-        sendWakeNull();
-      } else if((pmc.flags & flagPowerSave) != 0U) {
-        armIdle();
-      } else {
-        sendSleepNull();
-      }
-      break;
-    case stateWoken:
-      if(buffered) {
-        ets_timer_disarm(&pmc.wakingTimer);
-        if((pmc.flags & flagPowerSave) != 0U) { sendWakeNull(); }
-      } else if(lastCause() == causeTimer || lastCause() == causeGpio) {
-        armIdle();
-      }
-      break;
-    case stateAwake:
-      if(!buffered && pm_scan_unlocked() != 0U) { pp_try_enable_idle_timer(); }
-      break;
-    default:
-      break;
-  }
+  actOnBeacon(buffered);
 }
 
 void StopLightSleepSetFunc(int (*callback)()) { pmc.stopLightSleep = callback; }
@@ -1121,7 +1162,7 @@ void LightSleepWakedCbSetFunc(void (*callback)()) { pmc.lightSleepWoken = callba
 
 void pm_incr_active_cnt() {
   const uint32_t count = pmc.activeCount + 1U;
-  pmc.activeCount = count != 0U ? count : count + 1U;
+  pmc.activeCount = count != 0U ? count : count + 1U;  // cppcheck-suppress knownConditionTrueFalse ; zero once the count wraps
 }
 
 void pm_disable_active_timer() { ets_timer_disarm(&pmc.activeTimer); }
@@ -1216,9 +1257,9 @@ void pm_send_nullfunc(uint32_t sleeping, uint32_t watched) {
   if(watched != 0U) {
     if(sleeping != 0U) {
       frame[1] |= fcPowerManagement;
-      control->callbacks = 1U << sleepNullCallback;
+      control->callbacks = 1U << static_cast<uint32_t>(sleepNullCallback);
     } else {
-      control->callbacks = 1U << wakeNullCallback;
+      control->callbacks = 1U << static_cast<uint32_t>(wakeNullCallback);
     }
     rearm(&pmc.nullTimer, nullTimeoutMs);
   }
@@ -1285,7 +1326,7 @@ uint32_t pm_get_idle_wait_time() {
   if(trc == nullptr) { return 240U; }
   const int8_t rssi = trc->txRssiAvg;
   if(rssi > 26) { return 80U; }
-  if(rssi > 16 && static_cast<uint8_t>(rssi) != 127U) { return 160U; }
+  if(rssi > 16) { return 160U; }
   return 240U;
 }
 

@@ -166,12 +166,14 @@ namespace {
                    stateRetry = 3U,
                    stateRetried = 4U,
                    stateSucceeded = 5U,
-                   stateDiscard = 6U };
+                   stateDiscard = 6U,
+  };
 
   enum : uint8_t { statusAcked = 1U,
                    statusShortLimit = 2U,
                    statusLongLimit = 3U,
-                   statusDiscarded = 4U };
+                   statusDiscarded = 4U,
+  };
 
   // The MAC's registers: the queue control, the transmit timeouts, the waiting queue's frame and
   // each access category's, 24 bytes apart and downwards from category 0.
@@ -250,7 +252,9 @@ namespace {
   inline __attribute__((always_inline)) uint32_t ackFrameOf(const EsfBuf* buffer) { return (controlOf(buffer)->flags & frameBlockAck) != 0U ? blockAckFrame : ackFrame; }
 
   // The duration field of the frame's header.
-  inline __attribute__((always_inline)) uint16_t& durationOf(uint8_t* header) { return *reinterpret_cast<uint16_t*>(header + 2U); }
+  inline __attribute__((always_inline)) uint16_t durationOf(const uint8_t* header) { return *reinterpret_cast<const uint16_t*>(header + 2U); }
+
+  inline __attribute__((always_inline)) void setDuration(uint8_t* header, uint32_t duration) { *reinterpret_cast<uint16_t*>(header + 2U) = static_cast<uint16_t>(duration); }
 
   inline __attribute__((always_inline)) Ac* acAt(uint32_t index) { return &acsOf[index]; }
 
@@ -259,10 +263,10 @@ namespace {
     while(true) {}
   }
 
-  void IRAM_ATTR lmacSetTxFrame(Ac* ac, uint32_t waiting);
-  void IRAM_ATTR lmacEndFrameExchangeSequence(Ac* ac, uint32_t retry);
-  uint32_t IRAM_ATTR lmacRetryTxFrame(Ac* ac, uint32_t waiting);
-  void IRAM_ATTR lmacTxDone(EsfBuf* buffer, uint32_t post);
+  void lmacSetTxFrame(Ac* ac, uint32_t waiting);
+  void lmacEndFrameExchangeSequence(Ac* ac, uint32_t retry);
+  uint32_t lmacRetryTxFrame(Ac* ac, uint32_t waiting);
+  void lmacTxDone(EsfBuf* buffer, uint32_t post);
 
   void IRAM_ATTR lmacSetWaitQueue(Ac* ac, uint32_t frame) {
     if(waitFrame == nullptr) { halt(237U); }
@@ -289,29 +293,29 @@ namespace {
   // the next fragment's airtime, or the frame's own NAV.
   uint32_t IRAM_ATTR setDuration(Ac* ac, EsfBuf* buffer, bool& opensExchange) {
     uint8_t* header = buffer->data;
-    TxControl* control = controlOf(buffer);
+    const TxControl* const control = controlOf(buffer);
     const uint32_t flags = control->flags;
     const uint32_t nav = navOf(control);
     opensExchange = true;
     if((flags & frameOwnRate) != 0U) {
-      durationOf(header) = static_cast<uint16_t>(nav);
+      setDuration(header, nav);
     } else if(ac->txopActive != 0U || ac->txopStarting != 0U) {
       ac->txopLeft = static_cast<int16_t>(ac->txopLeft - ac->txopNav);
       ac->txopNav = static_cast<int16_t>(control->airtime + navOf(controlOf(our_tx_eb)) - nav);
       const int32_t left = static_cast<int32_t>(ac->txopLeft) - ac->txopNav;
       if(static_cast<int32_t>(static_cast<int16_t>(nav)) < left) {
-        durationOf(header) = static_cast<uint16_t>(left);
+        setDuration(header, left);
       } else {
-        durationOf(header) = static_cast<uint16_t>(nav);
+        setDuration(header, nav);
         ac->txopRoom = 0U;
       }
       opensExchange = false;
     } else if(ac->txopLimit != 0U) {
-      durationOf(header) = static_cast<uint16_t>(nav);
+      setDuration(header, nav);
       uint32_t txop = nav;
       if((flags & (frameGroup | frameNoAck)) == 0U) {
         txop = ppCalTxop(tidOf(flags), nav, ac->txopLimit);
-        durationOf(header) = static_cast<uint16_t>(txop);
+        setDuration(header, txop);
       }
       if(nav < txop) {
         ac->txopNav = 0;
@@ -322,10 +326,10 @@ namespace {
       }
     } else if((flags & frameFragment) != 0U && (flags & frameLastFragment) == 0U) {
       const EsfBuf* next = ppGetTxQFirstAvail_Locked(tidOf(flags));
-      durationOf(header) = static_cast<uint16_t>(nav);
-      if(next != nullptr) { durationOf(header) = static_cast<uint16_t>(controlOf(next)->airtime + nav); }
+      setDuration(header, nav);
+      if(next != nullptr) { setDuration(header, controlOf(next)->airtime + nav); }
     } else if(control->rate >= firstHtRate) {
-      durationOf(header) = static_cast<uint16_t>(nav);
+      setDuration(header, nav);
     }
     return flags;
   }
@@ -345,13 +349,13 @@ namespace {
   inline __attribute__((always_inline)) uint32_t htWord(const TxControl* control, uint32_t length) {
     const uint32_t streams = control->rate >= firstDualStreamRate ? 0x87U : 7U;
     const uint32_t ownRate = (control->flags & frameOwnRate) != 0U ? 8U : 0U;
-    return ((control->rate - firstHtRate) & 7U) | (length << 8U) | ((streams | ownRate) << 24U);
+    return ((static_cast<uint32_t>(control->rate) - firstHtRate) & 7U) | (length << 8U) | ((streams | ownRate) << 24U);
   }
 
   // Hands the frame of the access category, or the waiting frame, to the MAC's registers.
   void IRAM_ATTR lmacSetTxFrame(Ac* ac, uint32_t waiting) {
     EsfBuf* buffer = waiting != 0U ? waitFrame : ac->frame;
-    TxControl* control = controlOf(buffer);
+    const TxControl* const control = controlOf(buffer);
     const uint32_t length = lengthOf(buffer) & 0xffffU;
     const bool fragmentsFollow = moreFragments(control->flags);
     if(ac->state != stateIdle && ac->state != stateRetry && ac->state != stateSending) { halt(277U); }
@@ -454,9 +458,9 @@ namespace {
     discardOrRecord(ac, buffer, 1U);
   }
 
-  void IRAM_ATTR lmacTryTxopEnd(Ac* ac, uint32_t active) {
+  void IRAM_ATTR lmacTryTxopEnd(Ac* ac, uint32_t txopActive) {
     if(ac->txopStarting != 0U) {
-      ac->txopActive = static_cast<uint8_t>(active);
+      ac->txopActive = static_cast<uint8_t>(txopActive);
       ac->txopStarting = 0U;
     }
   }
@@ -520,7 +524,7 @@ namespace {
       return 1U;
     }
     lmacTryTxopEnd(ac, 0U);
-    if(ac->txopActive != 0U) { ac->txopActive = 0U; }
+    ac->txopActive = 0U;
     ac->endReason = 10U;
     return 0U;
   }
@@ -550,7 +554,7 @@ namespace {
     }
     if((controlOf(our_tx_eb)->flags & frameBlockAck) == 0U) {
       lmacTryTxopEnd(ac, 0U);
-      if(ac->txopActive != 0U) { ac->txopActive = 0U; }
+      ac->txopActive = 0U;
       ac->endReason = 3U;
       lmacRecycleMPDU(ac, our_tx_eb, 1U);
       return 0U;
@@ -594,7 +598,7 @@ namespace {
     if((control->flags & frameOwnRate) != 0U && tries >= 1U && (lengthOf(our_tx_eb) > lmacConfMib.rtsThreshold || tries >= 3U)) { return 0U; }
     ac->frame = our_tx_eb;
     ac->state = stateRetry;
-    if(ac->txopActive != 0U) { ac->txopActive = 0U; }
+    ac->txopActive = 0U;
     const uint32_t keep = lmacRetryTxFrame(ac, 0U);
     ac->endReason = 7U;
     return keep;
@@ -718,7 +722,7 @@ namespace {
     if((control->flags & frameDisabled) != 0U) {
       ac->frame = nullptr;
       ac->state = stateIdle;
-      if(buffer != nullptr) { lmacDiscardAgedMSDU(ac, buffer, 1U); }
+      lmacDiscardAgedMSDU(ac, buffer, 1U);
       return 0U;
     }
     if(ac->txopActive == 0U) {

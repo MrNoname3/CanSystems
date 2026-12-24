@@ -36,7 +36,6 @@ IfCtrl if_ctrl[2];
 extern uint8_t g_ic[];
 
 uint8_t bit_popcount(uint32_t value);
-void* ets_memcpy(void* destination, const void* source, size_t length);
 int32_t rc_only_sta_trc();
 Trc* rc_enable_trc(uint32_t interface, const uint8_t* node, uint32_t index, uint32_t aid);
 void rc_disable_trc(uint32_t interface, const uint8_t* node, uint32_t index);
@@ -90,14 +89,17 @@ namespace {
   constexpr uint32_t gBssStateB = 0x580U;
   constexpr uint32_t powerSaveDelayMs = 10000U;
 
-  enum : uint32_t { removeVif = 0U,
-                    addVif = 1U,
-                    changeVif = 2U };
-  enum : uint32_t { stateConnected = 1U,
-                    stateBeacon = 2U };
-  enum : uint32_t { policyNone = 0U,
-                    policyBroadcast = 1U,
-                    policyBssid = 2U };
+  enum : uint8_t { removeVif = 0U,
+                   addVif = 1U,
+                   changeVif = 2U,
+  };
+  enum : uint8_t { stateConnected = 1U,
+                   stateBeacon = 2U,
+  };
+  enum : uint8_t { policyNone = 0U,
+                   policyBroadcast = 1U,
+                   policyBssid = 2U,
+  };
 
   alignas(4) const char delText[] PROGMEM = "del if%d\n";
   alignas(4) const char chgText[] PROGMEM = "chg if%d\n";

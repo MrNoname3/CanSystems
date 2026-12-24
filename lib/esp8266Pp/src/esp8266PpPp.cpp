@@ -129,7 +129,6 @@ ETSTimer DefFreqCalTimer;
 uint16_t PktNumInOneChk;
 
 int ets_memcmp(const void* left, const void* right, size_t length);
-void vPortFree(void* pointer, const char* file, int line);
 void Wait_SPI_Idle(void* chip);
 void Cache_Read_Enable_New();
 void system_restart_local();
@@ -287,7 +286,8 @@ namespace {
   // Where a frame goes from admission: sent, waiting for its interface, held for the DTIM.
   enum Admission : uint8_t { admitQueue = 0U,
                              admitWait = 1U,
-                             admitHold = 2U };
+                             admitHold = 2U,
+  };
 
   constexpr uint32_t wdtFeed = 0x60000914U;
   constexpr uint32_t rtcResetReason = 0x60000730U;
@@ -421,7 +421,7 @@ namespace {
   // Grows a frame by its cipher's overhead and sets up the descriptors for the MAC's cipher;
   // 1 when the frame cannot be ciphered.
   uint32_t prepareCipher(EsfBuf* buffer) {
-    TxControl* const control = controlOf(buffer);
+    const TxControl* const control = controlOf(buffer);
     const uint32_t overhead = overheadOf(control);
     buffer->length = static_cast<uint16_t>(buffer->length + overhead);
     addDescriptorLength(buffer->last, overhead);
@@ -435,10 +435,9 @@ namespace {
     if((control->cipher & 0xfU) != 3U && (control->cipher & 0xfU) != 0U) { halt(3311U); }
     uint32_t* const words = reinterpret_cast<uint32_t*>(buffer->first->buffer);
     uint32_t word = (words[0] & 0xfffff000U) | ((buffer->length + 0xfffcU) & 0xfffU);
-    words[0] = word;
     const uint32_t length = word & 0xfffU;
     const uint32_t room = reinterpret_cast<const uint8_t*>(trc)[116];
-    const uint32_t padding = room >= length + 4U ? static_cast<uint32_t>(static_cast<int32_t>(room - length) >> 2) : 0U;
+    const uint32_t padding = room >= length + 4U ? ((room - length) >> 2U) : 0U;
     word = (word & 0xfff80fffU) | ((padding & 0x7fU) << 12U);
     words[0] = word & 0xffcfffffU;
     return 0U;
@@ -453,11 +452,11 @@ namespace {
     control->info = (control->info & 0xfffffff0U) | 7U;
   }
 
-  uint32_t IRAM_ATTR searchTxQueue(uint32_t interface, uint32_t node, uint32_t tid, uint32_t ac);
+  uint32_t searchTxQueue(uint32_t interface, uint32_t node, uint32_t tid, uint32_t ac);
 
   // Picks where a frame goes: a queue when its interface may send, the wait queue of its
   // interface otherwise, or held for the DTIM when it is a group frame of the soft AP.
-  uint32_t admit(EsfBuf* buffer) {
+  uint32_t admit(const EsfBuf* buffer) {
     const uint8_t* const frame = buffer->data;
     ppProcessWaitQ();
     const uint32_t type = frame[0] & 0xcU;
@@ -540,46 +539,60 @@ namespace {
     return 1U;
   }
 
+  void runTxCallbacks(EsfBuf* buffer) {
+    for(uint32_t pending = controlOf(buffer)->callbacks; pending != 0U; pending &= pending - 1U) {
+      const uint32_t id = static_cast<uint32_t>(lowestBit(pending));
+      if(((txq->callbackMask >> id) & 1U) != 0U) { txq->callbacks[id](buffer); }
+    }
+  }
+
+  // Counts the tries of frames under power control; past a limit the transmit power is adjusted,
+  // which may rewrite the frame's control block, so it is read again.
+  const TxControl* countTxPower(const EsfBuf* buffer) {
+    const TxControl* control = controlOf(buffer);
+    if((control->flags & flagNoPowerControl) != 0U) { return control; }
+    const uint8_t frames = static_cast<uint8_t>(txPowerFrames + ((control->info & 0xffU) >> 4U));
+    const uint32_t limit = g_ic[0x180 + 94] == 2U ? 1U : 5U;
+    if(frames < limit) {
+      txPowerFrames = frames;
+      return control;
+    }
+    txPowerFrames = 0U;
+    tx_pwctrl_background(1, 0);
+    return controlOf(buffer);
+  }
+
+  // The recycle type a done frame goes back as, its pbuf freed first; a frame without a recycle
+  // flag goes back as the type of the frame before it. False for a frame its owner keeps.
+  bool releaseFrame(EsfBuf* buffer, uint32_t& flags, uint32_t& recycleType) {
+    if((flags & flagPbuf) != 0U) {
+      uint8_t* const pbuf = static_cast<uint8_t*>(buffer->pbuf);
+      if(pbuf[12] == 0U) { *reinterpret_cast<uint32_t*>(pbuf + 16) = 0U; }
+      pbuf_free(pbuf);
+      recycleType = 1U;
+      flags = controlOf(buffer)->flags;
+    } else if((flags & flagRecycle4) != 0U) {
+      recycleType = 4U;
+    } else if((flags & flagRecycle6) != 0U) {
+      recycleType = 6U;
+    } else if((flags & flagRecycle5) != 0U) {
+      recycleType = 5U;
+    } else if((flags & flagKept) != 0U) {
+      return false;
+    }
+    return true;
+  }
+
   // Hands the frames lmac is done with to their callbacks and back to their owners.
   void txDone() {
     bool active = false;
     uint32_t recycleType = 0U;
     while(EsfBuf* const buffer = popLocked(txq->done)) {
-      for(uint32_t pending = controlOf(buffer)->callbacks; pending != 0U; pending &= pending - 1U) {
-        const uint32_t id = static_cast<uint32_t>(lowestBit(pending));
-        if(((txq->callbackMask >> id) & 1U) != 0U) { txq->callbacks[id](buffer); }
-      }
-      TxControl* control = controlOf(buffer);
+      runTxCallbacks(buffer);
+      const TxControl* const control = countTxPower(buffer);
       uint32_t flags = control->flags;
-      if((flags & flagNoPowerControl) == 0U) {
-        const uint8_t frames = static_cast<uint8_t>(txPowerFrames + ((control->info & 0xffU) >> 4U));
-        const uint32_t limit = g_ic[0x180 + 94] == 2U ? 1U : 5U;
-        if(frames < limit) {
-          txPowerFrames = frames;
-        } else {
-          txPowerFrames = 0U;
-          tx_pwctrl_background(1, 0);
-          control = controlOf(buffer);
-          flags = control->flags;
-        }
-      }
       if((flags & flagData) != 0U && (flags & flagInterface) == 0U && control->status == 1U) { active = true; }
-      if((flags & flagPbuf) != 0U) {
-        uint8_t* const pbuf = static_cast<uint8_t*>(buffer->pbuf);
-        if(pbuf[12] == 0U) { *reinterpret_cast<uint32_t*>(pbuf + 16) = 0U; }
-        pbuf_free(pbuf);
-        recycleType = 1U;
-        flags = controlOf(buffer)->flags;
-      } else if((flags & flagRecycle4) != 0U) {
-        recycleType = 4U;
-      } else if((flags & flagRecycle6) != 0U) {
-        recycleType = 6U;
-      } else if((flags & flagRecycle5) != 0U) {
-        recycleType = 5U;
-      } else if((flags & flagKept) != 0U) {
-        continue;
-      }
-      // A frame without a recycle flag goes back as the type of the frame before it.
+      if(!releaseFrame(buffer, flags, recycleType)) { continue; }
       if((flags & flagBeacon) != 0U) {
         buffer->length = static_cast<uint16_t>(buffer->length - 4U);
         addDescriptorLength(buffer->last, 0x1000U - 4U);
@@ -604,6 +617,14 @@ namespace {
     return size;
   }
 
+  // Whether an SSID element names the station's SSID, in a frame from its BSSID when one is set.
+  bool ssidMatches(const uint8_t* frame, const uint8_t* element) {
+    if(g_ic[0x238 + 125] != 0U && ets_memcmp(g_ic + 0x238 + 126, frame + 16, 6U) != 0) { return false; }
+    const uint32_t length = element[1];
+    if(length != *reinterpret_cast<const uint32_t*>(g_ic + 0x218)) { return false; }
+    return ets_memcmp(g_ic + 0x21c, element + 2, length) == 0;
+  }
+
   // Matches a beacon or probe response's elements: kind 1 the current channel and not an
   // Espressif vendor element, kind 2 the station's SSID and BSSID. 1 on a match, 0 on a
   // mismatch, 2 when the body is too short.
@@ -613,24 +634,15 @@ namespace {
     if(end - element < 2) { return 0U; }
     uint32_t match = 0U;
     do {
-      uint32_t length = element[1];
+      const uint32_t length = element[1];
       if(end - element < static_cast<int32_t>(length + 2U)) { return 2U; }
       const uint8_t id = element[0];
-      if(id == 0U) {
-        if(kind == 2U) {
-          if(g_ic[0x238 + 125] != 0U && ets_memcmp(g_ic + 0x238 + 126, frame + 16, 6U) != 0) { return 0U; }
-          length = element[1];
-          if(length != *reinterpret_cast<const uint32_t*>(g_ic + 0x218)) { return 0U; }
-          if(ets_memcmp(g_ic + 0x21c, element + 2, length) != 0) { return 0U; }
-          length = element[1];
-          match = 1U;
-        }
-      } else if(id == 3U) {
-        if(kind == 1U) {
-          if(element[2] != chm_get_current_channel()[6]) { return 0U; }
-          length = element[1];
-          match = 1U;
-        }
+      if(id == 0U && kind == 2U) {
+        if(!ssidMatches(frame, element)) { return 0U; }
+        match = 1U;
+      } else if(id == 3U && kind == 1U) {
+        if(element[2] != chm_get_current_channel()[6]) { return 0U; }
+        match = 1U;
       } else if(id == 221U && kind == 1U) {
         if(length >= 3U) { return ets_memcmp(element + 2, espressifOui, 3U) != 0 ? 1U : 0U; }
         match = 1U;
@@ -656,10 +668,9 @@ namespace {
     return static_cast<int16_t>(low < 1 ? low : 0);
   }
 
-  // Calibrates the frequency offset from a beacon (subtype 128) or probe response (80); 1 when the
-  // frame was used up.
-  uint32_t calibrateFrequency(EsfBuf* buffer, const uint8_t* rxHeader, const uint8_t* frame, const uint8_t* body, const uint8_t* end, uint32_t subtype) {
-    const int16_t offset = buffer->freqOffset;
+  // Whether a beacon (subtype 128) or probe response (80) feeds the scan's offset average rather
+  // than the station's calibration: by the scan flags, and with a station interface by its state.
+  bool scanCalibrates(uint32_t subtype) {
     bool fromScan = false;
     if(subtype == 80U) {
       fromScan = ap_freq_force_to_scan != 0U;
@@ -673,6 +684,37 @@ namespace {
         fromScan = state != 1U && state != 5U && opmode != 1U;
       }
     }
+    return fromScan;
+  }
+
+  // Filters the averaged offset; a drift past 40 from the applied one moves it 40 that way, or,
+  // when forced, straight to the filtered value.
+  void filterFreqOffset(const uint8_t* channel) {
+    if(test_freq_val_first == 1U) {
+      TestStaFreqCalValFilter = avg_freqoffset_sta_freqcal;
+      test_freq_val_first = 0U;
+      return;
+    }
+    const int32_t filtered = TestStaFreqCalValFilter / 4 + (avg_freqoffset_sta_freqcal * 3) / 4;
+    const int16_t deviation = TestStaFreqCalValDev;
+    TestStaFreqCalValFilter = static_cast<int16_t>(filtered);
+    const int32_t drift = TestStaFreqCalValFilter - deviation;
+    const bool forced = test_freq_val_force_flag != 0U;
+    test_freq_val_force_flag = 0U;
+    if(forced) {
+      if(drift > 40 || drift < -40) { applyFreqOffset(channel, clampFreqOffset((TestStaFreqCalValFilter / 40) * 40), traceText); }
+    } else if(drift > 40) {
+      applyFreqOffset(channel, clampFreqOffset(static_cast<int16_t>(TestStaFreqCalValInput + 40)), traceText);
+    } else if(drift < -40) {
+      applyFreqOffset(channel, clampFreqOffset(static_cast<int16_t>(TestStaFreqCalValInput - 40)), traceText);
+    }
+  }
+
+  // Calibrates the frequency offset from a beacon (subtype 128) or probe response (80); 1 when the
+  // frame was used up.
+  uint32_t calibrateFrequency(const EsfBuf* buffer, const uint8_t* rxHeader, const uint8_t* frame, const uint8_t* body, const uint8_t* end, uint32_t subtype) {
+    const int16_t offset = buffer->freqOffset;
+    const bool fromScan = scanCalibrates(subtype);
     if(fromScan && ((*reinterpret_cast<const uint32_t*>(rxHeader) & rxBit29) != 0U || subtype == 80U)) {
       if(matchElements(frame, body, end, 1U) == 1U && offset != noFreqOffset) {
         PktsNumInOneChk = static_cast<int16_t>(static_cast<uint16_t>(PktsNumInOneChk) + 1U);
@@ -692,23 +734,7 @@ namespace {
     all_freqoffset_sta_freqcal = static_cast<int16_t>(all_freqoffset_sta_freqcal + offset);
     avg_freqoffset_sta_freqcal = static_cast<int16_t>(all_freqoffset_sta_freqcal / pktnum_sta_freqcal);
     if(CanDoFreqCal == 0U) { return 0U; }
-    if(test_freq_val_first == 1U) {
-      TestStaFreqCalValFilter = avg_freqoffset_sta_freqcal;
-      test_freq_val_first = 0U;
-    } else {
-      const int32_t filtered = TestStaFreqCalValFilter / 4 + (avg_freqoffset_sta_freqcal * 3) / 4;
-      const int16_t deviation = TestStaFreqCalValDev;
-      TestStaFreqCalValFilter = static_cast<int16_t>(filtered);
-      const int32_t drift = TestStaFreqCalValFilter - deviation;
-      if(test_freq_val_force_flag != 0U) {
-        test_freq_val_force_flag = 0U;
-        if(drift > 40 || drift < -40) { applyFreqOffset(channel, clampFreqOffset((TestStaFreqCalValFilter / 40) * 40), traceText); }
-      } else if(drift > 40) {
-        applyFreqOffset(channel, clampFreqOffset(static_cast<int16_t>(TestStaFreqCalValInput + 40)), traceText);
-      } else if(drift < -40) {
-        applyFreqOffset(channel, clampFreqOffset(static_cast<int16_t>(TestStaFreqCalValInput - 40)), traceText);
-      }
-    }
+    filterFreqOffset(channel);
     pktnum_sta_freqcal = 0;
     all_freqoffset_sta_freqcal = 0;
     avg_freqoffset_sta_freqcal = 0;
@@ -725,20 +751,20 @@ namespace {
     return ((words[0] >> 14U) & 3U) != 0U ? words[1] >> 8U : (words[0] >> 16U) & 0xfffU;
   }
 
+  // The interface whose filter passed a frame: 0 the station, 1 the soft AP, 2 both or neither.
+  uint32_t rxInterface(uint32_t word) {
+    if((word & (rxBit28 | rxBit30)) != 0U) { return (word & (rxBit29 | rxBit31)) != 0U ? 2U : 0U; }
+    return (word & (rxBit29 | rxBit31)) != 0U ? 1U : 2U;
+  }
+
   // Processes a received frame's header: the noise floor, rate control, the idle timer, power
   // save and frequency calibration; 1 when the frame was used up.
   uint32_t processRxHeader(EsfBuf* buffer, uint8_t* rxHeader) {
     uint8_t* const frame = buffer->first->buffer;
     const uint32_t type = frame[0] & 0xcU;
     const uint32_t subtype = frame[0] & 0xf0U;
-    if(noiseFloor >= 1) { noiseFloor = static_cast<int8_t>((read_hw_noisefloor() + 2) >> 2); }
-    const uint32_t word = *reinterpret_cast<const uint32_t*>(rxHeader);
-    uint32_t interface = 2U;
-    if((word & (rxBit28 | rxBit30)) != 0U) {
-      interface = (word & (rxBit29 | rxBit31)) != 0U ? 2U : 0U;
-    } else if((word & (rxBit29 | rxBit31)) != 0U) {
-      interface = 1U;
-    }
+    if(noiseFloor >= 1) { noiseFloor = static_cast<int8_t>((read_hw_noisefloor() + 2) >> 2); }  // NOLINT(bugprone-signed-bitwise): the SDK's arithmetic shift, rounding down
+    const uint32_t interface = rxInterface(*reinterpret_cast<const uint32_t*>(rxHeader));
     if((g_ic[0x180 + 95] & 1U) != 0U) { PktNumInOneChk++; }
     if(type == 8U) {
       pp_disable_idle_timer();
@@ -756,11 +782,9 @@ namespace {
           return 1U;
         }
         if(pm_sleep_for(frame + 10) != 0U) { pm_onBcnRx(buffer, body, end); }
-      } else if(subtype == 80U && (g_ic[0x180 + 95] & 1U) != 0U) {
-        if(calibrateFrequency(buffer, rxHeader, frame, body, end, 80U) == 1U) {
-          ppRecycleRxPkt(buffer);
-          return 1U;
-        }
+      } else if(subtype == 80U && (g_ic[0x180 + 95] & 1U) != 0U && calibrateFrequency(buffer, rxHeader, frame, body, end, 80U) == 1U) {
+        ppRecycleRxPkt(buffer);
+        return 1U;
       }
     }
     if(interface >= 2U) { return 0U; }
@@ -778,7 +802,7 @@ namespace {
       buffer->first->buffer = rxHeader + 12;
       if(processRxHeader(buffer, rxHeader) != 0U) { continue; }
       const uint32_t word = *reinterpret_cast<const uint32_t*>(rxHeader);
-      const int rssi = static_cast<int8_t>(rxHeader[0]);
+      const int8_t rssi = static_cast<int8_t>(rxHeader[0]);
       if(((word & (rxBit28 | rxBit30)) != 0U && (word & rxBit31) == 0U) || g_ic[0x180 + 94] == 1U) {
         if(rxHeader[8] == 0U || rxHeader[8] == 245U) {
           sta_input(*reinterpret_cast<void**>(g_ic + 16), buffer, rssi, 0);
@@ -1073,7 +1097,7 @@ void pp_enable_noise_timer() {
   } else {
     noiseSkips = 0U;
   }
-  noiseFloor = static_cast<int8_t>((read_hw_noisefloor() + 2) >> 2);
+  noiseFloor = static_cast<int8_t>((read_hw_noisefloor() + 2) >> 2);  // NOLINT(bugprone-signed-bitwise): the SDK's arithmetic shift, rounding down
   const uint32_t ticks = noiseTicks + 1U;
   if(ticks < calibrationPeriod / NoiseTimerInterval) {
     noiseTicks = ticks;
@@ -1155,7 +1179,7 @@ void HdlAllBuffedEb(int discard) {
 }
 
 int ppTxPkt(EsfBuf* buffer) {
-  TxControl* control = controlOf(buffer);
+  const TxControl* control = controlOf(buffer);
   if(acOfTid(control->info & 0xfU) != ((control->info >> 20U) & 7U)) { halt(630U); }
   markFrame(buffer);
   if(prepareCipher(buffer) == 1U) {
@@ -1321,7 +1345,7 @@ void freq_change_check_scan_done(int status, uint32_t type) {
     const int16_t average = freq_change_sta_scan.average;
     freq_change_sta_scan.forced = 0U;
     freq_change_sta_scan.retries = 0;
-    if(test_freq_val_force_flag != 0U) { test_freq_val_force_flag = 0U; }
+    test_freq_val_force_flag = 0U;
     TestStaFreqCalValFilter = average;
     applyFreqOffset(channel, clampFreqOffset(average), scanTraceText);
     return;
@@ -1367,10 +1391,10 @@ EsfBuf* IRAM_ATTR ppGetTxQFirstAvail_Locked(uint32_t tid) {
 }
 
 void pp_attach() {
-  for(uint32_t i = 0U; i < queueCount; i++) {
-    txq->queues[i].head = nullptr;
-    txq->queues[i].group = 0U;
-    txq->queues[i].tail = &txq->queues[i].head;
+  for(TxQueue& queue : txq->queues) {
+    queue.head = nullptr;
+    queue.group = 0U;
+    queue.tail = &queue.head;
   }
   for(uint32_t i = 0U; i < 2U; i++) {
     txq->queues[i].group = 1U;
@@ -1381,9 +1405,9 @@ void pp_attach() {
     txq->acQueues[i] = 0U;
     txq->current[i] = static_cast<uint8_t>((i * 6U) / 4U + 2U);
   }
-  for(uint32_t i = 0U; i < 2U; i++) {
-    txq->waiting[i].head = nullptr;
-    txq->waiting[i].tail = &txq->waiting[i].head;
+  for(EsfList& waiting : txq->waiting) {
+    waiting.head = nullptr;
+    waiting.tail = &waiting.head;
   }
   txq->received.head = nullptr;
   txq->done.head = nullptr;
@@ -1509,7 +1533,7 @@ uint32_t IRAM_ATTR ppCalTxop(uint32_t tid, uint32_t nav, uint32_t limit) {
   uint32_t total = nav;
   if(txq->queues[tid].group != 0U) { return total; }
   ets_intr_lock();
-  for(EsfBuf* buffer = txq->queues[tid].head; buffer != nullptr; buffer = buffer->next) {
+  for(const EsfBuf* buffer = txq->queues[tid].head; buffer != nullptr; buffer = buffer->next) {
     const TxControl* const control = controlOf(buffer);
     if((control->flags & flagCiphered) != 0U) { break; }
     total = (control->airtime + total) & 0xffffU;
@@ -1523,6 +1547,7 @@ uint32_t IRAM_ATTR ppCalTxop(uint32_t tid, uint32_t nav, uint32_t limit) {
 }
 
 // A frame's ACK time into info's NAV and the airtime of its exchange.
+// cppcheck-suppress constParameterPointer ; the SDK's prototype
 void IRAM_ATTR ppCalFrameTimes(EsfBuf* buffer) {
   TxControl* const control = controlOf(buffer);
   uint32_t ack = 0U;
@@ -1532,7 +1557,7 @@ void IRAM_ATTR ppCalFrameTimes(EsfBuf* buffer) {
     ack = RC_GetAckTime(control->rate);
   }
   control->info = (control->info & 0x007fffffU) | (ack << 23U);
-  control->airtime = RC_GetCtsTime(control->rate, (buffer->headerLength + buffer->length) & 0xffffU, control->info >> 23U);
+  control->airtime = RC_GetCtsTime(control->rate, (static_cast<uint32_t>(buffer->headerLength) + buffer->length) & 0xffffU, control->info >> 23U);
 }
 }
 

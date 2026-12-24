@@ -29,7 +29,6 @@ extern uint8_t pend_flag_noise_check;
 
 void ets_set_idle_cb(void (*callback)(void* argument), void* argument);
 void* pvPortZalloc(size_t size, const char* file, int line);
-void vPortFree(void* pointer, const char* file, int line);
 uint8_t wifi_get_opmode();
 void reset_noise_timer(uint16_t interval);
 void pp_disable_noise_timer();
@@ -74,13 +73,15 @@ namespace {
 
   enum : uint8_t { typeNone = 0U,
                    typeLight = 1U,
-                   typeModem = 2U };
+                   typeModem = 2U,
+  };
 
   // The state in flags: idle, asked to sleep, asleep, open and ready.
-  enum : uint32_t { stateIdle = 0U,
-                    stateAsked = 1U,
-                    stateAsleep = 2U,
-                    stateReady = 3U };
+  enum : uint8_t { stateIdle = 0U,
+                   stateAsked = 1U,
+                   stateAsleep = 2U,
+                   stateReady = 3U,
+  };
 
   // Light sleep sets its length in RTC cycles unless it lasts until woken.
   constexpr uint32_t flagCycles = 1U << 0U;
@@ -127,6 +128,8 @@ namespace {
   const char assertFormat[] = "%s %u\n";
   const char assertName[] = "fpm";
 
+  // No member initialisers: it lives in .bss, zeroed before any code runs.
+  // cppcheck-suppress-begin uninitMemberVarNoCtor
   struct Fpm {
     uint32_t period;
     uint32_t rtcAtSleep;
@@ -142,6 +145,7 @@ namespace {
     uint8_t* gainTable;
     void (*wakeupCallback)();
   };
+  // cppcheck-suppress-end uninitMemberVarNoCtor
 
   Fpm fpm;
   uint8_t sleepMode = typeModem;
@@ -327,6 +331,48 @@ namespace {
     return timer_list->timer_expire < end ? typeModem : typeLight;
   }
 
+  // The sleep mode for a sleep of microseconds: light when the type and the time allow, with
+  // the noise and check timers stopped for it, else modem.
+  void chooseSleep(uint32_t microseconds) {
+    if(fpm.type != typeLight) {
+      sleepMode = typeModem;
+      return;
+    }
+    pp_disable_noise_timer();
+    ets_timer_disarm(&check_timeouts_timer);
+    sleepMode = chooseMode(microseconds);
+    if(sleepMode == typeModem) {
+      reset_noise_timer(checkTimeoutsSleepMs);
+      armCheckTimeouts(checkTimeoutsSleepMs);
+    }
+  }
+
+  // Sleeps for microseconds, or until woken when that is forever; a sleep that cannot start
+  // leaves the state ready or idle, the timers running again and the upper layer told.
+  void sleepFor(uint32_t microseconds) {
+    fpm.flags &= ~flagForever;
+    if(microseconds == forever) { fpm.flags |= flagForever; }
+    chooseSleep(microseconds);
+    int8_t failed = 0;
+    if(sleepMode == typeLight) {
+      failed = lightSleep(microseconds);
+    } else if(sleepMode == typeModem) {
+      failed = modemSleep(microseconds);
+    }
+    if(failed != 0) {
+      setState((fpm.flags & flagOpen) != 0U ? stateReady : stateIdle);
+      if(sleepMode == typeLight) {
+        reset_noise_timer(checkTimeoutsSleepMs);
+        armCheckTimeouts(checkTimeoutsSleepMs);
+      }
+      ets_set_idle_cb(nullptr, nullptr);
+      notify();
+    } else {
+      ets_set_idle_cb(nullptr, nullptr);
+      if(sleepMode == typeLight) { lightSleepWoken(); }
+    }
+  }
+
   // Idle callback: sleeps for what is left of the asked time once nothing is to be sent.
   void idle(void* /*argument*/) {
     ets_intr_unlock();
@@ -345,37 +391,7 @@ namespace {
         ets_set_idle_cb(nullptr, nullptr);
         notify();
       } else {
-        fpm.flags &= ~flagForever;
-        if(remaining == forever) { fpm.flags |= flagForever; }
-        if(fpm.type == typeLight) {
-          pp_disable_noise_timer();
-          ets_timer_disarm(&check_timeouts_timer);
-          sleepMode = chooseMode(remaining);
-          if(sleepMode == typeModem) {
-            reset_noise_timer(checkTimeoutsSleepMs);
-            armCheckTimeouts(checkTimeoutsSleepMs);
-          }
-        } else {
-          sleepMode = typeModem;
-        }
-        int8_t failed = 0;
-        if(sleepMode == typeLight) {
-          failed = lightSleep(remaining);
-        } else if(sleepMode == typeModem) {
-          failed = modemSleep(remaining);
-        }
-        if(failed != 0) {
-          setState((fpm.flags & flagOpen) != 0U ? stateReady : stateIdle);
-          if(sleepMode == typeLight) {
-            reset_noise_timer(checkTimeoutsSleepMs);
-            armCheckTimeouts(checkTimeoutsSleepMs);
-          }
-          ets_set_idle_cb(nullptr, nullptr);
-          notify();
-        } else {
-          ets_set_idle_cb(nullptr, nullptr);
-          if(sleepMode == typeLight) { lightSleepWoken(); }
-        }
+        sleepFor(remaining);
       }
     }
     ets_intr_lock();

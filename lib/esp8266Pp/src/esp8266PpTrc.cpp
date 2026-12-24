@@ -23,7 +23,6 @@ extern LmacConfMib lmacConfMib;
 
 uint8_t bit_popcount(uint32_t value);
 int ets_memcmp(const void* first, const void* second, size_t length);
-void* ets_memcpy(void* destination, const void* source, size_t length);
 void ets_bzero(void* destination, size_t length);
 
 uint8_t phytype2mode(uint32_t phyType, uint32_t ht);
@@ -88,7 +87,8 @@ namespace {
 
   enum : uint8_t { statusAcked = 1U,
                    statusFailed = 2U,
-                   statusDropped = 3U };
+                   statusDropped = 3U,
+  };
 
   // g_ic: the interfaces whose rate is fixed, that rate, the legacy-rate switch and the
   // interfaces whose schedules keep to rateLimits.
@@ -202,7 +202,7 @@ namespace {
   void IRAM_ATTR rcLowerSched(Trc* trc, uint32_t steps) {
     rcClearCurSched(trc);
     uint32_t slowest = trc->slowestIndex;
-    if(((g_ic[gRateLimitMask] >> trc->interface) & 1U) != 0U) {
+    if(((static_cast<uint32_t>(g_ic[gRateLimitMask]) >> trc->interface) & 1U) != 0U) {
       slowest = limitOf(trc).slowest;
     } else if(trc->rxRssi > strongRssi || trc->rxRssiAvg > strongRssi) {
       slowest = trc->slowestStrongIndex;
@@ -249,13 +249,39 @@ namespace {
 
   void IRAM_ATTR raise(Trc* trc) {
     rcClearCurSched(trc);
-    const uint32_t fastest = ((g_ic[gRateLimitMask] >> trc->interface) & 1U) != 0U ? limitOf(trc).fastest : trc->fastestIndex;
-    RateSched* const current = trc->current;
+    const uint32_t fastest = ((static_cast<uint32_t>(g_ic[gRateLimitMask]) >> trc->interface) & 1U) != 0U ? limitOf(trc).fastest : trc->fastestIndex;
+    const RateSched* const current = trc->current;
     if(fastest < current->index) {
-      RateSched* const next = current - 1;
+      RateSched* const next = trc->current - 1;
       trc->current = next;
       next->probing |= 1U;
       trc->raisedAt = macClock();
+    }
+  }
+
+  // index, moved inside limit; rc_set_rate_limit_id keeps a limit inside its mode's table.
+  inline __attribute__((always_inline)) uint32_t clamp(uint32_t index, const Limit& limit) {
+    if(index < limit.fastest) { return limit.fastest; }
+    if(limit.slowest < index) { return limit.slowest; }
+    return index;
+  }
+
+  // A step up once the probe interval passed, else, while probing or every fourth update, a step
+  // down when the success average falls short of the schedule's threshold.
+  inline __attribute__((always_inline)) void step(Trc* trc, uint32_t now) {
+    const uint32_t sinceRaise = since(now, trc->raisedAt);
+    RateSched* const current = trc->current;
+    if(canRaise(trc) && trc->probeInterval < sinceRaise) {
+      raise(trc);
+    } else if((current->probing & 1U) != 0U || (updates & 3U) == 0U) {
+      const int32_t needed = static_cast<int32_t>(current->threshold) - static_cast<int32_t>(marginOf(trc));
+      if(static_cast<int32_t>(trc->successAvg) < needed) {
+        if((current->probing & 1U) != 0U && trc->probeInterval <= longestProbeInterval) { trc->probeInterval <<= 1U; }
+        if(since(now, trc->loweredAt) > lowerHoldoff) { rcLowerSched(trc, 1U); }
+      } else if((current->probing & 1U) != 0U) {
+        current->probing &= 0xfeU;
+        trc->probeInterval = initialProbeInterval;
+      }
     }
   }
 
@@ -274,32 +300,12 @@ namespace {
       trc->successAvg = static_cast<uint8_t>(start < success ? (success + start) >> 1U : start);
     } else {
       trc->successAvg = static_cast<uint8_t>((success + trc->successAvg) >> 1U);
-      const uint32_t sinceRaise = since(now, trc->raisedAt);
-      RateSched* const current = trc->current;
-      if(canRaise(trc) && trc->probeInterval < sinceRaise) {
-        raise(trc);
-      } else if((current->probing & 1U) != 0U || (updates & 3U) == 0U) {
-        const int32_t needed = static_cast<int32_t>(current->threshold) - static_cast<int32_t>(marginOf(trc));
-        if(static_cast<int32_t>(trc->successAvg) < needed) {
-          if((current->probing & 1U) != 0U && trc->probeInterval <= longestProbeInterval) { trc->probeInterval <<= 1U; }
-          if(since(now, trc->loweredAt) > lowerHoldoff) { rcLowerSched(trc, 1U); }
-        } else if((current->probing & 1U) != 0U) {
-          current->probing &= 0xfeU;
-          trc->probeInterval = initialProbeInterval;
-        }
-      }
-    }
-    const Limit& limit = limitOf(trc);
-    uint32_t index = trc->current->index;
-    if(index < limit.fastest) {
-      index = limit.fastest;
-    } else if(limit.slowest < index) {
-      index = limit.slowest;
+      step(trc, now);
     }
     trc->frames = 0U;
     trc->attempts = 0U;
     trc->done = 0U;
-    trc->current = &trc->table[index];
+    trc->current = &trc->table[clamp(trc->current->index, limitOf(trc))];
   }
 
   void indexTable(RateSched* table, size_t count) {
@@ -358,14 +364,7 @@ void rcUpdatePhyMode(Trc* trc, uint32_t margin, uint32_t ht) {
     trc->rateToIndex = rc11GRate2SchedIdx;
     trc->slowestIndex = ht != 0U ? 7U : 10U;
     trc->table = ht != 0U ? ofdmHtScheds : ofdmScheds;
-    uint32_t index = startIndex(margin, ht);
-    const Limit& limit = rateLimits[phytype2mode(trc->phyType, ht)][trc->interface];
-    if(index < limit.fastest) {
-      index = limit.fastest;
-    } else if(limit.slowest < index) {
-      index = limit.slowest;
-    }
-    trc->current = &trc->table[index];
+    trc->current = &trc->table[clamp(startIndex(margin, ht), rateLimits[phytype2mode(trc->phyType, ht)][trc->interface])];  // NOLINT(clang-analyzer-security.ArrayBound): rc_set_rate_limit_id keeps a limit inside its table
     fallback = ht != 0U ? &ofdmHtScheds[ofdmFallback] : &ofdmScheds[ofdmFallback];
   } else {
     uint32_t index = cckLowest;
@@ -382,7 +381,7 @@ void rcUpdatePhyMode(Trc* trc, uint32_t margin, uint32_t ht) {
     trc->slowestStrongIndex = cckLowest;
     trc->rateToIndex = rc11BRate2SchedIdx;
     trc->table = cckScheds;
-    trc->current = &cckScheds[index];
+    trc->current = &cckScheds[index];  // NOLINT(clang-analyzer-security.ArrayBound): rc_set_rate_limit_id keeps a limit inside its table
   }
   trc->ht = static_cast<uint8_t>(ht);
   trc->fallback = fallback;
@@ -395,7 +394,7 @@ void rcUpdatePhyMode(Trc* trc, uint32_t margin, uint32_t ht) {
 
 void rcAttach() {
   peerMask = 0U;
-  for(uint8_t& peers : interfacePeers) { peers = 0U; }
+  ets_bzero(interfacePeers, sizeof(interfacePeers));
   indexTable(ofdmScheds, sizeof(ofdmScheds) / sizeof(ofdmScheds[0]));
   indexTable(ofdmHtScheds, sizeof(ofdmHtScheds) / sizeof(ofdmHtScheds[0]));
   indexTable(cckScheds, sizeof(cckScheds) / sizeof(cckScheds[0]));
@@ -406,11 +405,11 @@ Trc* rcGetTrc() { return trcs; }
 void trc_onDisconnect() {}
 
 void trc_onScanStart(Trc* trc) {
-  if(trc != nullptr) { trc->flags |= flagNoRx | flagNoTx; }
+  if(trc != nullptr) { trc->flags = static_cast<uint8_t>(static_cast<uint32_t>(trc->flags) | flagNoRx | flagNoTx); }
 }
 
 void trc_onScanDone(Trc* trc) {
-  if(trc != nullptr) { trc->flags &= static_cast<uint8_t>(~(flagNoRx | flagNoTx)); }
+  if(trc != nullptr) { trc->flags = static_cast<uint8_t>(static_cast<uint32_t>(trc->flags) & ~static_cast<uint32_t>(flagNoRx | flagNoTx)); }
 }
 
 // Takes slot index for the peer node on interface; a slot already taken must hold the same peer
@@ -418,7 +417,7 @@ void trc_onScanDone(Trc* trc) {
 Trc* rc_enable_trc(uint32_t interface, const uint8_t* node, uint32_t index, uint32_t aid) {
   uint8_t& owned = interfacePeers[interface];
   Trc* const trc = &trcs[index];
-  if(((peerMask >> index) & 1U) != 0U && (((owned >> index) & 1U) == 0U || ets_memcmp(trc->node, node, nodeLength) != 0)) {
+  if(((static_cast<uint32_t>(peerMask) >> index) & 1U) != 0U && (((static_cast<uint32_t>(owned) >> index) & 1U) == 0U || ets_memcmp(trc->node, node, nodeLength) != 0)) {
     sdkPrintf(mismatchText);
     return nullptr;
   }
@@ -438,7 +437,7 @@ uint8_t rc_get_mask() { return peerMask; }
 
 void rc_disable_trc(uint32_t interface, const uint8_t* /*node*/, uint32_t index) {
   uint8_t& owned = interfacePeers[interface];
-  if(((owned >> index) & 1U) == 0U) {
+  if(((static_cast<uint32_t>(owned) >> index) & 1U) == 0U) {
     sdkPrintf(rmMismatchText);
     return;
   }
@@ -470,7 +469,7 @@ Trc* rc_get_trc(uint32_t interface, const uint8_t* node) {
   return nullptr;
 }
 
-Trc* rc_get_trc_by_index(uint32_t index) { return ((peerMask >> (index & 31U)) & 1U) != 0U ? &trcs[index] : nullptr; }
+Trc* rc_get_trc_by_index(uint32_t index) { return ((static_cast<uint32_t>(peerMask) >> (index & 31U)) & 1U) != 0U ? &trcs[index] : nullptr; }
 
 // The interface of the one peer there is, or -1 when there are none or several.
 int32_t rc_only_sta_trc() {
@@ -479,6 +478,7 @@ int32_t rc_only_sta_trc() {
 }
 
 // Counts a sent frame of the current schedule, and an acknowledged one's ACK RSSI.
+// cppcheck-suppress constParameterPointer ; the SDK's prototype
 void IRAM_ATTR rcUpdateTxDone(Trc* trc, TxControl* control) {
   if(trc == nullptr || trc->current == nullptr || control->sched != trc->current) { return; }
   trc->done += 1U;
@@ -487,7 +487,7 @@ void IRAM_ATTR rcUpdateTxDone(Trc* trc, TxControl* control) {
     if((trc->flags & flagNoTx) == 0U && sample != noRssi) {
       const int8_t previous = trc->txRssi;
       trc->txRssi = sample;
-      const int8_t paired = previous == noRssi ? 0 : static_cast<int8_t>((static_cast<int32_t>(sample) + previous) >> 1);
+      const int8_t paired = previous == noRssi ? 0 : static_cast<int8_t>((static_cast<int32_t>(sample) + previous) >> 1);  // NOLINT(bugprone-signed-bitwise): the SDK's arithmetic shift, rounding down
       trc->txRssiAvg = smoothed(trc->txRssiAvg, paired);
     }
     rcTxUpdatePer(trc, triesOf(control));
@@ -504,7 +504,7 @@ void IRAM_ATTR rcUpdateRxDone(Trc* trc, const uint8_t* rssi) {
   int8_t paired = 0;
   int8_t first = sample;
   if(previous != noRssi) {
-    paired = static_cast<int8_t>((static_cast<int32_t>(sample) + previous) >> 1);
+    paired = static_cast<int8_t>((static_cast<int32_t>(sample) + previous) >> 1);  // NOLINT(bugprone-signed-bitwise): the SDK's arithmetic shift, rounding down
     first = paired;
   }
   trc->rxRssiAvg = trc->rxRssiAvg == noRssi ? first : smoothed(trc->rxRssiAvg, paired);
@@ -518,7 +518,7 @@ void IRAM_ATTR rcGetSched(Trc* trc, TxControl* control) {
   if(trc != nullptr && trc->current != nullptr) {
     const uint32_t flags = control->flags;
     if((flags & frameLowest) != 0U) {
-      sched = &cckScheds[cckLowest];
+      sched = &cckScheds[cckLowest];  // cppcheck-suppress redundantAssignment ; one of the choices, as the others
     } else if((flags & frameFallback) != 0U) {
       sched = trc->fallback;
     } else if((flags & frameData) != 0U) {
@@ -543,20 +543,21 @@ void IRAM_ATTR rcGetSched(Trc* trc, TxControl* control) {
   const uint32_t flags = control->flags;
   if(trc != nullptr && (trc->flags & flagFixedRate) != 0U && (flags & frameData) != 0U) {
     control->rate = trc->fixedRate;
-  } else if(((g_ic[gFixedRateMask] >> ((flags & frameInterface) != 0U ? 1U : 0U)) & 1U) != 0U) {
+  } else if(((static_cast<uint32_t>(g_ic[gFixedRateMask]) >> ((flags & frameInterface) != 0U ? 1U : 0U)) & 1U) != 0U) {
     control->rate = g_ic[gFixedRate];
-  } else {
-    control->rate = control->sched->steps[0].rate;
+  } else if(sched != nullptr) {
+    control->rate = sched->steps[0].rate;
   }
 }
 
 // The rate for the frame's next try: the step its tries so far have reached.
+// cppcheck-suppress constParameterPointer ; the SDK's prototype
 void IRAM_ATTR rcGetRate(Trc* trc, TxControl* control) {
   const uint32_t flags = control->flags;
   if((flags & frameOwnRate) != 0U) { return; }
   const int32_t tries = static_cast<int32_t>(triesOf(control));
   const RateSched* const sched = control->sched;
-  const bool fixed = ((g_ic[gFixedRateMask] >> ((flags & frameInterface) != 0U ? 1U : 0U)) & 1U) != 0U;
+  const bool fixed = ((static_cast<uint32_t>(g_ic[gFixedRateMask]) >> ((flags & frameInterface) != 0U ? 1U : 0U)) & 1U) != 0U;
   uint8_t spent = 0U;
   for(const RateStep& step : sched->steps) {
     spent = static_cast<uint8_t>(spent + step.tries);

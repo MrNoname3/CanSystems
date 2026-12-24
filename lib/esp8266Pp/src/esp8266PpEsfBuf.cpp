@@ -21,10 +21,7 @@ extern "C" {
 
 extern uint8_t wDevCtrl[];
 
-void* ets_memset(void* destination, int value, size_t length);
-void* pvPortMalloc(size_t size, const char* file, int line);
 void* pvPortZalloc(size_t size, const char* file, int line);
-void vPortFree(void* pointer, const char* file, int line);
 
 void* esf_buf_alloc(void* pbuf, uint32_t type, uint32_t length);
 void esf_buf_recycle(void* buffer, uint32_t type);
@@ -45,13 +42,14 @@ namespace {
   constexpr uint32_t descriptorSizeMask = 0xfffU;
   constexpr uint32_t wDevTxDescriptors = 40U;
 
-  enum : uint32_t { typeTx = 1U,
-                    typeTxAlternate = 2U,
-                    typeHeap = 4U,
-                    typeSmall = 5U,
-                    typeHeapAlternate = 6U,
-                    typeBare = 7U,
-                    typeRx = 8U };
+  enum : uint8_t { typeTx = 1U,
+                   typeTxAlternate = 2U,
+                   typeHeap = 4U,
+                   typeSmall = 5U,
+                   typeHeapAlternate = 6U,
+                   typeBare = 7U,
+                   typeRx = 8U,
+  };
 
   // The control block's bit for each type a buffer was allocated as.
   constexpr uint32_t controlTx = 1U << 19U;
