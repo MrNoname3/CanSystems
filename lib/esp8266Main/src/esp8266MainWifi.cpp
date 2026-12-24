@@ -71,7 +71,7 @@ void cnx_node_leave(void* vif, void* node);
 void scan_cancel();
 void ieee80211_sta_new_state(void* ic, int state, int argument);
 void ic_set_vif(int a, int b, int c, int d, int e);
-int8_t ic_get_rssi(int index);
+int8_t ic_get_rssi(int interface, const uint8_t* node);
 int ieee80211_send_mgmt(void* vif, int subtype, int argument);
 int ieee80211_freedom_output(void* vif, uint8_t* buffer, int length, bool systemSequence);
 void ieee80211_phy_init(uint32_t mode);
@@ -928,7 +928,7 @@ bool wifi_station_get_reconnect_policy() { return reconnect_internal != 0U; }
 int8_t wifi_station_get_rssi() {
   const uint8_t mode = wifi_get_opmode();
   if(!hasStation(mode) || stationVif() == nullptr || field<uint32_t>(stationVif(), vifNode) == 0U) { return 31; }
-  return ic_get_rssi(0);
+  return ic_get_rssi(0, field<uint8_t*>(stationVif(), vifNode));
 }
 
 // The station's hostname, ESP-XXXXXX from mac until one is set.
