@@ -1,0 +1,7 @@
+{
+  "name": "esp8266Pp",
+  "description": "The ESP8266 NonOS SDK's libpp built from source: the lower MAC, its queues, timing and rate control.",
+  "build": {
+    "libArchive": false
+  }
+}
