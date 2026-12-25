@@ -25,6 +25,7 @@ namespace {
   struct Record {
     std::vector<Bytes> sent;
     std::vector<bool> sentInstallAfter;
+    std::vector<bool> sentProtected;
     int pairwiseInstalls = 0;
     Bytes tk;
     int groupInstalls = 0;
@@ -43,9 +44,10 @@ namespace {
   };
   Record record;
 
-  bool onSend(void*, const uint8_t* frame, size_t length, bool installAfter) {
+  bool onSend(void*, const uint8_t* frame, size_t length, bool installAfter, bool protect) {
     record.sent.emplace_back(frame, frame + length);
     record.sentInstallAfter.push_back(installAfter);
+    record.sentProtected.push_back(protect);
     return true;
   }
   bool onPairwise(void*, const uint8_t tk[16]) {
@@ -558,6 +560,28 @@ bool test_plaintext_message1_after_pmf_install_is_ignored() {
   END_IT
 }
 
+bool test_answers_go_as_the_request_came() {
+  IT("answers in the clear until the keys are in and to a repeated message 3, and encrypted in a rekey");
+  fresh();
+  Authenticator a;
+  a.setupElements();
+  Supplicant s(callbacks());
+  IS_TRUE(s.begin(a.association()));
+  IS_TRUE(handshake(s, a));
+  IS_TRUE(deliver(s, a.message3()) == Supplicant::Outcome::Answered);
+  IS_TRUE(record.sentProtected == std::vector<bool>({ false, false, false }));
+  IS_TRUE(deliver(s, a.group1(a.gtkKde(2U)), true) == Supplicant::Outcome::Answered);
+  IS_TRUE(record.sentProtected.back());
+  a.anonce[0] ^= 0xffU;
+  IS_TRUE(deliver(s, a.message1(), true) == Supplicant::Outcome::Answered);
+  IS_TRUE(record.sentProtected.back());
+  a.derive(record.sent.back());
+  IS_TRUE(deliver(s, a.message3(), true) == Supplicant::Outcome::Answered);
+  IS_TRUE(record.sentProtected.back());
+  IS_TRUE(record.sentInstallAfter.back());
+  END_IT
+}
+
 bool test_group_rekey_installs_new_gtk_once() {
   IT("installs a new GTK from a group message and does not reinstall the same one");
   fresh();
@@ -693,6 +717,7 @@ int main() {
   test_wrong_descriptor_version_is_ignored();
   test_frames_from_another_address_are_ignored();
   test_plaintext_message1_after_pmf_install_is_ignored();
+  test_answers_go_as_the_request_came();
   test_group_rekey_installs_new_gtk_once();
   test_group_tx_bit_ignored();
   test_group_message_before_completion_is_ignored();

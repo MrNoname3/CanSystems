@@ -24,8 +24,9 @@ namespace WifiSecurity {
     struct Callbacks {
       void* context = nullptr;
       /// Sends an EAPOL frame (802.1X header onwards) to the AP. With `installAfter`, the
-      /// caller calls transmitted() once the frame has left, and the keys go in only then.
-      bool (*send)(void* context, const uint8_t* frame, size_t length, bool installAfter) = nullptr;
+      /// caller calls transmitted() once the frame has left, and the keys go in only then. With
+      /// `protect`, the frame goes encrypted with the pairwise key in use, otherwise in the clear.
+      bool (*send)(void* context, const uint8_t* frame, size_t length, bool installAfter, bool protect) = nullptr;
       /// Installs the pairwise temporal key (CCMP-128).
       bool (*installPairwise)(void* context, const uint8_t tk[16]) = nullptr;
       /// Installs a group key with its receive sequence counter (6 octets, low first).
@@ -106,9 +107,9 @@ namespace WifiSecurity {
     /// Checks the MIC of a received frame and takes its replay counter if it verifies.
     bool verifyMic(uint8_t* frame, size_t frameLength);
     bool decryptKeyData(uint16_t info, uint8_t* keyData, size_t& keyDataLength) const;
-    bool sendKey(const uint8_t* request, uint16_t keyInfo, const uint8_t* nonce, const uint8_t* keyData, size_t keyDataLength, const uint8_t kck[16], bool installAfter) const;
+    bool sendKey(const uint8_t* request, uint16_t keyInfo, const uint8_t* nonce, const uint8_t* keyData, size_t keyDataLength, const uint8_t kck[16], bool installAfter, bool protect) const;
     Outcome processMessage1(const uint8_t* key, bool wasProtected);
-    Outcome processMessage3(const uint8_t* key, const uint8_t* keyData, size_t keyDataLength);
+    Outcome processMessage3(const uint8_t* key, const uint8_t* keyData, size_t keyDataLength, bool wasProtected);
     Outcome processGroup1(const uint8_t* key, const uint8_t* keyData, size_t keyDataLength);
     bool installGtk(const uint8_t* kde, size_t length, const uint8_t* rsc);
     bool installIgtk(const uint8_t* kde, size_t length);

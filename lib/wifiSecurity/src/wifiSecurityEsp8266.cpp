@@ -193,6 +193,7 @@ namespace WifiSecurity::Esp8266 {
     constexpr int algorithmCcmp = 3;
     constexpr int algorithmTkip = 2;
     constexpr uint32_t pbufFlagMessage4 = 0x40U;
+    constexpr uint32_t pbufFlagProtect = 0x80U;   // read by ieee80211_output_pbuf()
     constexpr int eapolTxCallbackId = 3;
     constexpr uint32_t txControlHardwareEncrypt = 0x40U;   // word 0
     constexpr uint32_t txControlKeyMask = 0xfffU;           // word 3: key and cipher
@@ -580,7 +581,7 @@ namespace WifiSecurity::Esp8266 {
 
     // --- Supplicant callbacks -------------------------------------------------------------
 
-    bool sendEapol(void* /*context*/, const uint8_t* frame, size_t length, bool installAfter) {
+    bool sendEapol(void* /*context*/, const uint8_t* frame, size_t length, bool installAfter, bool protect) {
       constexpr size_t ethernetHeader = 14U;
       constexpr uint16_t pbufLength = 0x100U;
       if(length + ethernetHeader > pbufLength) { return false; }
@@ -594,6 +595,7 @@ namespace WifiSecurity::Esp8266 {
       memcpy(payload + ethernetHeader, frame, length);
       *reinterpret_cast<uint16_t*>(p + 10) = static_cast<uint16_t>(length + ethernetHeader);
       if(installAfter) { p[13] = static_cast<uint8_t>(p[13] | pbufFlagMessage4); }
+      if(protect) { p[13] = static_cast<uint8_t>(p[13] | pbufFlagProtect); }
       ieee80211_output_pbuf(*reinterpret_cast<void**>(vif()), p);
       return true;
     }

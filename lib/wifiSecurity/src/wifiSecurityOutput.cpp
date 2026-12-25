@@ -103,6 +103,7 @@ namespace {
   constexpr uint32_t macClock = 0x3ff20c00;       // the MAC's clock register; the frame's control word 6 takes it
   constexpr uint32_t frc2Count = 0x60000624;      // the FRC2 timer
   constexpr uint16_t etherTypeEapol = 0x888e;
+  constexpr uint8_t pbufFlagProtect = 0x80U;      // the supplicant's, on an EAPOL frame to encrypt
 
   uint8_t* staVif() { return field<uint8_t*>(g_ic, 0x10); }
   uint8_t* apVif() { return field<uint8_t*>(g_ic, 0x14); }
@@ -234,7 +235,7 @@ namespace {
   // Turns the Ethernet frame in m into an 802.11 data frame for the current node; nullptr when the
   // interface is in neither mode. Always a non-QoS frame: the SDK clears the node's QoS flag at
   // every association, so its QoS header path (which stores the QoS control at address 0) never ran.
-  void* encap(uint8_t* vif, void* m) {
+  void* encap(uint8_t* vif, void* m, bool protectEapol) {
     uint8_t* const node = field<uint8_t*>(vif, 0x90);
     const int8_t mode = field<int8_t>(vif, 0xc8);
     uint8_t eh[14];
@@ -256,9 +257,10 @@ namespace {
     llc[6] = eh[12];
     llc[7] = eh[13];
 
-    // EAPOL goes in the clear but for the group key handshake (its key info's pairwise bit clear).
+    // EAPOL goes in the clear but for the group key handshake (its key info's pairwise bit clear)
+    // and a pairwise rekey, which the supplicant marks.
     uint8_t* key = nullptr;
-    if((field<uint32_t>(node, 8) & 1U) != 0U && (field<uint32_t>(vif, 0x50) & 0x10U) != 0U && ((control(m, 0) & 0x100U) == 0U || (bufferOf(m)[0x0e] & 8U) == 0U)) {
+    if((field<uint32_t>(node, 8) & 1U) != 0U && (field<uint32_t>(vif, 0x50) & 0x10U) != 0U && ((control(m, 0) & 0x100U) == 0U || protectEapol || (bufferOf(m)[0x0e] & 8U) == 0U)) {
       key = ieee80211_crypto_encap(vif, m);
     }
 
@@ -486,6 +488,7 @@ int ieee80211_output_pbuf(void* netif, void* p) {
   const bool multicast = (eh[0] & 1U) != 0U;     // read now: the 802.11 header overwrites the Ethernet one
   const bool eapol = classify(eh) == 0U;
   if(!txAllowed(node, eapol)) { return 1; }
+  const bool protectEapol = eapol && (field<uint8_t>(p, 13) & pbufFlagProtect) != 0U;
   field<uint8_t*>(vif, 0x90) = node;
   const uint32_t category = classify(eh);
   void* m = esf_buf_alloc(p, 1, 0);
@@ -497,7 +500,7 @@ int ieee80211_output_pbuf(void* netif, void* p) {
     control(m, 0) |= 0x100U;
     if(field<int32_t>(vif, 0xc8) == 0) { control(m, 4) = 8; }
   }
-  m = encap(vif, m);
+  m = encap(vif, m, protectEapol);
   if(m == nullptr) { return 1; }
 
   const bool notStation = staVif() != vif;

@@ -137,7 +137,7 @@ namespace {
   StaRecord& recordOf(void* context) {
     return (context != nullptr) ? *static_cast<StaRecord*>(context) : sta;
   }
-  bool staSend(void* context, const uint8_t* frame, size_t length, bool installAfter) {
+  bool staSend(void* context, const uint8_t* frame, size_t length, bool installAfter, bool) {
     StaRecord& r = recordOf(context);
     r.toAp.emplace_back(frame, frame + length);
     r.installAfter = installAfter;
