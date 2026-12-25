@@ -14,6 +14,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266MainApi.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PhyApi.hpp"
+#include "esp8266PpApi.hpp"
+
+using Esp8266Main::field;
+
 extern "C" {
 #include <ets_sys.h>
 #include <spi_flash.h>
@@ -42,12 +50,8 @@ struct InterfaceInfo {
   uint8_t stationMac[6];
 };
 
-extern uint8_t g_ic[];
 extern ResetRecord rst_if;
 extern void (*done_cb)();
-extern uint8_t* phy_rx_gain_dc_table;
-extern int16_t TestStaFreqCalValInput;
-extern int16_t TestStaFreqCalValDev;
 extern uint8_t _bss_start[];
 extern uint8_t _bss_end[];
 
@@ -60,13 +64,11 @@ uint32_t rf_cal_sec;
 uint8_t user_init_flag;
 
 void call_user_start_local();
-void Cache_Read_Enable_New();
 void NMI_Handler();
 uint8_t esp_crc8(const uint8_t* data, uint32_t length);
 uint32_t flash_data_check(const uint8_t* data);
 void system_phy_freq_trace_enable(bool enable);
 void uart_div_modify(uint8_t uart, uint32_t divider);
-void user_uart_wait_tx_fifo_empty(uint32_t uart, uint32_t timeout);
 void wdt_feed(void* argument, void* frame);
 void wdt_init(uint32_t enable);
 void user_rf_pre_init() __attribute__((weak));
@@ -77,56 +79,18 @@ ExceptionHandler _xtos_set_exception_handler(uint32_t cause, ExceptionHandler ha
 void Cache_Read_Enable(uint32_t odd, uint32_t region, uint32_t enable);
 SpiFlashOpResult SPIRead(uint32_t address, uint32_t* destination, uint32_t size);
 SpiFlashOpResult Wait_SPI_Idle(SpiFlashChip* chip);
-int ets_memcmp(const void* left, const void* right, size_t length);
-void ets_bzero(void* destination, size_t length);
-void ets_delay_us(uint32_t microseconds);
 void ets_run();
-void ets_timer_init();
 uint32_t system_get_time();
-uint32_t system_get_checksum(const void* data, uint32_t length);
-bool system_rtc_mem_read(uint32_t block, void* destination, uint32_t length);
-bool system_rtc_mem_write(uint32_t block, const void* source, uint32_t length);
-void system_restart_local();
-void system_save_sys_param();
-bool system_param_save_with_protect(uint16_t sector, const void* parameter, uint32_t length);
-bool wifi_param_save_protect_with_check(uint32_t sector, uint32_t sectorSize, const void* data, uint32_t length);
+bool system_rtc_mem_read(uint8_t block, void* destination, uint16_t length);
+bool system_rtc_mem_write(uint8_t block, const void* source, uint16_t length);
+bool system_param_save_with_protect(uint16_t sector, void* parameter, uint16_t length);
 void system_uart_swap();
 void system_uart_de_swap();
 uint32_t rtc_get_reset_reason();
 uint32_t user_rf_cal_sector_set();
-void user_spi_flash_dio_to_qio_pre_init();
 void user_init();
-void sleep_reset_analog_rtcreg_8266();
-void* pvPortZalloc(size_t size, const char* file, int line);
 void xthal_set_intclear(uint32_t mask);
 
-void phy_get_bb_evm();
-int register_chipv6_phy(uint8_t* initData);
-void phy_disable_agc();
-void phy_enable_agc();
-int phy_check_data_table(uint8_t* table, int count, int flag);
-void phy_afterwake_set_rfoption(int option);
-void write_data_to_rtc(uint8_t* data);
-void get_data_from_rtc(uint8_t* data);
-void chip_v6_set_chan_offset(int enable, int offset);
-void ieee80211_phy_init(uint32_t mode);
-void lmacInit();
-void wDev_Initialize(uint8_t* mac);
-void wDev_ProcessFiq(void* argument, void* frame);
-void wDev_Set_Beacon_Int(uint32_t interval);
-void wDevEnableRx();
-void pp_attach();
-void pp_soft_wdt_init();
-void pm_attach();
-void fpm_attach();
-void ieee80211_ifattach(uint8_t* ic, uint8_t* mac);
-void cnx_attach(uint8_t* ic);
-void wifi_softap_set_default_ssid();
-void wifi_softap_cacl_mac(uint8_t* accessPointMac, const uint8_t* stationMac);
-void wifi_station_set_default_hostname(const uint8_t* mac);
-bool wifi_mode_set(uint8_t mode);
-void wifi_station_start();
-void wifi_softap_start(uint32_t restart);
 uint8_t wifi_station_get_auto_connect();
 bool wifi_station_connect();
 void lwip_init();
@@ -135,14 +99,9 @@ void netif_set_default(void* netif);
 void sys_check_timeouts(void* argument);
 }
 
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
-
 extern "C" const char SDK_VERSION[] = "2.2.2-dev(38a443e)";
 
 namespace {
-
-  template<typename T>
-  T& field(void* base, size_t offset) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset); }
 
   inline __attribute__((always_inline)) volatile uint32_t& reg(uint32_t address) { return *reinterpret_cast<volatile uint32_t*>(address); }
 
@@ -391,7 +350,7 @@ namespace {
   __attribute__((noinline)) void reportParamError() { sdkPrintf(paramErrorText); }
 
   // Brings the radio up on the PHY init data.
-  void attachRadio(uint8_t* initData, uint8_t* mac) {
+  void attachRadio(uint8_t* initData) {
     if(register_chipv6_phy(initData) != 0) {
       ets_printf(assertText, registerPhyFile, 0x112U);
       for(;;) {}
@@ -401,9 +360,9 @@ namespace {
     phy_disable_agc();
     ieee80211_phy_init(field<uint32_t>(g_ic, 0x550));
     lmacInit();
-    wDev_Initialize(mac);
+    wDev_Initialize();
     pp_attach();
-    ieee80211_ifattach(g_ic, mac);
+    ieee80211_ifattach(g_ic);
     ets_isr_attach(0, wDev_ProcessFiq, nullptr);
     ets_isr_unmask(1);
     pm_attach();
@@ -580,8 +539,8 @@ namespace {
     uint8_t* const rf = initData + initDataSize;
     spi_flash_read(flashchip->sector_size * (sectors - 4U), reinterpret_cast<uint32_t*>(initData), initDataSize);
     spi_flash_read(flashchip->sector_size * rf_cal_sec, reinterpret_cast<uint32_t*>(rf), rfCalSize);
-    phy_rx_gain_dc_table = initData + 0x100U;
-    const bool rfBad = flash_data_check(rf) != 0U || phy_check_data_table(phy_rx_gain_dc_table, 125, 1) != 0;
+    phy_rx_gain_dc_table = reinterpret_cast<uint32_t*>(initData + 0x100U);
+    const bool rfBad = flash_data_check(rf) != 0U || phy_check_data_table(phy_rx_gain_dc_table, 125, 1);
     if(rst_if.reason != reasonDeepSleepWake) { phy_afterwake_set_rfoption(1); }
     if(rst_if.reason != reasonDeepSleepWake && !rfBad) { write_data_to_rtc(rf); }
     user_rf_pre_init();
@@ -592,7 +551,7 @@ namespace {
       system_restart_local();
     } else {
       applyFrequencyTrace(initData);
-      attachRadio(initData, info.stationMac);
+      attachRadio(initData);
     }
     g_ic[0x1df] = ((initData[112] & 5U) == 1U) ? 1U : 0U;
     sdkPrintf(rfCalSectorText, rf_cal_sec);
@@ -678,7 +637,7 @@ namespace {
 
     if(bootRecord[1] == bootParamMagic) {
       if(bootRecord[7] == bootParamMagicHigh || bootRecord[7] == 0xffffffffU) {
-        if(length != 32U || system_get_checksum(sysParam, length) != checksum) { reportParamError(); }
+        if(length != 32U || system_get_checksum(reinterpret_cast<const uint8_t*>(sysParam), static_cast<uint16_t>(length)) != checksum) { reportParamError(); }
       } else {
         reportParamError();
       }
@@ -755,10 +714,10 @@ void uart_div_modify(uint8_t uart, uint32_t divider) {
   reg(base + 0x20U) &= ~uartFifoReset;
 }
 
-void user_uart_wait_tx_fifo_empty(uint32_t uart, uint32_t timeout) {
+void user_uart_wait_tx_fifo_empty(uint32_t ch, uint32_t arg2) {
   const uint32_t start = system_get_time();
-  const uint32_t status = uartBase(uart) + 0x1cU;
-  while((reg(status) & uartTxCount) != 0U && system_get_time() - start <= timeout) {}
+  const uint32_t status = uartBase(ch) + 0x1cU;
+  while((reg(status) & uartTxCount) != 0U && system_get_time() - start <= arg2) {}
 }
 
 // The hardware watchdog's interrupt: it records the reset for the next boot and lets the

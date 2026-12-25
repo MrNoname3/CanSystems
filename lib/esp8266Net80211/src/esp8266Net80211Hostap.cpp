@@ -14,9 +14,27 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Bytes.hpp"
+#include "esp8266Net80211Vif.hpp"
+#include "esp8266MainApi.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PhyApi.hpp"
+#include "esp8266PpApi.hpp"
+#include "esp8266WpaApi.hpp"
 #include "esp8266Net80211Cnx.hpp"
 #include "esp8266Net80211HostapRules.hpp"
 #include "esp8266Net80211InputRules.hpp"
+
+using Esp8266Main::field;
+using Esp8266Net80211::be16;
+using Esp8266Net80211::bodyLengthOf;
+using Esp8266Net80211::frameOf;
+using Esp8266Net80211::le16;
+using Esp8266Net80211::receivedLength;
+using Esp8266Net80211::softApVif;
+using Esp8266Net80211::stationVif;
+using Esp8266Net80211::vifNode;
 
 namespace Hostap = Esp8266Net80211::HostapRules;
 namespace Input = Esp8266Net80211::InputRules;
@@ -39,97 +57,17 @@ extern "C" {
 //    + 0x215 ... + 0x217 the beacon pin, + 0x2e0 the access point's password, + 0x341 its channel,
 //    + 0x342 its authentication mode, + 0x344 its stations at most;
 //  - info + 0x18 the access point's MAC.
-extern uint8_t g_ic[];
 extern uint8_t info[];
 extern uint8_t ethbroadcast[6] asm("ethbroadcast");   // the glue's symbol: lwIP 2's cc.h renames the plain name
 extern void* event_cb;
-extern uint8_t timer2_ms_flag;
-extern uint8_t total_buffed_eb_num;
-extern uint16_t NoiseTimerInterval;
-extern int16_t TestStaFreqCalValInput;
-extern int16_t TestStaFreqCalValDev;
-extern int16_t TestStaFreqCalValFilter;
-extern uint8_t TestStaFreqCalValOK;
-extern uint8_t test_freq_val_force_flag;
-extern uint8_t test_freq_val_first;
-extern int16_t AvgFreqOffsetInOneChk;
-extern int16_t PktsNumInOneChk;
-extern int32_t AllFreqOffsetInOneChk;
-extern ETSTimer resend_eapol;
 
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
-void* pvPortZalloc(size_t size, const char* file, int line);
-void ppRecycleRxPkt(void* m);
-int ppTxPkt(void* m);
-int ppRegisterTxCallback(void* callback, int id);
-void esf_buf_recycle(void* m, int type);
 // lwIP 2's cc.h renames these and the netif calls below to its own functions; the SDK's versions
 // take its pbuf and netif.
-void* sdkPbufAlloc(int layer, uint16_t length, int type) asm("pbuf_alloc");
-uint8_t sdkPbufFree(void* p) asm("pbuf_free");
-int ieee80211_output_pbuf(void* netif, void* p);
-int ieee80211_send_mgmt(uint8_t* vif, int subtype, uint32_t argument);
-int ieee80211_send_deauth(uint8_t* vif, const uint8_t* da, int reason);
-int ieee80211_send_nulldata(uint8_t* vif);
-int ieee80211_send_proberesp(uint8_t* vif, const uint8_t* da, int legacy);
 void* ieee80211_beacon_alloc(uint8_t* vif, uint8_t* offsets);
-uint8_t ieee80211_chan2ieee(const uint8_t* channel);
-int ieee80211_crypto_decap(uint8_t* vif, void* m, uint32_t headerLength);
-void* ieee80211_decap(void* m, const uint8_t* wh, uint32_t length, uint32_t headerLength);
-int ieee80211_parse_beacon(void* m, Input::Beacon* params, int probeResponse, int rssi);
-int ieee80211_recv_action(uint8_t* vif, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm);
-int ieee80211_setup_rates(uint8_t* node, const uint8_t* rates, const uint8_t* xrates, int flags);
-void ieee80211_rfid_locp_recv(const uint8_t* frame, int length, int rssi);
-void ieee80211_node_pwrsave(uint8_t* node, int enable);
-void ieee80211_set_tim(uint8_t* node, int set);
-void ieee80211_psq_init(void* queue, int length);
-int ieee80211_mesh_quick_get(const uint8_t* settings, uint32_t which, void* value);
-void wpa_receive(void* authenticator, void* machine, uint8_t* data, size_t length);
-void* wpa_init(const uint8_t* address, const void* config, void* callbacks);
-int hostapd_setup_wpa_psk(const void* config);
-uint8_t* cnx_node_alloc(const uint8_t* address);
-uint8_t* cnx_node_search(const uint8_t* address);
-void cnx_node_leave(uint8_t* vif, uint8_t* node);
-void cnx_node_join(uint8_t* vif, uint8_t* node, int subtype);
-void pwrsave_flushq(uint8_t* node, int all);
-int chm_check_same_channel();
-void chm_set_current_channel(const uint8_t* channel);
-const uint8_t* chm_get_current_channel();
-void ic_bss_info_update(int interface, uint8_t* node, int a, int b);
-void ic_set_vif(int interface, int on, const uint8_t* mac, int a, int b);
-void* eagle_lwip_if_alloc(void* vif, const uint8_t* mac, void* info);
-void eagle_lwip_if_free(void* vif);
-void sdkNetifSetUp(void* netif) asm("netif_set_up");
-void sdkNetifSetDown(void* netif) asm("netif_set_down");
-void sdkNetifSetDefault(void* netif) asm("netif_set_default");
-void wDev_Reset_TBTT();
-uint32_t wDev_Get_Next_TBTT();
-void wDev_Set_Beacon_Int(uint32_t us);
-void wDevDisableRx();
-void ets_delay_us(uint32_t us);
-void wDev_EnableUcRx(int interface);
-void wDev_DisableUcRx(int interface);
-void wDev_remove_KeyEntry_all_cnx(int interface);
-void wDev_SetRxPolicy(int policy, int a, const uint8_t* bssid);
-int fpm_is_open();
-void fpm_open();
-void fpm_close();
-void fpm_do_sleep(uint32_t us);
-void noise_check_loop(int a, int b);
-void pp_disable_noise_timer();
-void reset_noise_timer(uint16_t interval);
-void periodic_cal_top(int a);
-void HdlAllBuffedEb(int a);
-void chip_v6_set_chan_offset(int channel, int offset);
-using ScanDone = void (*)(void* argument, int status);
-int scan_start(uint32_t type, uint8_t requester, ScanDone callback, void* argument);
 
-uint32_t net80211_hostap_input(uint8_t* vif, void* m, int rssi, int nf);
 void hostap_handle_timer(void* node);
 void freqcal_scan_done(void* argument, int status);
 void ieee80211_hostap_attach(uint8_t* ic);
-bool wifi_softap_start(int light);
-bool wifi_softap_stop(int light);
 
 uint8_t BcnEb_update;
 uint8_t BcnWithMcastSendStart;
@@ -142,16 +80,6 @@ uint8_t TmpSTAAPCloseAP = 1U;
 }
 
 namespace {
-
-  template<typename T>
-  T& field(void* base, uint32_t offset) {
-    return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset);
-  }
-
-  template<typename T>
-  const T& field(const void* base, uint32_t offset) {
-    return *reinterpret_cast<const T*>(static_cast<const uint8_t*>(base) + offset);
-  }
 
   const char sourceFile[] = "ieee80211_hostap.c";
   const char freqJumpText[] PROGMEM = "ap freq jump0 to %d\n";
@@ -228,34 +156,18 @@ namespace {
   constexpr uint8_t beaconInFlight = 0x01U;
   constexpr uint8_t startDeferred = 0x02U;
 
-  uint8_t* softApVif() { return field<uint8_t*>(g_ic, 0x14); }
-  uint8_t* stationVif() { return field<uint8_t*>(g_ic, 0x10); }
-  uint8_t*& vifNode(uint8_t* vif) { return field<uint8_t*>(vif, 0x90); }
   uint8_t* bssNode(uint8_t* vif) { return field<uint8_t*>(vif, 0x98); }
   const uint8_t* ownAddress(uint8_t* vif) { return field<uint8_t*>(vif, 0) + 0x33; }
   uint8_t*& hostapd(uint8_t* vif) { return field<uint8_t*>(vif, 0xcc); }
   const uint8_t* softApMac() { return info + 0x18; }
   bool lightSleep() { return g_ic[0x1de] == 2U; }
 
-  uint8_t* frameOf(void* m) { return field<uint8_t*>(field<uint8_t*>(m, 4), 4); }
   uint16_t& headerLengthOf(void* m) { return field<uint16_t>(m, 0x14); }
-  uint16_t& bodyLengthOf(void* m) { return field<uint16_t>(m, 0x16); }
-
-  // The receive length, FCS included, sits in one of two places chosen by bits 14-15.
-  uint16_t receivedLength(void* m) {
-    const uint32_t* const rx = field<uint32_t*>(m, 0x10);
-    return static_cast<uint16_t>((((rx[0] >> 14U) & 3U) == 0U) ? ((rx[0] >> 16U) & 0xfffU) : (rx[1] >> 8U));
-  }
-
   // The receive state of the packet: 0 or 0xf5 for one the soft AP takes.
   bool receivedWhole(void* m) {
     const uint8_t state = static_cast<uint8_t>(field<uint32_t*>(m, 0x10)[2]);
     return state == 0U || state == 0xf5U;
   }
-
-  uint16_t be16(const uint8_t* p) { return static_cast<uint16_t>((static_cast<uint32_t>(p[0]) << 8U) | p[1]); }
-
-  uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8U)); }
 
   uint32_t frc2() { return reg(frc2Count); }
 
@@ -502,7 +414,7 @@ namespace {
     if(node == nullptr) { return; }
     node[0xea] = 1U;
     memcpy(node, wh + 10, 6);
-    ieee80211_psq_init(node + 0xc0, 0);
+    ieee80211_psq_init(node + 0xc0);
     ETSTimer* const timer = &field<ETSTimer>(node, 0xf0);
     ets_timer_disarm(timer);
     ets_timer_setfn(timer, hostap_handle_timer, node);
@@ -712,7 +624,7 @@ namespace {
     if((wh[1] & 0x40U) == 0U) {
       field<uint8_t*>(field<uint8_t*>(m, 4), 4) += headerLengthOf(m);
     } else {
-      if((field<uint32_t>(vif, 0x50) & privacy) == 0U || ieee80211_crypto_decap(vif, m, header) == 0) { return false; }
+      if((field<uint32_t>(vif, 0x50) & privacy) == 0U || ieee80211_crypto_decap(vif, m, header) == nullptr) { return false; }
       wh[1] &= 0xbfU;
     }
     const uint8_t subtype = wh[0] & 0xf0U;
@@ -922,7 +834,7 @@ namespace {
     if((wh[1] & 3U) != 0U || length < 24U || (wh[10] & 1U) != 0U) { return false; }
     const uint8_t subtype = wh[0] & 0xf0U;
     if((wh[1] & 0x40U) == 0U || subtype == subtypeAction) { return true; }
-    if(subtype != subtypeAuth || (field<uint32_t>(vif, 0x50) & privacy) == 0U || ieee80211_crypto_decap(vif, m, header) == 0) { return false; }
+    if(subtype != subtypeAuth || (field<uint32_t>(vif, 0x50) & privacy) == 0U || ieee80211_crypto_decap(vif, m, header) == nullptr) { return false; }
     frameOf(m)[1] &= 0xbfU;
     return true;
   }
@@ -1003,7 +915,7 @@ void ieee80211_hostap_attach(uint8_t* ic) {
   ic_bss_info_update(1, mac, 2, 100);
   field<uint16_t>(ic, 0x1da) = 0U;
   field<int32_t>(vif, 0x44) = 5;
-  (void)ppRegisterTxCallback(reinterpret_cast<void*>(beaconSent), beaconTxCallback);
+  (void)ppRegisterTxCallback(beaconSent, beaconTxCallback);
   uint8_t offsets[0x34];
   beacon.beacon = ieee80211_beacon_alloc(vif, offsets);
   if(beacon.beacon != nullptr) {
@@ -1031,7 +943,7 @@ bool wifi_softap_start(int light) {
   }
   ic_set_vif(1, 1, softApMac(), 1, 0);
   if(light == 0) {
-    if(field<void*>(vif, 0) == nullptr) { field<void*>(vif, 0) = eagle_lwip_if_alloc(vif, softApMac(), info); }
+    if(field<void*>(vif, 0) == nullptr) { field<void*>(vif, 0) = eagle_lwip_if_alloc(vif, softApMac(), reinterpret_cast<const uint32_t*>(info)); }
     sdkNetifSetUp(field<void*>(vif, 0));
     sdkNetifSetDefault(field<void*>(vif, 0));
   } else {

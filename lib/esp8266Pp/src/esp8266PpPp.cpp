@@ -14,6 +14,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266MainApi.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PhyApi.hpp"
+#include "esp8266PpApi.hpp"
+#include "esp8266WpaApi.hpp"
 #include "esp8266PpTypes.hpp"
 
 namespace {
@@ -56,7 +62,7 @@ namespace {
     EsfList done;
     EsfList received;
     uint32_t callbackMask;
-    void (*callbacks[10])(EsfBuf* buffer);
+    void (*callbacks[10])(void* packet);
     uint32_t beaconsSent;
     uint32_t beaconsQueued;
   };
@@ -86,19 +92,11 @@ namespace {
 extern "C" {
 #include <ets_sys.h>
 
-extern uint8_t g_ic[];
 extern uint8_t wDevCtrl[];
+extern void* flashchip;
 extern uint8_t gScanStruct[];
 extern uint8_t chip6_phy_init_ctrl[];
 extern void (*promiscuous_cb)(uint8_t* buffer, uint16_t length);
-extern uint8_t TmpSTAAPCloseAP;
-extern uint8_t BcnWithMcastSendCnt;
-extern uint8_t PendFreeBcnEb;
-extern uint8_t ap_freq_force_to_scan;
-extern int16_t TestStaFreqCalValInput;
-extern int16_t TestStaFreqCalValDev;
-extern uint8_t TestStaFreqCalValOK;
-extern void* flashchip;
 
 uint32_t soft_wdt_interval = 1600000U;
 uint16_t NoiseTimerInterval = 100U;
@@ -128,112 +126,26 @@ int16_t avg_freqoffset_sta_freqcal;
 ETSTimer DefFreqCalTimer;
 uint16_t PktNumInOneChk;
 
-int ets_memcmp(const void* left, const void* right, size_t length);
 void Wait_SPI_Idle(void* chip);
-void Cache_Read_Enable_New();
-void system_restart_local();
 bool system_rtc_mem_write(uint8_t block, const void* source, uint16_t length);
-void wDev_MacTim1Arm(uint32_t microseconds);
-void wDev_MacTim1SetFunc(void (*callback)());
-void wDev_AppendRxBlocks(DmaDescriptor* first, DmaDescriptor* last, uint32_t count);
 DmaDescriptor* lldesc_num2link(DmaDescriptor* first, uint32_t count);
-int read_hw_noisefloor();
-void noise_check_loop(int a, int b);
-void periodic_cal_top(int a);
-void chip_v6_set_chan_offset(uint8_t ieee, int offset);
-const uint8_t* chm_get_current_channel();
-void esf_buf_setup();
-void esf_buf_recycle(void* buffer, uint32_t type);
-void tx_pwctrl_background(int a, int b);
 void pbuf_free(void* pbuf);
 
-uint32_t pm_rf_is_closed();
-uint32_t fpm_rf_is_closed();
-uint8_t fpm_allow_tx();
-void fpm_do_wakeup();
-uint8_t pm_allow_tx(uint32_t interface);
-void pm_post(int event);
-int pm_is_waked();
-uint32_t pm_scan_unlocked();
-void pm_incr_active_cnt();
-void pm_enable_gpio_wakeup();
-int pm_assoc_parse(const uint8_t* response);
-void pm_set_addr(uint32_t interface, const uint8_t* node);
-uint8_t pm_sleep_for(const uint8_t* node);
-void pm_onBcnRx(EsfBuf* buffer, const uint8_t* body, const uint8_t* end);
-
-Trc* rc_get_trc(uint32_t interface, const uint8_t* node);
-void rcUpdateRxDone(Trc* trc, const uint8_t* rssi);
-void rcGetSched(Trc* trc, TxControl* control);
-uint16_t RC_GetAckTime(uint32_t rate);
-uint16_t RC_GetBlockAckTime(uint32_t rate);
-uint16_t RC_GetCtsTime(uint32_t rate, uint32_t length, uint32_t extra);
-uint8_t ic_is_pure_sta(uint32_t interface);
-
-void* GetAccess(uint32_t index);
-uint32_t lmacIsIdle(uint32_t index);
-uint32_t lmacMSDUAged(const EsfBuf* buffer);
-void lmacDiscardAgedMSDU(void* ac, EsfBuf* buffer, uint32_t post);
-void lmacTxFrame(EsfBuf* buffer, uint32_t index);
-void lmacProcessTxTimeout();
-
-uint32_t sta_input(void* vifArg, void* m, int rssi, int nf);
-uint32_t hostap_input(void* vifArg, void* m, int rssi, int nf);
-void scan_connect_state(void* arg);
-void scan_hidden_ssid(uint8_t on);
-int scan_start(uint32_t type, uint8_t requester, void (*callback)(void* argument, int status), void* argument);
-
-void PPWdtReset();
-void pp_soft_wdt_init();
-void pp_soft_wdt_feed();
-void pp_soft_wdt_stop();
-void pp_soft_wdt_restart();
 void system_soft_wdt_feed();
 void system_soft_wdt_stop();
 void system_soft_wdt_restart();
 void pp_soft_wdt_feed_local();
 uint8_t RxNodeNum();
 uint8_t TxNodeNum();
-void pp_disable_noise_timer();
 void pp_enable_noise_timer();
 void pp_noise_test();
-void reset_noise_timer(uint16_t interval);
-void pp_disable_idle_timer();
-void pp_enable_idle_timer();
-void pp_try_enable_idle_timer();
 void ppPeocessRxPktHdr(uint8_t* header);
-void HdlAllBuffedEb(int discard);
-int ppSendPkt(EsfBuf* buffer);
-void ppProcessWaitQ();
-int ppRegisterTxCallback(void (*callback)(EsfBuf* buffer), int id);
-int ppUnregisterTxCallback(int id);
-void ppRecycleRxPkt(EsfBuf* buffer);
-int ppCheckTxIdle(int interface);
 void pp_tx_idle_timeout(void* argument);
-uint8_t freq_change_sta_scan_force_enable();
-void freq_changle_sta_scan_do_cb(int status);
-void freq_change_check_scan_start(void (*callback)(void* argument, int status), void* argument);
-void freq_change_check_scan_done(int status, uint32_t type);
 void freq_change_check_scan_work(int16_t offset);
 void DefFreqCalTimerCB(void* argument);
-EsfBuf* ppGetTxQFirstAvail_Locked(uint32_t tid);
-void pp_attach();
 int ppProcessTxQ(uint8_t index);
-EsfBuf* ppFetchTxQFirstAvail(uint32_t tid);
-EsfBuf* ppDequeueTxQ(uint32_t tid);
-void ppRollBackTxQ(EsfBuf* buffer);
-void ppRecordBarRRC(uint32_t tid, uint32_t tries);
-void ppTxqUpdateBitmap(uint32_t tid, uint32_t sequence, uint32_t low, uint32_t high, uint32_t tries);
-void ppEnqueueTxDone(EsfBuf* buffer);
-void ppEnqueueRxq(EsfBuf* buffer);
 void ppDiscardMPDU(EsfBuf* buffer);
-int pp_post(uint32_t signal);
-int pp_post2(uint32_t priority, uint32_t signal, uint32_t parameter);
-uint32_t ppCalTxop(uint32_t tid, uint32_t nav, uint32_t limit);
-void ppCalFrameTimes(EsfBuf* buffer);
 }
-
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 
 namespace {
 
@@ -805,14 +717,14 @@ namespace {
       const int8_t rssi = static_cast<int8_t>(rxHeader[0]);
       if(((word & (rxBit28 | rxBit30)) != 0U && (word & rxBit31) == 0U) || g_ic[0x180 + 94] == 1U) {
         if(rxHeader[8] == 0U || rxHeader[8] == 245U) {
-          sta_input(*reinterpret_cast<void**>(g_ic + 16), buffer, rssi, 0);
+          sta_input(*reinterpret_cast<uint8_t**>(g_ic + 16), buffer, rssi, 0);
         } else {
           ppRecycleRxPkt(buffer);
         }
       } else if((word & (rxBit29 | rxBit31)) == 0U || TmpSTAAPCloseAP == 1U) {
         ppRecycleRxPkt(buffer);
       } else {
-        hostap_input(*reinterpret_cast<void**>(g_ic + 20), buffer, rssi, 0);
+        hostap_input(*reinterpret_cast<uint8_t**>(g_ic + 20), buffer, rssi, 0);
       }
     }
   }
@@ -880,7 +792,7 @@ namespace {
 
   // The next frame of a queue for lmac: the frame to retry, or the first that is not aged.
   EsfBuf* IRAM_ATTR getTxframe(uint32_t index) {
-    void* const ac = GetAccess(acOfTid(txq->queues[index].tid));
+    Ac* const ac = GetAccess(acOfTid(txq->queues[index].tid));
     TxQueue& txQueue = txq->queues[index];
     if(txQueue.held != 0U) { return nullptr; }
     if(txQueue.retry != nullptr) { return txQueue.retry; }
@@ -1179,7 +1091,8 @@ void HdlAllBuffedEb(int discard) {
 }
 
 // Takes a frame to send. lib/esp8266Wpa's ppTxPkt(), which the senders call, stands in front of it.
-int ppSendPkt(EsfBuf* buffer) {
+int ppSendPkt(void* packet) {
+  EsfBuf* const buffer = static_cast<EsfBuf*>(packet);
   const TxControl* control = controlOf(buffer);
   if(acOfTid(control->info & 0xfU) != ((control->info >> 20U) & 7U)) { halt(630U); }
   markFrame(buffer);
@@ -1237,7 +1150,7 @@ void ppProcessWaitQ() {
   }
 }
 
-int ppRegisterTxCallback(void (*callback)(EsfBuf* buffer), int id) {
+int ppRegisterTxCallback(void (*callback)(void* packet), int id) {
   const uint32_t bit = 1U << (static_cast<uint32_t>(id) & 0x1fU);
   if((txq->callbackMask & bit) != 0U) { return 1; }
   txq->callbackMask |= bit;
@@ -1254,7 +1167,8 @@ int ppUnregisterTxCallback(int id) {
 }
 
 // Gives a received frame's descriptors back to the MAC and recycles its buffer.
-void ppRecycleRxPkt(EsfBuf* buffer) {
+void ppRecycleRxPkt(void* packet) {
+  EsfBuf* const buffer = static_cast<EsfBuf*>(packet);
   const uint16_t descriptors = buffer->descriptors;
   DmaDescriptor* const first = buffer->first;
   first->buffer = buffer->data;

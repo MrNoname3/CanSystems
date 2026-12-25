@@ -11,6 +11,9 @@
 
 #include <new>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266WpaApi.hpp"
 #include "esp8266WpaApCipher.hpp"
 #include "esp8266WpaApSaQuery.hpp"
 #include "esp8266WpaAuthenticator.hpp"
@@ -35,24 +38,9 @@ extern "C" {
 //    the SDK writes the CCMP header from them, ApCipher encrypts;
 //  - a station node: + 0 its MAC, + 8 bit 0 "authorized", + 24 is 1 while only EAPOL may pass,
 //    + 232 its pairwise key slot; the broadcast node: + 233 the group key slot.
-extern uint8_t g_ic[];
 extern uint8_t sdkCipherCcmp[] asm("ccmp");
-void* cnx_node_search(const uint8_t* address);
-void ieee80211_send_mgmt(void* interface, int subtype, int argument);
-void cnx_node_leave(void* interface, void* node);
-void* sdkPbufAlloc(int layer, uint16_t length, int type) asm("pbuf_alloc");
-int ieee80211_output_pbuf(void* netif, void* p);
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 
 // libwpa's access point functions, which the SDK's access point calls; defined below.
-void* wpa_init(const uint8_t* address, const void* config, void* callbacks);
-int hostapd_setup_wpa_psk(const void* config);
-void* wpa_auth_sta_init(void* authenticator, uint8_t* node);
-int wpa_auth_sta_associated(void* authenticator, void* machine);
-void wpa_auth_sta_deinit(void* machine);
-int wpa_validate_wpa_ie(void* authenticator, void* machine, const uint8_t* element, size_t length);
-void wpa_receive(void* authenticator, void* machine, uint8_t* data, size_t length);
-extern ETSTimer resend_eapol;
 }
 
 namespace {
@@ -148,9 +136,9 @@ namespace {
     constexpr int subtypeDeauthentication = 0xc0;
     uint8_t* const vif = *reinterpret_cast<uint8_t**>(g_ic + 0x14);
     if(vif == nullptr || wifi_get_opmode() < SOFTAP_MODE || g_ic[0x1de] != 0U) { return; }
-    void** const sender = reinterpret_cast<void**>(vif + 144);
-    void** const nodes = reinterpret_cast<void**>(vif + 152);
-    void* const saved = *sender;
+    uint8_t** const sender = reinterpret_cast<uint8_t**>(vif + 144);
+    uint8_t** const nodes = reinterpret_cast<uint8_t**>(vif + 152);
+    uint8_t* const saved = *sender;
     *sender = nodes[0];
     memcpy(vif + 72, address, 6U);
     ieee80211_send_mgmt(vif, subtypeDeauthentication, reason);

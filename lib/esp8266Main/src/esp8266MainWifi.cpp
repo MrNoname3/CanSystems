@@ -13,6 +13,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266MainApi.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PpApi.hpp"
+#include "esp8266WpaApi.hpp"
 #include "esp8266MainInterface.hpp"
 
 extern "C" {
@@ -29,84 +34,21 @@ ETSEvent event_TaskQueue[32];
 extern const char default_ssid[];
 alignas(4) const char default_ssid[] PROGMEM = "ESP-%02X%02X%02X";
 
-extern uint8_t user_init_flag;
-extern uint8_t BcnEb_update;
-extern uint8_t no_ap_found_index;
-extern uint16_t scannum;
-extern char* wifi_station_hostname;
-extern uint8_t wifi_station_default_hostname;
-extern ETSTimer sta_con_timer;
-extern uint8_t deep_sleep_flag;
-
-void wifi_station_set_default_hostname(const uint8_t* mac);
 bool wifi_station_restore_config();
 bool wifi_station_ap_check(uint8_t count);
 void wifi_station_save_pmk2cache();
-void wifi_station_save_bssid();
-bool wifi_softap_cacl_mac(uint8_t* destination, const uint8_t* source);
-bool wifi_softap_set_default_ssid();
 bool wifi_softap_set_station_info(const uint8_t* mac, const uint32_t* address);
-bool wifi_softap_deauth(const uint8_t* mac);
 bool wifi_softap_get_beacon_only_mode();
 bool wifi_softap_set_beacon_only_mode(bool enable);
 uint32_t* wifi_get_user_ie(uint8_t type);
 void wifi_enable_6m_rate(uint8_t enable);
-void wifi_station_dhcpc_event();
 bool wifi_adjust_ap_chan();
-bool system_overclock();
-bool system_restoreclock();
-bool system_get_string_from_flash(const char* source, char* destination, uint16_t size);
 
-void* eagle_lwip_getif(uint32_t index);
-void eagle_lwip_if_free(void* vif);
-void wifi_station_start();
-void wifi_station_stop();
-void wifi_softap_start(uint32_t restart);
-void wifi_softap_stop(uint32_t restart);
-void wifi_mode_set(uint8_t mode);
-int get_fpm_auto_sleep_flag();
-void cnx_sta_connect_cmd(void* config, uint32_t channel);
-void cnx_sta_scan_cmd(scan_config* config, scan_done_cb_t callback, void* argument);
-void cnx_node_leave(void* vif, void* node);
-void scan_cancel();
-void ieee80211_sta_new_state(void* ic, int state, int argument);
-void ic_set_vif(int a, int b, int c, int d, int e);
-int8_t ic_get_rssi(int interface, const uint8_t* node);
-int ieee80211_send_mgmt(void* vif, int subtype, int argument);
-int ieee80211_freedom_output(void* vif, uint8_t* buffer, int length, bool systemSequence);
-void ieee80211_phy_init(uint32_t mode);
-void ieee80211_ht_attach(void* ic);
-uint8_t ieee80211_regdomain_max_chan();
-uint8_t ieee80211_regdomain_min_chan();
-bool ieee80211_regdomain_chan_in_range(uint8_t channel);
-const void* ieee80211_regdomain_get_country();
-int ieee80211_rfid_locp_recv_open();
-void ieee80211_rfid_locp_recv_close();
-int register_ieee80211_rfid_locp_recv_cb(rfid_locp_cb_t callback);
-void unregister_ieee80211_rfid_locp_recv_cb();
-int rc_set_rate_limit_id(uint8_t mode, uint8_t interface, uint8_t maximum, uint8_t minimum);
-const uint8_t* chm_get_current_channel();
-void chm_set_current_channel(void* channel);
-void wDev_Set_Beacon_Int(uint32_t interval);
-void wDev_SetMacAddress(int index, const uint8_t* mac);
-void wDevDisableRx();
-void wDevEnableRx();
-void wdev_go_sniffer();
-void wdev_exit_sniffer();
-void pm_set_sleep_type_from_upper(uint8_t type);
-sleep_type_t pm_get_sleep_type();
-void pm_set_gpio_wakeup_pin(uint32_t pin, GPIO_INT_TYPE type);
-void pm_clear_gpio_wakeup_pin();
-int hexstr2bin(const char* hex, uint8_t* buffer, size_t length);
 int pbkdf2_sha1(const char* passphrase, const uint8_t* ssid, size_t ssidLength, int iterations, uint8_t* buffer, size_t length);
 }
 
-int sdkDhcpStart(void* netif) asm("dhcp_start");
-void sdkDhcpStop(void* netif) asm("dhcp_stop");
-void sdkDhcpCleanup(void* netif) asm("dhcp_cleanup");
 void sdkDhcpsStart(ip_info* info) asm("dhcps_start");
 void sdkDhcpsStop() asm("dhcps_stop");
-void sdkNetifSetDefault(void* netif) asm("netif_set_default");
 void sdkNetifSetAddr(void* netif, const ip_addr_t* address, const ip_addr_t* netmask, const ip_addr_t* gateway) asm("netif_set_addr");
 extern void* sdkNetifDefault asm("netif_default");
 
@@ -480,7 +422,7 @@ namespace {
     params[kApPasswordEnd] = 0U;
     const uint32_t authmode = static_cast<uint32_t>(config->authmode);
     params[kApAuthmode] = static_cast<uint8_t>((authmode >= 6U || authmode == AUTH_WEP) ? 0U : authmode);
-    params[kApChannel] = ieee80211_regdomain_chan_in_range(config->channel) ? config->channel : ieee80211_regdomain_min_chan();
+    params[kApChannel] = (ieee80211_regdomain_chan_in_range(config->channel) != 0U) ? config->channel : ieee80211_regdomain_min_chan();
     params[kApHidden] = (config->ssid_hidden < 2U) ? config->ssid_hidden : 0U;
     params[kApMaxConnection] = (config->max_connection > maximumConnections) ? maximumConnections : config->max_connection;
     uint16_t interval = config->beacon_interval;
@@ -806,12 +748,13 @@ bool wifi_station_ap_change(uint8_t current_ap_id) {
   return true;
 }
 
+// cppcheck-suppress constParameterPointer ; the SDK's prototype
 bool wifi_station_scan(scan_config* config, scan_done_cb_t cb) {
   const uint8_t* const vif = stationVif();
   const uint8_t mode = wifi_get_opmode();
   if(!hasStation(mode) || vif == nullptr || specialMode()) { return false; }
   scannum = 0U;
-  cnx_sta_scan_cmd(config, cb, &g_ic[gScan]);
+  cnx_sta_scan_cmd(config, reinterpret_cast<ScanDone>(cb), &g_ic[gScan]);
   return true;
 }
 
@@ -906,7 +849,7 @@ bool wifi_station_disconnect() {
   }
   if((field<uint32_t>(stationVif(), vifState) & (1U << 25U)) == 0U) {
     eagle_lwip_if_free(vif);
-    ic_set_vif(0, 0, 0, 0, 0);
+    ic_set_vif(0U, 0U, nullptr, 0U, 0U);
   }
   return true;
 }
@@ -1207,7 +1150,7 @@ void wifi_disable_gpio_wakeup() {
   pm_clear_gpio_wakeup_pin();
 }
 
-sleep_type_t wifi_get_sleep_type() { return pm_get_sleep_type(); }
+sleep_type_t wifi_get_sleep_type() { return static_cast<sleep_type_t>(pm_get_sleep_type()); }
 
 uint8_t wifi_get_channel() { return chm_get_current_channel()[6]; }
 
@@ -1354,7 +1297,7 @@ bool wifi_set_macaddr(uint8_t if_index, uint8_t* macaddr) {
   ets_memcpy(info.accessPointMac, macaddr, 6U);
   if(netif != nullptr) {
     ets_memcpy(netif + netifMac, macaddr, 6U);
-    const uint32_t restart = (g_ic[gSpecialMode] == 2U) ? 1U : 0U;
+    const int restart = (g_ic[gSpecialMode] == 2U) ? 1 : 0;
     wifi_softap_stop(restart);
     wifi_softap_start(restart);
   }
@@ -1408,16 +1351,17 @@ int wifi_register_send_pkt_freedom_cb(freedom_outside_cb_t cb) {
 void wifi_unregister_send_pkt_freedom_cb() { field<freedom_outside_cb_t>(g_ic, gFreedomCallback) = nullptr; }
 
 // Sends a raw 802.11 frame on the station's interface, or in soft AP modes on the soft AP's.
+// cppcheck-suppress constParameterPointer ; the SDK's prototype
 int wifi_send_pkt_freedom(uint8_t* buf, int len, bool sys_seq) {
   const uint8_t mode = wifi_get_opmode();
-  uint8_t* vif = nullptr;
+  const uint8_t* vif = nullptr;
   if(mode == STATION_MODE) {
     vif = stationVif();
   } else if(hasAccessPoint(mode)) {
     vif = accessPointVif();
   }
   if(vif == nullptr) { return -10; }
-  return (ieee80211_freedom_output(vif, buf, len, sys_seq) != 0) ? -1 : 0;
+  return (ieee80211_freedom_output(vif, buf, static_cast<uint32_t>(len), sys_seq ? 1 : 0) != 0) ? -1 : 0;
 }
 
 int wifi_rfid_locp_recv_open() { return ieee80211_rfid_locp_recv_open(); }

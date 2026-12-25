@@ -14,10 +14,14 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PhyApi.hpp"
+
+using Esp8266Main::field;
+
 extern "C" {
 #include <ets_sys.h>
-
-using OpCallback = void (*)(const void* argument, int status);
 }
 
 namespace {
@@ -56,23 +60,13 @@ namespace {
 
   ChannelManager chm;
 
-  template<typename T>
-  T& field(void* base, size_t offset) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset); }
-
   uint16_t frequencyOf(const uint8_t* channel) { return field<uint16_t>(const_cast<uint8_t*>(channel), 4); }
 
 } // namespace
 
 extern "C" {
 
-extern uint8_t g_ic[];
-extern uint8_t BcnEb_update;
-
-void phy_change_channel(uint32_t frequency, int calibrate, int unused);
-uint8_t ieee80211_chan2ieee(const uint8_t* channel);
-void chm_set_current_channel(const uint8_t* channel);
 void chm_end_op(int status);
-void chm_cancel_op();
 
 } // extern "C"
 

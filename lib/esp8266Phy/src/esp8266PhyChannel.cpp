@@ -6,16 +6,12 @@
 #error "esp8266PhyChannel replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif
 
+#include "esp8266PhyApi.hpp"
 #include "esp8266PhyChip.hpp"
 
 using namespace Esp8266Phy;
 
 extern "C" {
-void chip_v6_set_chan_offset(uint8_t channel, int offset);
-uint32_t phy_get_check_flag(int unused);
-
-extern uint8_t chan14_mic_en;
-extern uint8_t init_rf_no_cal;
 }
 
 namespace {

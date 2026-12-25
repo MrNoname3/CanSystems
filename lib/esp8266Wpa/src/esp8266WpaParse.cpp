@@ -7,6 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266PhyApi.hpp"
+#include "esp8266WpaApi.hpp"
 #include "esp8266Net80211ScanIe.hpp"
 
 namespace ScanIe = Esp8266Net80211::ScanIe;
@@ -18,8 +20,6 @@ static_assert(offsetof(ScanIe::Data, pmkid) == 24U, "the SDK's struct wpa_ie_dat
 // key parsers, the soft access point's default configuration, and lwIP's random sources. With
 // these here too, the firmware links without libwpa (scripts/esp8266_drop_libwpa.py).
 extern "C" {
-
-uint32_t phy_get_rand();
 
 int wpa_parse_wpa_ie(const uint8_t* element, size_t length, ScanIe::Data* data) { return ScanIe::parse(element, length, *data); }
 

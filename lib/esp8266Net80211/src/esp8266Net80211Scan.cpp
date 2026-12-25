@@ -14,15 +14,25 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Vif.hpp"
+#include "esp8266MainApi.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PhyApi.hpp"
+#include "esp8266PpApi.hpp"
+#include "esp8266WpaApi.hpp"
 #include "esp8266Net80211InputRules.hpp"
 #include "esp8266Net80211ScanRules.hpp"
+
+using Esp8266Main::field;
+using Esp8266Net80211::connectTimer;
+using Esp8266Net80211::stationVif;
 
 namespace Input = Esp8266Net80211::InputRules;
 namespace Scan = Esp8266Net80211::ScanRules;
 
 namespace {
 
-  using ScanDone = void (*)(void* argument, int status);
   using BeaconHook = void (*)(Input::Beacon* params);
 
   // gScanStruct, as pp.o, ieee80211_sta.o and wl_cnx.o read it. No member initialisers: the SDK
@@ -65,52 +75,7 @@ extern "C" {
 //  - a candidate (wl_cnx's): + 6 bit 2 "seen in this scan", + 0x22 / + 0x23 the DTIM period and
 //    count, + 0x78 its channel, 0x118 bytes; a channel: + 8 bit 2 "a probed SSID", bit 3 "a
 //    candidate".
-extern uint8_t g_ic[];
 extern uint8_t ethbroadcast[6] asm("ethbroadcast");   // the glue's symbol: lwIP 2's cc.h renames the plain name
-extern uint8_t ap_freq_force_to_scan;
-extern uint8_t test_freq_val_force_flag;
-
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
-void* pvPortZalloc(size_t size, const char* file, int line);
-uint8_t ieee80211_chan2ieee(const uint8_t* channel);
-int ieee80211_send_probereq(void* unused, const uint8_t* sa, const uint8_t* da, const uint8_t* bssid, const uint8_t* ssid, uint32_t ssidLength, uint8_t queueBit);
-int ieee80211_parse_wpa(const Input::Beacon* params);
-int ieee80211_parse_rsn(const Input::Beacon* params);
-int ieee80211_regdomain_is_active_scan(uint8_t ieee);
-int ieee80211_regdomain_chan_in_range(uint8_t ieee);
-char* wpa_config_parse_string(const char* text, size_t* length);
-int chm_acquire_lock(int requester, ScanDone granted, void* argument);
-void chm_release_lock();
-void chm_start_op(const uint8_t* channel, uint32_t maxMs, uint32_t minMs, void (*start)(const void*), void (*end)(const void*, int), const void* argument);
-void chm_cancel_op();
-void chm_return_home_channel();
-const uint8_t* chm_get_current_channel();
-void chip_v6_set_chan_offset(uint8_t ieee, int offset);
-int freq_change_sta_scan_force_enable();
-void freq_change_check_scan_start(ScanDone callback, void* argument);
-void freq_change_check_scan_done(int status, uint32_t type);
-void freq_changle_sta_scan_do_cb(int status);
-int pm_is_open();
-int pm_is_waked();
-void pm_post(int event);
-void pm_scan_lock();
-void pm_force_scan_unlock();
-int fpm_allow_tx();
-void fpm_do_wakeup();
-int ppTxPkt(void* m);
-int ppCheckTxIdle(int interface);
-void wDev_SetRxPolicy(int policy, int a, const uint8_t* bssid);
-bool wifi_softap_deauth(const uint8_t* mac);
-uint8_t* cnx_rc_search(const uint8_t* bssid);
-uint8_t* cnx_bss_alloc(const uint8_t* bssid, int rssi, int security);
-void cnx_rc_update_rssi(uint8_t* candidate, int rssi, int weight);
-void cnx_rc_update_state_metric(uint8_t* candidate, int metric, int a);
-void cnx_rc_update_age(uint8_t* candidate, int age, int a);
-void cnx_update_bss(uint8_t* candidate, Input::Beacon* params, const uint8_t* wh);
-void cnx_update_bss_more(uint8_t* candidate, Input::Beacon* params, int probeResponse);
-void cnx_add_rc(uint8_t* candidate);
-void cnx_remove_rc(uint8_t* candidate);
-void cnx_connect_timeout(void* arg);
 
 ScanState gScanStruct;
 uint8_t freq_change_check_softap_link_enable;
@@ -122,26 +87,12 @@ uint8_t auth_type;                                // the security in use, the on
 uint16_t scannum;                                 // scan list entries ever added
 uint8_t TestStaFreqCalValOK = 1U;
 
-void ieee80211_scan_attach(uint8_t* ic);
 void freq_changle_enable_softap_link_check(uint8_t on);
 void freq_changle_scan_start(int requester, ScanDone callback, void* argument);
-int scan_start(uint32_t type, uint8_t requester, ScanDone callback, void* argument);
 void scan_pm_channel_op_cb();
-void scan_cancel();
-void scan_add_bssid(const uint8_t* bssid);
-void scan_remove_bssid();
-void scan_hidden_ssid(uint8_t on);
-void scan_set_act_duration(uint32_t maxMs, uint32_t minMs);
-void scan_set_pas_duration(uint32_t ms);
-void scan_add_probe_ssid(uint32_t slot, const uint8_t* ssid, uint32_t length, uint8_t mode);
-void scan_remove_probe_ssid(uint32_t slot);
 void scan_clear_channles();
-void scan_set_desChan(uint8_t channel);
-uint32_t scan_get_type();
 void cannel_scan_connect_state();
-void scan_connect_state(void* arg);
 int scan_profile_check(const uint8_t* wh, const Input::Beacon* params);
-int scan_parse_beacon(void* m, Input::Beacon* params, int probeResponse);
 int scan_check_hidden(const uint8_t* ssidIe);
 }
 
@@ -152,11 +103,6 @@ static_assert(offsetof(ScanState, filter) == 0x48U, "the SDK's gScanStruct");
 static_assert(sizeof(bss_info) == 0x50U && offsetof(bss_info, esp_mesh_ie) == 0x3cU, "the SDK's scan list entry");
 
 namespace {
-
-  template<typename T>
-  T& field(void* base, uint32_t offset) {
-    return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset);
-  }
 
   constexpr uint32_t stateRunning = 0x01U;
   constexpr uint32_t stateOnChannel = 0x02U;
@@ -210,8 +156,6 @@ namespace {
   ETSTimer wakeTimer;
 
   ScanState& scan() { return gScanStruct; }
-  uint8_t* stationVif() { return field<uint8_t*>(g_ic, 0x10); }
-  ETSTimer* connectTimer(uint8_t* vif) { return &field<ETSTimer>(vif, 4); }
   uint32_t icFlags() { return field<uint32_t>(field<uint8_t*>(g_ic, 0), 0); }
   uint8_t* currentNode() { return field<uint8_t*>(field<uint8_t*>(g_ic, 0), 0x360); }
   uint8_t* channelTable() { return g_ic + 0x84; }
@@ -232,7 +176,7 @@ namespace {
 
   void armOnce(ETSTimer* timer, uint32_t ms) { ets_timer_arm_new(timer, static_cast<int>(ms), 0, 1); }
 
-  void scanDone(void* unused, int status);
+  void scanDone(const void* unused, int status);
   void scanNextChannel();
 
   void wakeTimeout(void* arg) {
@@ -269,7 +213,7 @@ namespace {
     }
   }
 
-  void opStart(const void* arg) {
+  void opStart(const void* arg, int /*status*/) {
     const uint8_t* const channel = static_cast<const uint8_t*>(arg);
     ScanState& s = scan();
     clearState(stateOpPending);
@@ -382,7 +326,7 @@ namespace {
     }
   }
 
-  void scanDone(void* unused, int status) {
+  void scanDone(const void* unused, int status) {
     (void)unused;
     ScanState& s = scan();
     uint8_t* const vif = stationVif();

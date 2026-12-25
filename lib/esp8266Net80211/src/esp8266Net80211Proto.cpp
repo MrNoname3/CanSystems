@@ -16,6 +16,13 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PpApi.hpp"
+#include "esp8266WpaApi.hpp"
+
+using Esp8266Main::field;
+
 namespace {
 
   // Layouts used below, besides those esp8266Net80211Output.cpp lists:
@@ -56,9 +63,6 @@ namespace {
   // The rates an ERP rate set has all of, in 500 kbit/s, in increasing order.
   alignas(4) const uint32_t erpRates[] PROGMEM = { 2U, 4U, 11U, 22U, 12U, 24U, 48U };
 
-  template<typename T>
-  T& field(void* base, size_t offset) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset); }
-
   uint8_t* descriptorBuffer(uint8_t* m) { return reinterpret_cast<uint8_t*>(field<uint32_t*>(m, 4)[1]); }
 
   // Makes room for `length` bytes in front of the frame's body.
@@ -93,21 +97,6 @@ namespace {
 
 extern "C" {
 #include <ets_sys.h>
-
-extern uint8_t g_ic[];
-
-uint8_t sdkPbufFree(void* p) asm("pbuf_free");  // the glue's symbol: lwIP 2 renames the plain name
-void esf_buf_recycle(void* m, int type);
-int ppTxPkt(void* m);
-int ppRegisterTxCallback(void (*callback)(), int id);
-void ieee80211_tx_mgt_cb();
-int ieee80211_send_mgmt(uint8_t* vif, int subtype, uint32_t argument);
-int ieee80211_sta_new_state(uint8_t* ic, int state, int argument);
-void cnx_auth_timeout(void* arg);
-int chm_check_same_channel();
-
-void ieee80211_set_tim(uint8_t* node, uint32_t set);
-void pwrsave_flushq(uint8_t* node, uint32_t age);
 
 // --- ieee80211_proto.o -----------------------------------------------------------------------
 
@@ -189,7 +178,8 @@ void ieee80211_set_tim(uint8_t* node, uint32_t set) {
 
 // Queues a frame for a station in power save. Returns 1 when the queue is full and the frame has
 // been dropped.
-uint32_t ieee80211_pwrsave(uint8_t* node, uint8_t* m) {
+uint32_t ieee80211_pwrsave(uint8_t* node, void* packet) {
+  uint8_t* const m = static_cast<uint8_t*>(packet);
   const int32_t queued = field<int32_t>(node, 0xc0);
   if(queued >= field<int32_t>(node, 0xc4)) {
     ++field<uint32_t>(node, 0xc8);
@@ -271,7 +261,8 @@ uint32_t ieee80211_crypto_setkey() { return 0U; }
 
 // Puts the cipher header on a frame going out to the current node; returns its key, or null
 // without one.
-uint8_t* ieee80211_crypto_encap(uint8_t* vif, uint8_t* m) {
+uint8_t* ieee80211_crypto_encap(uint8_t* vif, void* packet) {
+  uint8_t* const m = static_cast<uint8_t*>(packet);
   const uint8_t* const node = field<uint8_t*>(vif, 0x90);
   uint32_t index = node[0xe8];
   uint32_t keyId = 0U;
@@ -288,7 +279,8 @@ uint8_t* ieee80211_crypto_encap(uint8_t* vif, uint8_t* m) {
 
 // Checks a received frame's cipher header and takes it off; returns its key, or null when the
 // frame is not to be taken.
-uint8_t* ieee80211_crypto_decap(uint8_t* vif, uint8_t* m, uint32_t headerLength) {
+uint8_t* ieee80211_crypto_decap(uint8_t* vif, void* packet, uint32_t headerLength) {
+  uint8_t* const m = static_cast<uint8_t*>(packet);
   if(static_cast<uint32_t>(field<uint16_t>(m, 0x14)) + field<uint16_t>(m, 0x16) < 32U) { return nullptr; }
   const uint8_t* const wh = descriptorBuffer(m);
   const uint8_t* const node = field<uint8_t*>(vif, 0x90);

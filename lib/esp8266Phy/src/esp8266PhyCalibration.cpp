@@ -6,6 +6,9 @@
 #error "esp8266PhyCalibration replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266MainApi.hpp"
+#include "esp8266PhyApi.hpp"
 #include "esp8266PhyChip.hpp"
 
 #include <c_types.h>
@@ -13,11 +16,6 @@
 using namespace Esp8266Phy;
 
 extern "C" {
-void Cache_Read_Disable();
-void Cache_Read_Enable_New();
-
-uint32_t phy_get_bb_evm();
-int phy_get_bb_freqoffset();
 }
 
 namespace {

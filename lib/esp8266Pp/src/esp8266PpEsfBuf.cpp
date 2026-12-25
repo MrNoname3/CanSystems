@@ -14,19 +14,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266PpApi.hpp"
 #include "esp8266PpTypes.hpp"
 
 extern "C" {
 #include <ets_sys.h>
 
 extern uint8_t wDevCtrl[];
-
-void* pvPortZalloc(size_t size, const char* file, int line);
-
-void* esf_buf_alloc(void* pbuf, uint32_t type, uint32_t length);
-void esf_buf_recycle(void* buffer, uint32_t type);
-void esf_buf_setup();
-void* esf_rx_buf_alloc(uint32_t type);
 }
 
 namespace {

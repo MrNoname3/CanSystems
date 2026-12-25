@@ -6,6 +6,7 @@
 #error "esp8266PhyReceive replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif
 
+#include "esp8266PhyApi.hpp"
 #include "esp8266PhyChip.hpp"
 
 using namespace Esp8266Phy;

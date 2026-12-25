@@ -12,19 +12,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
-extern "C" {
-size_t ets_strlen(const char* s);
+#include "esp8266MainApi.hpp"
 
+extern "C" {
 uint32_t divide(uint32_t* n, int base);
 int skip_atoi(const char** s);
-int ets_vsnprintf(char* buf, size_t size, const char* fmt, va_list args);
 int ets_vsprintf(char* buf, const char* fmt, va_list args);
-int ets_sprintf(char* buf, const char* fmt, ...);
 int ets_snprintf(char* buf, size_t size, const char* fmt, ...);
 char* ets_strcat(char* dst, const char* src);
 const char* ets_strrchr(const char* s, int c);
 const char* ets_strchr(const char* s, int c);
-uint8_t bit_popcount(uint32_t value);
 }
 
 namespace {
@@ -105,7 +102,7 @@ namespace {
   // A %s field: the string, or the ROM's "<NULL>" for a null one, padded with spaces to width.
   char* stringField(char* str, const char* end, const char* s, int width, uint32_t flags) {
     if(s == nullptr) { s = nullString; }
-    const int len = static_cast<int>(ets_strlen(s));
+    const int len = ets_strlen(s);
     if((flags & left) == 0U) {
       while(len < width--) { put(str++, end, ' '); }
     }

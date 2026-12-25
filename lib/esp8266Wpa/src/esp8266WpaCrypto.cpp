@@ -1,8 +1,11 @@
+#include "esp8266Net80211Bytes.hpp"
 #include "esp8266WpaCrypto.hpp"
 
 #include <string.h>
 
 #include <bearssl/bearssl.h>
+
+using Esp8266Net80211::be32;
 
 namespace Esp8266Wpa::Crypto {
 
@@ -28,10 +31,6 @@ namespace Esp8266Wpa::Crypto {
       (void)br_hmac_out(&context, out);
       secureZero(&keyContext, sizeof(keyContext));
       secureZero(&context, sizeof(context));
-    }
-
-    uint32_t be32(const uint8_t* p) {
-      return (static_cast<uint32_t>(p[0]) << 24U) | (static_cast<uint32_t>(p[1]) << 16U) | (static_cast<uint32_t>(p[2]) << 8U) | p[3];
     }
 
     // Every forward AES-128 block goes through the constant-time CTR implementation that TLS

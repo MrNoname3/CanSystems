@@ -6,6 +6,7 @@
 #error "esp8266PhyInit replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif
 
+#include "esp8266PhyApi.hpp"
 #include "esp8266PhyChip.hpp"
 
 #include <string.h>
@@ -30,13 +31,6 @@ void gpio_output_set(uint32_t set, uint32_t clear, uint32_t enable, uint32_t dis
 void Uart_Init(uint8_t uart);
 void uart_buff_switch(uint8_t uart);
 
-void register_phy_ops(const PhyOperations* table);
-void register_get_phy_addr(const PhyOperations* table);
-uint32_t get_chip_version();
-void pm_set_sleep_cycles(uint32_t cycles);
-void pm_wakeup_opt(uint32_t cause, uint32_t mask);
-void pm_wait4wakeup(uint32_t mode);
-
 void rom_chip_v5_enable_cca();
 void rom_chip_v5_disable_cca();
 
@@ -46,7 +40,6 @@ int chip_v6_set_chanfreq(uint32_t frequency, int calibrate, int unused);
 int chip_v6_initialize_bb();
 int rtc_mem_recovery(void* first, const void* last, uint32_t offset);
 bool rtc_mem_check(int check);
-void write_data_to_rtc(const uint8_t* data);
 
 void (**g_phyFuns)();
 PhySettings chip6_phy_init_ctrl;

@@ -14,13 +14,14 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266WpaApi.hpp"
 #include "esp8266Net80211InputRules.hpp"
 
+using Esp8266Main::field;
+
 extern "C" {
-using SendAction = int (*)(uint8_t* vif, int category, int action, const void* argument);
-using RecvAction = int (*)(uint8_t* vif, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm);
-using GetKey = uint8_t* (*)(const uint8_t* address);
-using VendorReceive = void (*)(const uint8_t* address, const uint8_t* element, uint8_t length);
 }
 
 namespace {
@@ -52,9 +53,6 @@ namespace {
   alignas(4) const char typeMismatch[] PROGMEM = "VENDOR ACTION: type dismatch %d";
   alignas(4) const char attachError[] PROGMEM = "ieee80211_action_vendor_spec_attach register recv call back error\n";
 
-  template<typename T>
-  T& field(void* base, size_t offset) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset); }
-
   int sendInvalid(uint8_t* /*vif*/, int /*category*/, int /*action*/, const void* /*argument*/) { return -1; }
   int recvInvalid(uint8_t* /*vif*/, const uint8_t* /*wh*/, const uint8_t* /*frm*/, const uint8_t* /*efrm*/) { return -1; }
 
@@ -67,7 +65,7 @@ namespace {
 
   uint32_t lastNonce;
   uint8_t lastReceivedNonce[4];
-  GetKey getKey[2];
+  VendorGetKey getKey[2];
   VendorReceive vendorReceive[2];
 
   // The handler slot of a category and action; none for one that has no slot.
@@ -92,16 +90,10 @@ namespace {
 extern "C" {
 #include <ets_sys.h>
 
-extern uint8_t g_ic[];
 extern const Cipher ccmp;
 
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 uint8_t wifi_get_opmode();
-void* ieee80211_getmgtframe(uint8_t** body, int headroom, int length);
-void ieee80211_send_setup(uint8_t* vif, void* m, uint8_t type, int tid, const uint8_t* sa, const uint8_t* da, const uint8_t* bssid);
-int ppTxPkt(void* m);
 
-int ieee80211_recv_action_register(int category, uint32_t action, RecvAction handler);
 uint8_t* get_iav_key(const uint8_t* address, uint32_t index);
 uint8_t* ieee80211_add_action_vendor_spec_esp(uint8_t* frm);
 void* ieee80211_alloc_action_vendor_spec(uint8_t* vif, const uint8_t* da, const uint8_t* data, uint32_t length, uint8_t* key);
@@ -181,7 +173,7 @@ uint8_t* get_iav_key(const uint8_t* address, uint32_t index) {
   return getKey[index](address);
 }
 
-int register_ieee80211_action_vendor_get_key_cb(uint32_t index, GetKey callback) {
+int register_ieee80211_action_vendor_get_key_cb(uint32_t index, VendorGetKey callback) {
   if(index >= 2U || callback == nullptr) { return -1; }
   getKey[index] = callback;
   return 0;

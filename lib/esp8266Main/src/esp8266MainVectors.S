@@ -1,3 +1,5 @@
+#ifdef ARDUINO_ARCH_ESP8266
+
 // The exception vectors of the SDK's libmain (vector.o, debug-, kernel-, double-, user- and
 // nmi-vector.o). The linker script places each .*Vector.text section at its fixed offset from VECBASE,
 // so a vector starts its section and reaches its handler with call0: a literal in front would move it.
@@ -178,3 +180,5 @@ _NMILevelVector:
         rfi     3
 
         .end    no-transform
+
+#endif

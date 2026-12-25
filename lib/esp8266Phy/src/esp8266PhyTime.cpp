@@ -1,3 +1,4 @@
+#include "esp8266PhyApi.hpp"
 #include "esp8266PhyTime.hpp"
 
 namespace {

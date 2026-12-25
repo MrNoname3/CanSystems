@@ -1,3 +1,4 @@
+#include "esp8266Net80211Bytes.hpp"
 #include "esp8266Net80211InputRules.hpp"
 
 #include <string.h>
@@ -31,12 +32,6 @@ namespace Esp8266Net80211::InputRules {
     constexpr uint8_t categoryBlockAck = 3U;
     constexpr uint8_t categoryHt = 7U;
     constexpr uint8_t categoryVendor = 127U;
-
-    uint32_t be32(const uint8_t* p) {
-      return (static_cast<uint32_t>(p[0]) << 24U) | (static_cast<uint32_t>(p[1]) << 16U) | (static_cast<uint32_t>(p[2]) << 8U) | p[3];
-    }
-
-    uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8U)); }
 
     // WRAP has a selector only under the RSN OUI.
     uint8_t cipherOf(uint32_t selector, uint32_t oui) {

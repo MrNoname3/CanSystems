@@ -1,3 +1,4 @@
+#include "esp8266Net80211Bytes.hpp"
 #include "esp8266WpaApCipher.hpp"
 
 #include <algorithm>
@@ -7,6 +8,8 @@
 
 #include "esp8266WpaCrypto.hpp"
 #include "esp8266WpaPmf.hpp"
+
+using Esp8266Net80211::isGroup;
 
 namespace Esp8266Wpa {
 
@@ -25,8 +28,6 @@ namespace Esp8266Wpa {
     constexpr size_t ccmpHeaderLength = 8U;
     constexpr size_t nonQosSlot = 16U;
     constexpr size_t managementSlot = 17U;
-
-    bool isGroup(const uint8_t* address) { return (address[0] & 0x01U) != 0U; }
 
     // The CCMP header's key ID and packet number, or false without the ExtIV bit.
     bool readCcmpHeader(const uint8_t* header, uint8_t& keyId, uint64_t& pn) {

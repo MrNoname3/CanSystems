@@ -13,103 +13,37 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266MainApi.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PhyApi.hpp"
+#include "esp8266PpApi.hpp"
+#include "esp8266WpaApi.hpp"
 #include "esp8266PpTypes.hpp"
 
 extern "C" {
 #include <ets_sys.h>
 #include <spi_flash.h>
 
-extern ETSTimer check_timeouts_timer;
-extern ETSTimer* timer_list;
-extern uint8_t timer2_ms_flag;
-extern uint32_t WdevTimOffSet;
-extern uint32_t rf_cal_sec;
-extern uint8_t* phy_rx_gain_dc_table;
-extern uint8_t pend_flag_periodic_cal;
-extern uint8_t pend_flag_noise_check;
-extern uint16_t lwip_timer_interval;
-extern uint8_t idle_timer_reopen_flag;
-extern uint16_t sleep_start_wait_time;
-extern uint8_t g_ic[];
 extern void (**g_phyFuns)(uint32_t block, uint32_t host, uint32_t reg, uint32_t value);
 
 void ets_set_idle_cb(void (*callback)(void* argument), void* argument);
-int ets_memcmp(const void* left, const void* right, size_t length);
-void ets_bzero(void* pointer, size_t length);
-void* pvPortZalloc(size_t size, const char* file, int line);
 uint32_t gpio_input_get();
-void reset_noise_timer(uint16_t interval);
-void periodic_cal_top(int a);
-void noise_check_loop(int a, int b);
-void clockgate_watchdog(int enable);
-void pp_soft_wdt_restart();
-void pp_soft_wdt_stop();
-void pp_disable_idle_timer();
-void pp_enable_idle_timer();
-void pp_try_enable_idle_timer();
-void ppProcessWaitQ();
-int ppCheckTxIdle(int interface);
-int ppTxPkt(EsfBuf* buffer);
-int ppRegisterTxCallback(void (*callback)(EsfBuf* buffer), int id);
-void* ieee80211_getmgtframe(uint8_t** body, int headroom, int length);
-void ieee80211_send_setup(uint8_t* vif, EsfBuf* buffer, uint8_t type, int tid, const uint8_t* sa, const uint8_t* da, const uint8_t* bssid);
-uint8_t* ic_get_addr(int interface);
-Trc* rc_get_trc(uint32_t interface, const uint8_t* node);
-Trc* rc_get_sta_trc(uint32_t interface);
-uint8_t rc_get_mask();
-uint32_t fpm_is_open();
-void fpm_close();
-void pm_wakeup_init(uint32_t mode, uint32_t again);
-uint8_t pm_goto_sleep(uint32_t mode);
-void pm_wait4wakeup(uint32_t mode);
-void pm_wakeup_opt(uint32_t options, uint32_t level);
-void pm_set_sleep_mode(uint32_t mode);
-void pm_set_sleep_cycles(uint32_t low, uint32_t high);
-void pm_rtc_clock_cali(void* state);
-uint32_t pm_rtc2usec(uint32_t ticks, uint32_t period);
-uint64_t pm_usec2rtc_64(uint64_t microseconds, uint32_t calibration);
 
-void pm_set_gpio_wakeup_pin(uint32_t pin, uint32_t type);
-void pm_clear_gpio_wakeup_pin();
 uint32_t pm_is_gpio_int_trig(uint32_t input, uint32_t pins, uint32_t levels);
-uint32_t pm_rtc_clock_cali_proc();
-uint32_t pm_get_ck170_period();
 void pm_set_sleep_time(uint32_t microseconds);
-uint32_t pm_rf_is_closed();
-void pm_set_sleep_type_from_upper(uint8_t type);
-uint8_t pm_get_sleep_type();
 void uart_tx_flush();
 void pm_suspend();
-void pm_shutdown();
 void pm_reset_idle_sleep();
 void pm_idle_sleep(void* argument);
-void pm_open(int32_t interface);
-void pm_onBcnRx(EsfBuf* buffer, const uint8_t* body, const uint8_t* end);
 void StopLightSleepSetFunc(int (*callback)());
 void LightSleepWakedCbSetFunc(void (*callback)());
-void pm_incr_active_cnt();
 void pm_disable_active_timer();
 void pm_enable_active_timer();
-void pm_keep_active_disable();
-void pm_keep_active_enable();
-void pm_enable_gpio_wakeup();
-void pm_attach();
 void pm_send_nullfunc(uint32_t sleeping, uint32_t watched);
-int pm_is_waked();
-int pm_is_open();
-void pm_scan_lock();
 void pm_try_scan_unlock();
-void pm_force_scan_unlock();
-uint32_t pm_scan_unlocked();
-uint8_t pm_allow_tx(uint32_t interface);
-int pm_assoc_parse(const uint8_t* response);
-void pm_set_addr(uint32_t interface, const uint8_t* node);
-uint8_t pm_sleep_for(const uint8_t* node);
-void pm_post(int event);
 uint32_t pm_get_idle_wait_time();
 }
-
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 
 // The power save state. The SDK's layout, as pm_rtc_clock_cali keeps its calibration at 4. No
 // member initialisers: it lives in .bss, zeroed before any code runs.
@@ -340,7 +274,7 @@ namespace {
   void setWakeOptions(uint32_t cycles) {
     uint32_t options = 0U;
     if((pmc.flags & flagBeacons) != 0U) {
-      pm_set_sleep_cycles(cycles, 0U);
+      pm_set_sleep_cycles(cycles);
       options = 8U;
     }
     const uint32_t flags = pmc.flags;
@@ -677,7 +611,9 @@ namespace {
 
   // Transmit callback of the sleep null frame: acknowledged, sleep; lost, send it again while the
   // DTIM is far enough.
-  void sleepNullSent(EsfBuf* buffer) {  // cppcheck-suppress constParameterCallback ; the transmit callback type's
+  // cppcheck-suppress constParameterCallback ; the transmit callback's type
+  void sleepNullSent(void* packet) {
+    const EsfBuf* const buffer = static_cast<const EsfBuf*>(packet);
     ets_timer_disarm(&pmc.nullTimer);
     if(state() == stateIdle) { return; }
     pmc.sleepNullOut = 0U;
@@ -715,7 +651,8 @@ namespace {
 
   // Transmit callback of the wake null frame: acknowledged, or given up after 16 tries, awake;
   // lost, send it again while the access point is still known.
-  void wakeNullSent(EsfBuf* buffer) {
+  void wakeNullSent(void* packet) {
+    EsfBuf* const buffer = static_cast<EsfBuf*>(packet);
     ets_timer_disarm(&pmc.nullTimer);
     if(state() == stateIdle) { return; }
     pmc.wakeNullOut = 0U;
@@ -991,7 +928,7 @@ uint32_t pm_is_gpio_int_trig(uint32_t input, uint32_t pins, uint32_t levels) { r
 uint32_t pm_rtc_clock_cali_proc() {
   pmc.period = 0U;
   g_phyFuns[38](106U, 2U, 8U, 0U);
-  pm_rtc_clock_cali(&pmc);
+  pm_rtc_clock_cali(reinterpret_cast<uint32_t*>(&pmc));
   return pmc.period;
 }
 
@@ -1003,7 +940,7 @@ uint32_t pm_get_ck170_period() {
   return pmc.period;
 }
 
-void pm_set_sleep_time(uint32_t microseconds) { pm_set_sleep_cycles(static_cast<uint32_t>(pm_usec2rtc_64(microseconds, pmc.period)), 0U); }
+void pm_set_sleep_time(uint32_t microseconds) { pm_set_sleep_cycles(static_cast<uint32_t>(pm_usec2rtc_64(microseconds, pmc.period))); }
 
 uint32_t pm_rf_is_closed() { return state() == stateAsleep ? 1U : 0U; }
 
@@ -1095,7 +1032,7 @@ void pm_open(int32_t interface) {
       return;
     }
     if(spi_flash_read(rf_cal_sec * flashchip->sector_size + gainTableOffset, reinterpret_cast<uint32_t*>(pmc.gainTable), gainTableLength) != SPI_FLASH_RESULT_OK) { sdkPrintf(readText); }
-    phy_rx_gain_dc_table = pmc.gainTable;
+    phy_rx_gain_dc_table = reinterpret_cast<uint32_t*>(pmc.gainTable);
   }
   const Trc* const trc = rc_get_sta_trc(static_cast<uint32_t>(interface));
   if(trc == nullptr) { return; }

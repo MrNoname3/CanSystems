@@ -1,3 +1,4 @@
+#include "esp8266Net80211Bytes.hpp"
 #include "esp8266Net80211ScanIe.hpp"
 
 #include <stdlib.h>
@@ -14,12 +15,6 @@ namespace Esp8266Net80211::ScanIe {
     constexpr uint32_t wpaElementType = 0x0050f201U;
     constexpr size_t selectorLength = 4U;
     constexpr size_t pmkidLength = 16U;
-
-    uint32_t be32(const uint8_t* p) {
-      return (static_cast<uint32_t>(p[0]) << 24U) | (static_cast<uint32_t>(p[1]) << 16U) | (static_cast<uint32_t>(p[2]) << 8U) | p[3];
-    }
-
-    uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8U)); }
 
     // The cipher suites under either OUI map alike; any other suite counts as none.
     int32_t cipherBits(uint32_t selector, uint32_t oui) {

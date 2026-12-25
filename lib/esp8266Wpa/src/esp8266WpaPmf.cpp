@@ -1,8 +1,11 @@
+#include "esp8266Net80211Bytes.hpp"
 #include "esp8266WpaPmf.hpp"
 
 #include <string.h>
 
 #include "esp8266WpaCrypto.hpp"
+
+using Esp8266Net80211::isGroup;
 
 namespace Esp8266Wpa {
 
@@ -17,10 +20,6 @@ namespace Esp8266Wpa {
     constexpr uint8_t saQueryResponse = 1U;
     constexpr uint16_t reasonClass2 = 6U;
     constexpr uint16_t reasonClass3 = 7U;
-
-    bool isGroup(const uint8_t* address) {
-      return (address[0] & 0x01U) != 0U;
-    }
 
     // Elapsed-time comparison that survives the millisecond counter wrapping.
     bool reached(uint32_t now, uint32_t when) {

@@ -11,7 +11,13 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PpApi.hpp"
+#include "esp8266WpaApi.hpp"
 #include "esp8266WpaIe.hpp"
+
+using Esp8266Main::field;
 
 extern "C" {
 #include <user_interface.h>
@@ -40,58 +46,20 @@ extern "C" {
 //    + 0x2bc / + 0x2c0 the access point's SSID, + 0x343 its hidden flag, + 0x578 its beacon
 //    interval, + 0x138 when data last went out; g_ic + 0x13c ... + 0x174 elements kept as a
 //    16-bit length and the bytes (+ 0x164 ... + 0x174 the ESP manufacturer elements).
-extern uint8_t g_ic[];
 extern uint8_t ethbroadcast[6] asm("ethbroadcast");   // the glue's symbol: lwIP 2's cc.h renames the plain name
-extern int16_t TestStaFreqCalValInput;
 
-void* ieee80211_getmgtframe(uint8_t** body, int headroom, int length);
-void* esf_buf_alloc(void* p, int type, int flags);
-void esf_buf_recycle(void* m, int type);
-int ppTxPkt(void* m);
-int chm_check_same_channel();
-uint32_t rc_get_trc_by_index(int index);
-uint8_t* cnx_node_search(const uint8_t* address);
-void ieee80211_pwrsave(uint8_t* node, void* m);
-uint8_t* ieee80211_crypto_encap(uint8_t* vif, void* m);
-uint8_t* ieee80211_add_htcap(uint8_t* frm, uint8_t* vif);
-uint8_t* ieee80211_add_htinfo(uint8_t* frm, uint8_t* vif);
-uint8_t* ieee80211_add_htcap_vendor(uint8_t* frm, uint8_t* vif);
-uint8_t* ieee80211_add_htinfo_vendor(uint8_t* frm, uint8_t* vif);
-uint8_t* ieee80211_add_countryie(uint8_t* frm, uint8_t* ic);
-uint8_t ieee80211_chan2ieee(const uint8_t* channel);
-uint8_t* ieee80211_add_ie_vendor_esp_manufacturer(uint8_t* frm, const uint8_t* oui, const uint8_t* data, uint8_t length);
-uint8_t* ieee80211_add_ie_vendor_esp_freq_annon(uint8_t* frm, uint8_t present, uint8_t mask, uint16_t value);
-uint8_t* ieee80211_add_ie_vendor_esp_simple_pair(uint8_t* frm, uint8_t b7, uint8_t b8, uint8_t b9, uint8_t b10, const uint8_t* data, uint8_t length);
-// lwIP 2's gluedebug.h turns this one into newlib's printf, which would link all of stdio.
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 // The SDK-facing pbuf functions of the lwIP glue, bound by their symbols as lwIP 2 renames them.
-uint8_t sdkPbufFree(void* p) asm("pbuf_free");
 void sdkPbufRef(void* p) asm("pbuf_ref");
 
-int ieee80211_output_pbuf(void* netif, void* p);
-void ieee80211_send_setup(uint8_t* vif, void* m, uint8_t type, int tid, const uint8_t* sa, const uint8_t* da, const uint8_t* bssid);
-int ieee80211_mgmt_output(uint8_t* vif, void* m, uint8_t type);
-void ieee80211_tx_mgt_cb();
-int ieee80211_send_nulldata(uint8_t* vif);
 uint8_t* ieee80211_add_rates(uint8_t* frm, const uint8_t* rates);
 uint8_t* ieee80211_add_xrates(uint8_t* frm, const uint8_t* rates);
-int ieee80211_send_probereq(void* unused, const uint8_t* sa, const uint8_t* da, const uint8_t* bssid, const uint8_t* ssid, uint32_t ssidLength, uint8_t queueBit);
 uint16_t ieee80211_getcapinfo(const uint8_t* channel);
-int net80211_send_mgmt(uint8_t* vif, int subtype, uint32_t argument);
 void* ieee80211_alloc_proberesp(uint8_t* vif, int legacy);
-int ieee80211_send_proberesp(uint8_t* vif, const uint8_t* da, int legacy);
 void* ieee80211_alloc_deauth(const uint8_t* vif, const uint8_t* da, int reason);
-int ieee80211_send_deauth(uint8_t* vif, const uint8_t* da, int reason);
-int ieee80211_freedom_output(const uint8_t* vif, const uint8_t* frame, uint32_t length, int sequence);
 void* ieee80211_beacon_alloc(uint8_t* vif, uint8_t* offsets);
 }
 
 namespace {
-
-  template<typename T>
-  T& field(void* base, uint32_t offset) {
-    return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset);
-  }
 
   constexpr uint8_t ieEssid = 0;
   constexpr uint8_t ieRates = 1;
@@ -314,7 +282,7 @@ namespace {
     return m;
   }
 
-  uint32_t rateControl(const uint8_t* node, void* m, uint32_t index);
+  Trc* rateControl(const uint8_t* node, void* m, uint32_t index);
 
   // The control words every management frame of send_mgmt() ends with.
   void finishManagement(const uint8_t* vif, const uint8_t* node, void* m) {
@@ -324,7 +292,7 @@ namespace {
     control(m, 6) = readMacClock();
     control(m, 0) &= ~1U;
     control(m, 0) = (control(m, 0) & ~2U) | (notStation ? 2U : 0U);
-    field<uint32_t>(m, 0x1c) = rateControl(node, m, notStation ? 1U : 0U);
+    field<Trc*>(m, 0x1c) = rateControl(node, m, notStation ? 1U : 0U);
     field<uint8_t>(field<uint32_t*>(m, 0x24), 8) = g_ic[0x7d];
   }
 
@@ -485,9 +453,9 @@ namespace {
 
   // The rate control a frame to node takes, by index; none for an unassociated node or a frame the
   // hardware sends at the basic rate (control word 0 bit 7).
-  uint32_t rateControl(const uint8_t* node, void* m, uint32_t index) {
-    if(node == nullptr || field<uint16_t>(const_cast<uint8_t*>(node), 0x1a) == 0U || (control(m, 0) & 0x80U) != 0U) { return 0; }
-    return rc_get_trc_by_index(static_cast<int>(index & 0xffU));
+  Trc* rateControl(const uint8_t* node, void* m, uint32_t index) {
+    if(node == nullptr || field<uint16_t>(const_cast<uint8_t*>(node), 0x1a) == 0U || (control(m, 0) & 0x80U) != 0U) { return nullptr; }
+    return rc_get_trc_by_index(index & 0xffU);
   }
 
   // The pool a dropped probe response's buffer goes back to, by its size.
@@ -533,7 +501,7 @@ int ieee80211_output_pbuf(void* netif, void* p) {
   control(m, 0) &= ~1U;
   control(m, 0) = (control(m, 0) & ~2U) | (notStation ? 2U : 0U);
   const uint16_t aid = notStation ? field<uint16_t>(node, 0x1a) : 0U;
-  field<uint32_t>(m, 0x1c) = rateControl(node, m, aid);
+  field<Trc*>(m, 0x1c) = rateControl(node, m, aid);
   setDescriptor(m);
   if((control(m, 0) & 0x100U) == 0U) { sdkPbufRef(p); }
 
@@ -598,7 +566,7 @@ int ieee80211_mgmt_output(uint8_t* vif, void* m, uint8_t type) {
   return sendOrQueue(m);
 }
 
-void ieee80211_tx_mgt_cb() {}
+void ieee80211_tx_mgt_cb(void* /*packet*/) {}
 
 int ieee80211_send_nulldata(uint8_t* vif) {
   uint8_t* const node = field<uint8_t*>(vif, 0x90);
@@ -625,7 +593,7 @@ int ieee80211_send_nulldata(uint8_t* vif) {
   control(m, 6) = readMacClock();
   control(m, 0) &= ~1U;
   control(m, 0) = (control(m, 0) & ~2U) | (notStation ? 2U : 0U);
-  field<uint32_t>(m, 0x1c) = rateControl(node, m, aid);
+  field<Trc*>(m, 0x1c) = rateControl(node, m, aid);
   return sendOrQueue(m);
 }
 
@@ -683,7 +651,7 @@ int ieee80211_send_probereq(void* unused, const uint8_t* sa, const uint8_t* da, 
   control(m, 6) = readMacClock();
   control(m, 0) &= ~1U;
   control(m, 0) &= ~2U;
-  field<uint32_t>(m, 0x1c) = ((control(m, 0) & 0x80U) == 0U) ? rc_get_trc_by_index(0) : 0U;
+  field<Trc*>(m, 0x1c) = ((control(m, 0) & 0x80U) == 0U) ? rc_get_trc_by_index(0U) : nullptr;
   field<uint8_t>(field<uint32_t*>(m, 0x24), 8) = g_ic[0x7d];
   control(m, 4) = 1U << (queueBit & 0x1fU);
   ppTxPkt(m);
@@ -756,7 +724,7 @@ void* ieee80211_alloc_proberesp(uint8_t* vif, int legacy) {
     frm += 3;
   }
   if(g_ic[0x208] == 1U && g_ic[0x209] != 0U) { frm = addChannelSwitch(frm); }
-  frm = ieee80211_add_countryie(frm, g_ic);
+  frm = ieee80211_add_countryie(frm);
   frm = ieee80211_add_xrates(frm, g_ic + 0x2c);
   frm = addFreqAnnouncement(frm);
   frm = addVifElements(frm, vif);
@@ -781,7 +749,7 @@ int ieee80211_send_proberesp(uint8_t* vif, const uint8_t* da, int legacy) {
   uint8_t* const node = field<uint8_t*>(vif, 0x90);
   finishOwn(m);
   control(m, 0) |= 0x80000000U;
-  field<uint32_t>(m, 0x1c) = rateControl(node, m, (node == nullptr) ? 0U : field<uint16_t>(node, 0x1a));
+  field<Trc*>(m, 0x1c) = rateControl(node, m, (node == nullptr) ? 0U : field<uint16_t>(node, 0x1a));
   if(chm_check_same_channel() == 0) {           // off the channel a probe response is stale: drop it
     esf_buf_recycle(m, recycleType(proberespLength));
     return 0;
@@ -809,7 +777,7 @@ int ieee80211_send_deauth(uint8_t* vif, const uint8_t* da, int reason) {
   ieee80211_send_setup(vif, m, 0xc0, 0x10, own, da, own);
   uint8_t* const node = field<uint8_t*>(vif, 0x90);
   finishOwn(m);
-  field<uint32_t>(m, 0x1c) = rateControl(node, m, (node == nullptr) ? 0U : field<uint16_t>(node, 0x1a));
+  field<Trc*>(m, 0x1c) = rateControl(node, m, (node == nullptr) ? 0U : field<uint16_t>(node, 0x1a));
   return sendOrQueue(m);
 }
 
@@ -906,7 +874,7 @@ namespace {
     }
     field<uint8_t*>(offsets, 0x14) = frm;
     if(g_ic[0x208] == 1U && g_ic[0x209] != 0U) { frm = addChannelSwitch(frm); }
-    frm = ieee80211_add_countryie(frm, g_ic);
+    frm = ieee80211_add_countryie(frm);
     if(erpChannel(field<uint32_t>(channel, 0))) {
       field<uint8_t*>(offsets, 0x1c) = frm;
       frm = addErp(frm, g_ic);

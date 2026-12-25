@@ -15,6 +15,13 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PpApi.hpp"
+#include "esp8266WpaApi.hpp"
+
+using Esp8266Main::field;
+
 namespace {
 
   // Layouts used below, besides those esp8266Net80211Output.cpp lists:
@@ -65,9 +72,6 @@ namespace {
     uint16_t sequence;
   };
 
-  template<typename T>
-  T& field(void* base, size_t offset) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset); }
-
   uint32_t& control(void* m, uint32_t word) { return field<uint32_t*>(static_cast<uint8_t*>(m), 0x24)[word]; }
 
   void setBit(uint8_t* set, uint32_t bit) { set[bit / 8U] |= static_cast<uint8_t>(1U << (bit % 8U)); }
@@ -82,20 +86,6 @@ namespace {
 extern "C" {
 #include <ets_sys.h>
 
-extern uint8_t g_ic[];
-
-using SendAction = int (*)(uint8_t* vif, int category, int action, const void* argument);
-using RecvAction = int (*)(uint8_t* vif, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm);
-
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
-uint8_t* ieee80211_find_channel(uint8_t* ic, uint32_t frequency, uint32_t flags);
-uint8_t ieee80211_chan2ieee(const uint8_t* channel);
-int ieee80211_recv_action_register(int category, uint32_t action, RecvAction handler);
-int ieee80211_send_action_register(int category, uint32_t action, SendAction handler);
-int ieee80211_send_action(uint8_t* vif, int category, uint32_t action, const void* argument);
-void* ieee80211_getmgtframe(uint8_t** body, int headroom, int length);
-uint32_t rc_get_trc_by_index(int index);
-int ieee80211_mgmt_output(uint8_t* vif, void* m, uint8_t type);
 void ieee80211_ht_node_cleanup(uint8_t* vif);
 void ieee80211_parse_htcap(uint8_t* vif, const uint8_t* ie);
 
@@ -282,7 +272,7 @@ namespace {
     control(m, 0) = (control(m, 0) & ~2U) | (notStation ? 2U : 0U);
     uint8_t* const node = field<uint8_t*>(vif, 0x90);
     const bool rated = field<uint16_t>(node, 0x1a) != 0U && (control(m, 0) & 0x80U) == 0U;
-    field<uint32_t>(packet, 0x1c) = rated ? rc_get_trc_by_index(notStation ? 1 : 0) : 0U;
+    field<Trc*>(packet, 0x1c) = rated ? rc_get_trc_by_index(notStation ? 1U : 0U) : nullptr;
     field<uint8_t>(field<uint8_t*>(packet, 0x24), 8) = g_ic[0x7d];
     return ieee80211_mgmt_output(vif, m, subtypeAction);
   }

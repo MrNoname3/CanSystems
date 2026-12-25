@@ -17,8 +17,26 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Bytes.hpp"
+#include "esp8266Net80211Vif.hpp"
+#include "esp8266MainApi.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PhyApi.hpp"
+#include "esp8266PpApi.hpp"
+#include "esp8266WpaApi.hpp"
 #include "esp8266Net80211InputRules.hpp"
 #include "esp8266Net80211StaRules.hpp"
+
+using Esp8266Main::field;
+using Esp8266Net80211::beaconTimer;
+using Esp8266Net80211::bodyLengthOf;
+using Esp8266Net80211::connectTimer;
+using Esp8266Net80211::frameOf;
+using Esp8266Net80211::le16;
+using Esp8266Net80211::receivedLength;
+using Esp8266Net80211::stationVif;
+using Esp8266Net80211::vifNode;
 
 namespace Input = Esp8266Net80211::InputRules;
 namespace Sta = Esp8266Net80211::StaRules;
@@ -36,66 +54,12 @@ extern "C" {
 //    + 0x20 its HT capability;
 //  - g_ic + 0 -> + 0x360 the current node, + 0x1de the WPS state, + 0x1e4 / + 0x1e8 -> the WPS and
 //    enterprise hooks, + 0x200 / + 0x214 the fast channel switch settings.
-extern uint8_t g_ic[];
 extern uint8_t info[];
 extern uint8_t gScanStruct[];
 extern void* event_cb;
-extern uint8_t reconnect_flag;
-extern uint8_t FreqCalCntForScan;
-
-void ppRecycleRxPkt(void* m);
-uint8_t ieee80211_chan2ieee(const uint8_t* channel);
-int ieee80211_send_mgmt(uint8_t* vif, int subtype, uint32_t argument);
-int ieee80211_crypto_decap(uint8_t* vif, void* m, uint32_t headerLength);
-void* ieee80211_decap(void* m, const uint8_t* wh, uint32_t length, uint32_t headerLength);
-void ieee80211_deliver_data(uint8_t* vif, void* m);
-int ieee80211_parse_beacon(void* m, Input::Beacon* params, int probeResponse, int rssi);
-int scan_parse_beacon(void* m, Input::Beacon* params, int probeResponse);
-int ieee80211_parse_action(uint8_t* vif, void* m);
-int ieee80211_recv_action(uint8_t* vif, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm);
-bool ieee80211_alloc_challenge(uint8_t* vif);
-int ieee80211_setup_rates(uint8_t* node, const uint8_t* rates, const uint8_t* xrates, int flags);
-void ieee80211_wme_updateparams(uint8_t* node, uint8_t* params);
-void ieee80211_ht_node_init(uint8_t* vif);
-void ieee80211_ht_updateparams(uint8_t* vif, const uint8_t* htcap, const uint8_t* htinfo);
-int ieee80211_setup_htrates(uint8_t* vif, const uint8_t* htcap, int flags);
-void ieee80211_setup_basic_htrates(uint8_t* vif, const uint8_t* htinfo);
-void ieee80211_set_shortslottime(uint8_t* ic, int on);
-void ic_bss_info_update(int interface, uint8_t* node, int a, int b);
-void chip_v6_rxmax_ext(int level);
-void cnx_sta_associated(uint8_t* vif, uint8_t* node, bool reassociated);
-void cnx_sta_leave(uint8_t* vif, uint8_t* node);
-void cnx_remove_all_rc();
-void cnx_connect_timeout(void* arg);
-void cnx_assoc_timeout(void* arg);
-void cnx_csa_fn(void* arg);
-uint8_t ieee80211_regdomain_min_chan();
-uint8_t ieee80211_regdomain_max_chan();
-void* eagle_lwip_if_alloc(uint8_t* vif, const uint8_t* mac, const uint8_t* ipInfo);
-void ic_set_vif(int interface, int on, const uint8_t* mac, int a, int b);
-void wDev_EnableUcRx(int interface);
-void wDev_DisableUcRx(int interface);
-void eagle_auth_done();
-void wpa_attach(uint8_t* ic);
-void wpa_config_bss(uint8_t* ic, const uint8_t* bssid);
-int wpa_sm_rx_eapol(const uint8_t* source, uint8_t* frame, size_t length);
-// lwIP 2's gluedebug.h turns this one into newlib's printf, which would link all of stdio.
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
-
-int ieee80211_parse_wmeparams(uint8_t* node, const uint8_t* ie);
-int ieee80211_sta_new_state(uint8_t* ic, int state, int argument);
-uint32_t net80211_sta_input(uint8_t* vif, void* m, int rssi, int nf);
-void sta_status_set(uint8_t status);
-bool wifi_station_start();
-bool wifi_station_stop();
 }
 
 namespace {
-
-  template<typename T>
-  T& field(void* base, uint32_t offset) {
-    return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset);
-  }
 
   constexpr int stateInit = 0;
   constexpr int stateAuth = 2;
@@ -131,24 +95,9 @@ namespace {
   bool rxGainLowered;
   ETSTimer channelSwitchTimer;
 
-  uint8_t* stationVif() { return field<uint8_t*>(g_ic, 0x10); }
-  uint8_t*& vifNode(uint8_t* vif) { return field<uint8_t*>(vif, 0x90); }
   int32_t& vifState(uint8_t* vif) { return field<int32_t>(vif, 0x44); }
-  ETSTimer* connectTimer(uint8_t* vif) { return &field<ETSTimer>(vif, 4); }
-  ETSTimer* beaconTimer(uint8_t* vif) { return &field<ETSTimer>(vif, 0x18); }
   uint8_t*& currentNode(uint8_t* ic) { return field<uint8_t*>(field<uint8_t*>(ic, 0), 0x360); }
   uint8_t& securityProtocol() { return g_ic[0x23c]; }
-
-  uint8_t*& frameOf(void* m) { return field<uint8_t*>(field<uint8_t*>(m, 4), 4); }
-  uint16_t& bodyLengthOf(void* m) { return field<uint16_t>(m, 0x16); }
-
-  // The receive length, FCS included, sits in one of two places chosen by bits 14-15.
-  uint16_t receivedLength(void* m) {
-    const uint32_t* const rx = field<uint32_t*>(m, 0x10);
-    return static_cast<uint16_t>((((rx[0] >> 14U) & 3U) == 0U) ? ((rx[0] >> 16U) & 0xfffU) : (rx[1] >> 8U));
-  }
-
-  uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8U)); }
 
   void armOnce(ETSTimer* timer, ETSTimerFunc* fn, uint32_t ms) {
     ets_timer_disarm(timer);
@@ -372,7 +321,7 @@ namespace {
     field<uint16_t>(node, 0x1a) = le16(wh + 28);
     if(field<uint32_t>(vif, 0x58) == 0U) { field<uint32_t>(vif, 0x58) = *reinterpret_cast<volatile uint32_t*>(0x60000624U); }
     field<uint32_t>(node, 8) &= ~2U;              // no QoS: the data path sends non-QoS frames
-    if(elements.wme != nullptr && ieee80211_parse_wmeparams(node, elements.wme) >= 0) { ieee80211_wme_updateparams(node, node + Sta::wmeCountOffset); }
+    if(elements.wme != nullptr && ieee80211_parse_wmeparams(node, elements.wme) >= 0) { ieee80211_wme_updateparams(); }
     if(elements.htcap != nullptr && elements.htinfo != nullptr && (field<uint32_t>(g_ic, 0x540) & (1UL << 19U)) != 0U) {
       ieee80211_ht_node_init(vif);
       ieee80211_ht_updateparams(vif, elements.htcap, elements.htinfo);
@@ -525,7 +474,7 @@ namespace {
     uint8_t* const bss = vifNode(vif);
     if(bss == nullptr || length < header || (wh[1] & 3U) != 2U) { return false; }
     if((wh[1] & 0x40U) != 0U) {
-      if(ieee80211_crypto_decap(vif, m, header) == 0) { return false; }
+      if(ieee80211_crypto_decap(vif, m, header) == nullptr) { return false; }
     } else {
       frameOf(m) += header;
     }
@@ -621,7 +570,7 @@ bool wifi_station_start() {
   uint32_t& flags = field<uint32_t>(vif, 0xd0);
   if((flags & 0x2000000U) == 0U) {
     if(field<void*>(vif, 0) == nullptr) {
-      field<void*>(vif, 0) = eagle_lwip_if_alloc(vif, info + 0x1e, info + 0x0c);
+      field<void*>(vif, 0) = eagle_lwip_if_alloc(vif, info + 0x1e, reinterpret_cast<const uint32_t*>(info + 0x0c));
       wpa_attach(g_ic);
     }
     ic_set_vif(0, 1, info + 0x1e, 0, 0);

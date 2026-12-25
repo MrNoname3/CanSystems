@@ -15,8 +15,12 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Api.hpp"
+
+using Esp8266Main::field;
+
 extern "C" {
-using LocatorReceive = void (*)(const uint8_t* frame, int length, int rssi);
 }
 
 namespace {
@@ -41,9 +45,6 @@ namespace {
   alignas(4) const char sourceFile[] PROGMEM = "esp8266Net80211Vendor.cpp";
   alignas(4) const char noMemory[] PROGMEM = "ieee80211_mesh_quick_init no mem \n";
   const uint8_t broadcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
-
-  template<typename T>
-  T& field(void* base, size_t offset) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset); }
 
   // The byte offset of a one-byte mesh setting, 0 for those that are not one byte.
   uint32_t meshByte(uint32_t which) {
@@ -71,12 +72,6 @@ namespace {
 
 extern "C" {
 #include <ets_sys.h>
-
-extern uint8_t g_ic[];
-extern uint8_t BcnEb_update;
-
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
-void* pvPortZalloc(size_t size, const char* file, int line);
 
 // --- ieee80211_ie_vendor.o -------------------------------------------------------------------
 
@@ -246,7 +241,7 @@ void ieee80211_rfid_locp_recv_reset() {
 }
 
 // Hands a received group-addressed frame to the locator's callback.
-void ieee80211_rfid_locp_recv(const uint8_t* frame, int length, int rssi) {
+void ieee80211_rfid_locp_recv(uint8_t* frame, int length, int rssi) {
   const LocatorReceive callback = field<LocatorReceive>(g_ic, 0x1f0);
   if((frame[4] & 1U) != 0U && callback != nullptr) { callback(frame, length, rssi); }
 }

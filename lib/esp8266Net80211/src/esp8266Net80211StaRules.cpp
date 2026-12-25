@@ -1,3 +1,4 @@
+#include "esp8266Net80211Bytes.hpp"
 #include "esp8266Net80211StaRules.hpp"
 
 namespace Esp8266Net80211::StaRules {
@@ -20,10 +21,6 @@ namespace Esp8266Net80211::StaRules {
     constexpr uint32_t wmeMinLength = 24U;
     constexpr uint32_t accessCategories = 4U;
     constexpr uint32_t fcsLength = 4U;
-
-    uint32_t be32(const uint8_t* p) {
-      return (static_cast<uint32_t>(p[0]) << 24U) | (static_cast<uint32_t>(p[1]) << 16U) | (static_cast<uint32_t>(p[2]) << 8U) | p[3];
-    }
 
     // The fields ht_updateparams() and the rate setup read: as far as the A-MPDU parameters of the
     // HT capabilities and the basic MCS set of the HT operation, behind 4 more bytes in a vendor

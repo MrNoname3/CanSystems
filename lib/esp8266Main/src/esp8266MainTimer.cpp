@@ -12,10 +12,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266MainApi.hpp"
+
 extern "C" {
 #include <ets_sys.h>
-
-extern uint8_t timer2_ms_flag;
 
 uint8_t dbg_timer_flag;
 ETSTimer* timer_list;
@@ -24,10 +25,7 @@ ETSTimerFunc* debug_timerfn;
 
 void ets_timer_done(ETSTimer* timer);
 void ets_timer_handler_isr();
-void ets_timer_init();
 }
-
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 
 namespace {
 

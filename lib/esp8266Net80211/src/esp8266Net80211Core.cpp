@@ -16,6 +16,13 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PhyApi.hpp"
+#include "esp8266PpApi.hpp"
+
+using Esp8266Main::field;
+
 namespace {
 
   // Layouts used below, besides those esp8266Net80211Output.cpp lists: g_ic + 0x10 / + 0x14 -> the
@@ -53,29 +60,14 @@ namespace {
   alignas(4) const char addressText[] PROGMEM = "(%02x:%02x:%02x:%02x:%02x:%02x)";
   alignas(4) const char newlineText[] PROGMEM = "\n";
 
-  template<typename T>
-  T& field(void* base, size_t offset) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset); }
-
 } // namespace
 
 extern "C" {
 
 extern uint8_t info[];                          // + 0x18 the soft AP's address, + 0x1e the station's
 extern uint8_t ethbroadcast[6] asm("ethbroadcast");   // the glue's symbol: lwIP 2's cc.h renames the plain name
-extern uint32_t adc_rand_noise;
 
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
-void* pvPortZalloc(size_t size, const char* file, int line);
-void* esf_buf_alloc(void* p, int type, int size);
 uint32_t roundup2(uint32_t value, uint32_t multiple);   // the ROM's
-int ppRegisterTxCallback(void (*callback)(void* m), int id);
-void ieee80211_crypto_attach(uint8_t* ic);
-void ieee80211_proto_attach(uint8_t* ic);
-void ieee80211_ht_attach(uint8_t* ic);
-void chm_init(uint8_t* ic);
-void ieee80211_scan_attach(uint8_t* ic);
-int ieee80211_action_vendor_spec_attach();
-void ieee80211_rfid_locp_recv_reset();
 
 uint8_t g_ic[1704] __attribute__((aligned(4)));
 // The operation capabilities, in flash: the SDK reads them with word loads.
@@ -214,7 +206,7 @@ void ieee80211_ifattach(uint8_t* ic) {
   chanInit(ic);
   ic[0x200] = 0U;
   field<uint16_t>(ic, 0x28) = 100U;
-  ieee80211_crypto_attach(ic);
+  ieee80211_crypto_attach();
   ieee80211_proto_attach(ic);
   field<uint32_t>(ic, 0x540) = 0U;
   if(field<uint32_t>(ic, 0x550) == 3U) { ieee80211_ht_attach(ic); }

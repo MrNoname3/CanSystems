@@ -7,6 +7,12 @@
 #error "esp8266Wpa reads the internals of NONOSDK22x_190703 and is not verified with this SDK"
 #endif
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Bytes.hpp"
+#include "esp8266MainApi.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PpApi.hpp"
+#include "esp8266WpaApi.hpp"
 #include "esp8266Wpa.hpp"
 
 #include <Arduino.h>
@@ -28,6 +34,9 @@
 #include "esp8266WpaSaeAuth.hpp"
 #include "esp8266WpaSoftApHooks.hpp"
 #include "esp8266WpaSupplicant.hpp"
+
+using Esp8266Net80211::le16;
+using Esp8266Net80211::putLe16;
 
 extern "C" {
 #include <osapi.h>
@@ -53,48 +62,21 @@ extern "C" {
 //    (channel at + 6), + 233 the group key slot toggled per install, + 235 + n its slot per key;
 //  - a key entry (160 bytes): + 0 the hardware index + 1, + 0x90 the packet number,
 //    + 0x98 -> the cipher's operations.
-extern uint8_t g_ic[];
 extern uint8_t info[];                          // the static IP configuration, station's at + 0x0c
 extern void* event_cb;
-extern uint8_t no_ap_found_index;
-extern uint8_t dhcpc_flag;
 extern uint8_t sdkCipherTkip[] asm("tkip");      // each cipher's operations
 extern uint8_t sdkCipherCcmp[] asm("ccmp");
 extern uint8_t sdkCipherWep[] asm("wep");
 // The SDK's receive, send and allocation entry points in source (esp8266Net80211Sta, Hostap, Output
 // and Ieee80211.cpp, and lib/esp8266Pp's ppSendPkt), which the filters below stand in front of
 // under the SDK's names.
-uint32_t net80211_sta_input(void* vif, void* m, int rssi, int nf);
-void* net80211_getmgtframe(uint8_t** body, int headroom, int length);
-int net80211_send_mgmt(void* vif, int subtype, uint32_t argument);
-uint32_t net80211_hostap_input(void* vif, void* m, int rssi, int nf);
-int ppSendPkt(void* m);
-void ppRecycleRxPkt(void* m);
-int ppRegisterTxCallback(void* callback, int id);
-int ic_set_key(int unused, int algorithm, int keyIndex, const uint8_t* address, int hardwareIndex, const uint8_t* key, int keyLength);
-void wDev_remove_KeyEntry(int hardwareIndex);
-int ieee80211_sta_new_state(uint8_t* ic, int state, int argument);
-void wifi_station_save_bssid(uint8_t* bssid);
-void system_station_got_ip_set(void* ip, void* mask, void* gateway);
 // The SDK-facing pbuf allocator of the lwIP glue (lwIP 1.4 layer and type numbering); lwIP 2's
 // cc.h renames the plain name to its own allocator by a macro, so it is bound by its symbol.
-void* sdkPbufAlloc(int layer, uint16_t length, int type) asm("pbuf_alloc");
-int ieee80211_output_pbuf(void* netif, void* p);
 // lwIP 2's cc.h renames these to its own functions too; the SDK's versions take its netif.
 void sdkNetifSetAddr(void* netif, const void* ip, const void* mask, const void* gateway) asm("netif_set_addr");
-void sdkNetifSetUp(void* netif) asm("netif_set_up");
-int sdkDhcpStart(void* netif) asm("dhcp_start");
-// lwIP 2's gluedebug.h turns this one into newlib's printf, which would link all of stdio.
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 
 // The station half of the SDK's libwpa, replaced by the definitions at the end of this file.
-int ppInstallKey(int algorithm, const uint8_t* address, int keyIndex, int setTx, const uint8_t* sequence, int sequenceLength, const uint8_t* key, int keyLength, int entry);
-void eagle_auth_done();
 void dhcp_bind_check();
-void wpa_attach(uint8_t* ic);
-void wpa_config_profile(void* config);
-void wpa_config_bss(uint8_t* ic, const uint8_t* bssid);
-int wpa_sm_rx_eapol(const uint8_t* source, uint8_t* frame, size_t length);
 
 // Runs fn(arg) with the stack pointer at `top` (Xtensa call0 ABI).
 void esp8266WpaRunOnStack(void (*fn)(void*), void* arg, void* top);
@@ -208,12 +190,6 @@ namespace Esp8266Wpa {
     constexpr size_t bssCacheSize = 6U;
     constexpr size_t maxElement = 48U;             // longest RSN element or RSNXE joined
     constexpr size_t maxSaeFrame = 320U;
-
-    uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (static_cast<uint32_t>(p[1]) << 8U)); }
-    void putLe16(uint8_t* p, uint16_t v) {
-      p[0] = static_cast<uint8_t>(v & 0xffU);
-      p[1] = static_cast<uint8_t>(v >> 8);
-    }
 
     uint8_t* vif() { return *reinterpret_cast<uint8_t**>(g_ic + 0x10); }
     void* vifTimer(uint8_t* v) { return v + 4; }
@@ -1289,7 +1265,8 @@ namespace Esp8266Wpa {
       slot = {};
     }
 
-    void apTxDone(const void* m) {
+    // cppcheck-suppress constParameterCallback ; the transmit callback's type
+    void apTxDone(void* m) {
       if(apTxCopies == nullptr) { return; }
       for(size_t i = 0U; i < apTxSlots; i++) {
         if(apTxCopies[i].m == m) { releaseApTxCopy(apTxCopies[i]); }
@@ -1467,7 +1444,7 @@ namespace Esp8266Wpa {
 
   void setSoftApCipherHooks(const SoftApCipherHooks* hooks) {
     if(apTxCopies == nullptr) { apTxCopies = static_cast<ApTxCopy*>(calloc(apTxSlots, sizeof(ApTxCopy))); }
-    if(!apTxCallbackRegistered) { apTxCallbackRegistered = ppRegisterTxCallback(reinterpret_cast<void*>(apTxDone), static_cast<int>(apTxCallbackId)) == 0; }
+    if(!apTxCallbackRegistered) { apTxCallbackRegistered = ppRegisterTxCallback(apTxDone, static_cast<int>(apTxCallbackId)) == 0; }
     accessPointCryptoToSoftware();
     softApCipher = hooks;
   }
@@ -1510,7 +1487,7 @@ using namespace Esp8266Wpa;
 extern "C" {
 
 // The SDK's own names for the filters.
-uint32_t sta_input(void* vifArg, void* m, int rssi, int nf) {
+uint32_t sta_input(uint8_t* vifArg, void* m, int rssi, int nf) {
   if(m == nullptr) { return net80211_sta_input(vifArg, m, rssi, nf); }
   uint8_t* const frame = rxFrame(m);
   const size_t received = rxLength(m);
@@ -1535,7 +1512,7 @@ uint32_t sta_input(void* vifArg, void* m, int rssi, int nf) {
   return result;
 }
 
-int ieee80211_send_mgmt(void* vifArg, int subtype, uint32_t argument) {
+int ieee80211_send_mgmt(uint8_t* vifArg, int subtype, uint32_t argument) {
   if((subtype == subtypeAuth) && ((argument & 0xffffU) == 1U) && !saeSending()) {
     // A new connection attempt: whatever ran before is over.
     endLink();
@@ -1579,7 +1556,7 @@ void* ieee80211_getmgtframe(uint8_t** body, int headroom, int length) {
 
 // The access point's protected frames from its stations, decrypted here; and their plaintext
 // data, dropped once the station has its key.
-uint32_t hostap_input(void* vifArg, void* m, int rssi, int nf) {
+uint32_t hostap_input(uint8_t* vifArg, void* m, int rssi, int nf) {
   if((m == nullptr) || (softApCipher == nullptr)) { return net80211_hostap_input(vifArg, m, rssi, nf); }
   uint8_t* const frame = rxFrame(m);
   const size_t received = rxLength(m);
@@ -1770,7 +1747,7 @@ void eagle_auth_done() {
   v[209] = 0U;
   if(g_ic[0x280 + 53] != 1U) {
     memcpy(g_ic + 0x280 + 54, node, 6);
-    wifi_station_save_bssid(g_ic + 0x280 + 54);
+    wifi_station_save_bssid();
   }
   node[24] = 0U;
   *reinterpret_cast<uint32_t*>(node + 8) |= 1U;
@@ -1807,7 +1784,7 @@ void eagle_auth_done() {
 void wpa_attach(uint8_t* ic) {
   *reinterpret_cast<uint8_t**>(ic + 0x180) = ic + 0x17c;
   *reinterpret_cast<uint32_t*>(ic + 0x17c) = 0U;
-  (void)ppRegisterTxCallback(reinterpret_cast<void*>(eapolTxDone), eapolTxCallbackId);
+  (void)ppRegisterTxCallback(eapolTxDone, eapolTxCallbackId);
 }
 
 // The SDK's profile only steered its own supplicant.

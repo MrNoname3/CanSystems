@@ -1,8 +1,12 @@
+#include "esp8266Net80211Bytes.hpp"
 #include "esp8266WpaSaeAuth.hpp"
 
 #include <string.h>
 
 #include "esp8266WpaCrypto.hpp"
+
+using Esp8266Net80211::le16;
+using Esp8266Net80211::putLe16;
 
 namespace Esp8266Wpa {
 
@@ -13,15 +17,6 @@ namespace Esp8266Wpa {
     constexpr uint8_t elementExtension = 255U;
     constexpr uint8_t extTokenContainer = 93U;
     constexpr uint16_t statusUnspecified = 1U;
-
-    uint16_t le16(const uint8_t* p) {
-      return static_cast<uint16_t>(p[0] | (static_cast<uint32_t>(p[1]) << 8U));
-    }
-
-    void putLe16(uint8_t* p, uint16_t value) {
-      p[0] = static_cast<uint8_t>(value & 0xffU);
-      p[1] = static_cast<uint8_t>(value >> 8);
-    }
 
   }  // namespace
 

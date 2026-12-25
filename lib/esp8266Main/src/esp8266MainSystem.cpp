@@ -15,6 +15,11 @@
 #include <stdarg.h>
 #include <stdint.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266MainApi.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PhyApi.hpp"
+#include "esp8266PpApi.hpp"
 #include "esp8266MainInterface.hpp"
 
 extern "C" {
@@ -29,63 +34,28 @@ rst_info rst_if;
 
 void system_pp_recycle_rx_pkt(void* packet);
 void system_restart_hook(rst_info* record) __attribute__((weak));
-void system_restart_local();
 int32_t system_get_test_result();
-bool spi_flash_erase_sector_check(uint16_t sector);
 int32_t system_get_current_sumlength();
 int32_t get_irom0_bin_len(uint32_t address);
 int32_t get_flash_bin_len(uint32_t address);
 uint8_t system_phy_temperature_alert();
 void system_deep_sleep_local_2();
 
-int fpm_allow_tx();
-void fpm_do_wakeup();
-int pm_is_open();
-int pm_is_waked();
-void pm_post(int event);
 void pm_open_rf();
-void pm_set_sleep_cycles(uint32_t low, uint32_t high);
-uint32_t pm_rtc_clock_cali_proc();
-uint64_t pm_usec2rtc_64(uint64_t microseconds, uint32_t calibration);
-void deep_sleep_set_option(uint8_t option);
-void clockgate_watchdog(int enable);
-void ppRecycleRxPkt(void* packet);
-uint16_t test_tout(int fast);
-void phy_adc_read_fast(uint16_t* values, uint16_t count, uint8_t divider);
-uint16_t phy_get_vdd33();
-uint8_t phy_get_check_flag(int flag);
-void phy_set_most_tpw(uint8_t power);
-void phy_vdd33_set_tpw(uint16_t vdd33);
 void system_restart_core();
-void user_uart_wait_tx_fifo_empty(uint32_t uart, uint32_t timeout);
-void wifi_station_stop();
-void wifi_softap_stop(uint32_t restart);
-extern ETSTimer sta_con_timer;
-extern uint32_t WdevTimOffSet;
 extern void (*event_cb)(System_Event_t* event);
-extern uint8_t status_led_output_level;
 extern const char SDK_VERSION[];
 extern uint8_t _data_start, _data_end, _rodata_start, _rodata_end, _bss_start, _bss_end, _heap_start;
 
-uint8_t system_get_checksum(const uint8_t* data, uint16_t length);
-void wifi_param_save_protect_with_check(uint16_t sector, uint32_t sectorSize, const void* data, uint16_t length);
-void system_station_got_ip_set(const ip_addr_t* address, const ip_addr_t* mask, const ip_addr_t* gateway);
 uint8_t system_get_data_of_array_8(const uint8_t* array, uint32_t index);
 uint16_t system_get_data_of_array_16(const uint16_t* array, uint32_t index);
-bool system_get_string_from_flash(const char* source, char* destination, uint16_t size);
-void system_save_sys_param();
-bool system_overclock();
-bool system_restoreclock();
 uint32_t system_relative_time(uint32_t time);
 
-void phy_afterwake_set_rfoption(uint8_t option);
-void phy_set_powerup_option(uint8_t option);
 uint32_t ets_get_cpu_frequency();
 void ets_write_char(char character);
 size_t xPortGetFreeHeapSize();
 size_t xPortWantedSizeAlign(size_t size);
 SpiFlashOpResult Wait_SPI_Idle(SpiFlashChip* chip);
-void Cache_Read_Disable();
 }
 
 namespace esp8266MainInterface {
@@ -285,7 +255,7 @@ namespace {
     reg(rtc + 0x144U) = 32U;
     const uint32_t low = static_cast<uint32_t>(sleepCycles);
     const uint32_t high = static_cast<uint32_t>(sleepCycles >> 32U);
-    pm_set_sleep_cycles(low, high);
+    pm_set_sleep_cycles(low);
     reg(rtc + 0x118U) = (low == 0U && high == 0U) ? 0U : 8U;
     system_deep_sleep_local_2();
     return true;
@@ -866,12 +836,12 @@ uint32_t system_relative_time(uint32_t time) { return reg(0x3ff20c00U) + WdevTim
 
 // Called by DHCP and a static address: posts EVENT_STAMODE_GOT_IP when the address changed,
 // prints it, and leaves the status LED on.
-void system_station_got_ip_set(const ip_addr_t* address, const ip_addr_t* mask, const ip_addr_t* gateway) {
+void system_station_got_ip_set(const uint32_t* address, const uint32_t* mask, const uint32_t* gateway) {
   uint8_t* const station = field<uint8_t*>(g_ic, 16);
   uint8_t* const netif = *reinterpret_cast<uint8_t**>(station);
   if(netif == nullptr) { return; }
   if(event_cb != nullptr &&
-     (address->addr != field<uint32_t>(netif, 4) || mask->addr != field<uint32_t>(netif, 8) || gateway->addr != field<uint32_t>(netif, 12))) {
+     (*address != field<uint32_t>(netif, 4) || *mask != field<uint32_t>(netif, 8) || *gateway != field<uint32_t>(netif, 12))) {
     uint32_t* const event = static_cast<uint32_t*>(pvPortZalloc(sizeof(System_Event_t), sourceFile, 0x5b9));
     if(event != nullptr) {
       event[0] = EVENT_STAMODE_GOT_IP;

@@ -14,9 +14,21 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Vif.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PpApi.hpp"
+#include "esp8266WpaApi.hpp"
 #include "esp8266Net80211Cnx.hpp"
 #include "esp8266Net80211CnxRules.hpp"
 #include "esp8266Net80211InputRules.hpp"
+
+using Esp8266Main::field;
+using Esp8266Net80211::beaconTimer;
+using Esp8266Net80211::connectTimer;
+using Esp8266Net80211::softApVif;
+using Esp8266Net80211::stationVif;
+using Esp8266Net80211::vifNode;
 
 namespace Cnx = Esp8266Net80211::CnxRules;
 namespace Input = Esp8266Net80211::InputRules;
@@ -46,8 +58,6 @@ namespace {
   };
   // cppcheck-suppress-end uninitMemberVarNoCtor
 
-  using ScanDone = void (*)(void* argument, int status);
-
 } // namespace
 
 extern "C" {
@@ -72,65 +82,12 @@ extern "C" {
 //    + 0x74 the boost, + 0x9c the first sequence number, + 0xe4 -> the authenticator's machine,
 //    + 0xe8 the key entry (the station's is 4, a soft AP station's its index + 7), + 0xe9 ...
 //    + 0xee the key state, + 0xf0 a soft AP station's timer.
-extern uint8_t g_ic[];
 extern uint8_t ethbroadcast[6] asm("ethbroadcast");   // the glue's symbol: lwIP 2's cc.h renames the plain name
-extern uint8_t auth_type;
-extern uint8_t BcnEb_update;
 extern void* event_cb;
 extern uint8_t gScanStruct[];
 
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
-void* pvPortZalloc(size_t size, const char* file, int line);
-uint8_t ieee80211_chan2ieee(const uint8_t* channel);
-int ieee80211_send_probereq(void* node, const uint8_t* sa, const uint8_t* da, const uint8_t* bssid, const uint8_t* ssid, uint32_t ssidLength, uint8_t queueBit);
-int ieee80211_send_mgmt(uint8_t* vif, int subtype, uint32_t argument);
-int ieee80211_sta_new_state(uint8_t* ic, int state, int argument);
-void ieee80211_mlme_connect_bss(uint8_t* node, uint8_t* config, int reassociate, int fresh);
-int ieee80211_parse_wmeparams(uint8_t* node, const uint8_t* ie);
-void ieee80211_wme_updateparams(uint8_t* node, uint8_t* parameters);
-void ieee80211_set_shortslottime(uint8_t* ic, uint32_t on);
-void ieee80211_regdomain_update(uint8_t* node, const uint8_t* country);
-int ieee80211_setup_rates(uint8_t* node, const uint8_t* rates, const uint8_t* xrates, int flags);
-void ieee80211_setup_rateset(uint8_t* set, const uint8_t* rates, const uint8_t* xrates, int flags);
-void ieee80211_phy_init(int mode);
-int ieee80211_phy_type_get();
-void ieee80211_ht_updateparams(uint8_t* vif, const uint8_t* htcap, const uint8_t* htinfo);
-void ic_set_sta(int interface, int set, const uint8_t* node, int index, int aid, int phyType, int a, int b);
-int chm_acquire_lock(int requester, void (*cancelled)(const void* argument, int status), const void* argument);
-void chm_release_lock();
-int chm_start_op(const uint8_t* channel, uint32_t maxMs, uint32_t minMs, void (*start)(const void*, int), void (*end)(const void*, int), const void* argument);
-void chm_return_home_channel();
-const uint8_t* chm_get_current_channel();
-int ppRegisterTxCallback(void* callback, int id);
-int ppInstallKey(int algorithm, const uint8_t* address, int keyIndex, int setTx, const uint8_t* sequence, int sequenceLength, const uint8_t* key, int keyLength, int entry);
-void wDev_remove_KeyEntry(int hardwareIndex);
-void wDev_remove_KeyEntry_all_cnx(int interface);
-void wDev_SetRxPolicy(int policy, int a, const uint8_t* bssid);
-void wpa_config_profile(void* config);
-void wpa_config_bss(uint8_t* ic, const uint8_t* bssid);
-void* wpa_auth_sta_init(void* authenticator, uint8_t* node);
-int wpa_auth_sta_associated(void* authenticator, void* machine);
-void wpa_auth_sta_deinit(void* machine);
-int wpa_validate_wpa_ie(void* authenticator, void* machine, const uint8_t* element, size_t length);
-void pm_keep_active_enable();
-void pm_keep_active_disable();
-void pwrsave_flushq(uint8_t* node, int all);
-void sta_status_set(uint8_t status);
 // lwIP 2's cc.h renames these to its own functions; the SDK's versions take its netif.
-void sdkNetifSetDown(void* netif) asm("netif_set_down");
 void sdkDhcpRelease(void* netif) asm("dhcp_release");
-void sdkDhcpStop(void* netif) asm("dhcp_stop");
-void sdkDhcpCleanup(void* netif) asm("dhcp_cleanup");
-void scan_add_probe_ssid(uint32_t slot, const uint8_t* ssid, uint32_t length, uint8_t mode);
-void scan_remove_probe_ssid(uint32_t slot);
-void scan_add_bssid(const uint8_t* bssid);
-void scan_remove_bssid();
-void scan_hidden_ssid(uint8_t on);
-void scan_set_desChan(uint8_t channel);
-void scan_set_act_duration(uint32_t maxMs, uint32_t minMs);
-void scan_set_pas_duration(uint32_t ms);
-uint32_t scan_get_type();
-int scan_start(uint32_t type, uint8_t requester, ScanDone callback, void* argument);
 
 ETSTimer sta_con_timer;
 uint8_t backup_ni_connect_status;
@@ -138,50 +95,27 @@ ScanDone g_cnx_probe_rc_list_cb;
 uint8_t reconnect_flag;
 uint8_t no_ap_found_index;
 
-void cnx_attach(uint8_t* ic);
 void cnx_sta_connect_led_timer_cb(void* arg);
-void cnx_sta_connect_cmd(const uint8_t* config, uint8_t channel);
-void cnx_sta_scan_cmd(const struct scan_config* config, ScanDone callback, void* argument);
 void cnx_start_connect(uint32_t type);
 int cnx_traverse_rc_list(ScanDone done, int argument);
 void cnx_probe_rc(const void* candidate, int status);
-void cnx_probe_rc_tx_cb(const uint8_t* m);
+void cnx_probe_rc_tx_cb(void* packet);
 void cnx_traverse_rc_lis_done(const void* argument, int status);
-void cnx_connect_timeout(void* arg);
-void cnx_auth_timeout(void* arg);
-void cnx_assoc_timeout(void* arg);
 void cnx_handshake_timeout(void* arg);
 void cnx_start_handoff_cb(void* argument, int status);
 int cnx_do_handoff();
-void cnx_csa_fn(void* candidate);
 int cnx_connect_to_bss(uint8_t* candidate);
 void cnx_connect_op(const void* candidate, int status);
 uint8_t* cnx_choose_rc();
 uint32_t cnx_cal_rc_util(const uint8_t* candidate);
-uint8_t* cnx_bss_alloc(const uint8_t* bssid, int rssi, int security);
-uint8_t* cnx_rc_search(const uint8_t* bssid);
 uint8_t* cnx_get_next_rc();
-int cnx_add_rc(uint8_t* candidate);
-void cnx_remove_all_rc();
-void cnx_remove_rc(uint8_t* candidate);
 void cnx_remove_rc_except(uint8_t* candidate);
-void cnx_rc_update_rssi(uint8_t* candidate, int rssi, int average);
-void cnx_rc_update_state_metric(uint8_t* candidate, int metric, int mode);
-void cnx_rc_update_age(uint8_t* candidate, int age, int mode);
-void cnx_update_bss(uint8_t* candidate, const Input::Beacon* params, const uint8_t* wh);
 int ieee80211_is_11b_rate(const Input::Beacon* params);
-void cnx_update_bss_more(uint8_t* candidate, const Input::Beacon* params, int probeResponse);
-void cnx_sta_leave(uint8_t* vif, uint8_t* node);
 void send_ap_probe();
 void mgd_probe_send_timeout(void* arg);
-void cnx_sta_associated(uint8_t* vif, uint8_t* node, bool reassociated);
-uint8_t* cnx_node_alloc(const uint8_t* address);
 void cnx_node_remove(uint8_t* node);
-uint8_t* cnx_node_search(const uint8_t* address);
-void cnx_node_leave(uint8_t* vif, uint8_t* node);
 bool wifi_softap_staconnected_event_policy(int post);
 bool wifi_softap_toomany_deny();
-void cnx_node_join(uint8_t* vif, uint8_t* node, int subtype);
 void cnx_process_tim(uint8_t* candidate);
 void cnx_process_handoff_trigger(uint8_t* candidate, int reason);
 }
@@ -193,16 +127,6 @@ static_assert(offsetof(station_config, bssid_set) == 0x60U, "the SDK's station c
 static_assert(sizeof(System_Event_t) == 0x2cU, "the SDK's event");
 
 namespace {
-
-  template<typename T>
-  T& field(void* base, uint32_t offset) {
-    return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset);
-  }
-
-  template<typename T>
-  const T& field(const void* base, uint32_t offset) {
-    return *reinterpret_cast<const T*>(static_cast<const uint8_t*>(base) + offset);
-  }
 
   constexpr uint32_t nodeQos = 2U;                // node + 8: the station associated with WMM
   constexpr int lockRefused = 3;
@@ -262,14 +186,9 @@ namespace {
   alignas(4) const char alreadyText[] PROGMEM = "err already associed!\n";
   alignas(4) const char joinText[] PROGMEM = "station: %02x:%02x:%02x:%02x:%02x:%02x join, AID = %d\n";
 
-  uint8_t* stationVif() { return field<uint8_t*>(g_ic, 0x10); }
-  uint8_t* softApVif() { return field<uint8_t*>(g_ic, 0x14); }
   uint8_t* stationConfig() { return g_ic + 0x20c; }
   const uint8_t* configuredSsid() { return g_ic + 0x21c; }
   uint8_t configuredSsidLength() { return g_ic[0x218]; }
-  ETSTimer* connectTimer(uint8_t* vif) { return &field<ETSTimer>(vif, 4); }
-  ETSTimer* beaconTimer(uint8_t* vif) { return &field<ETSTimer>(vif, 0x18); }
-  uint8_t*& vifNode(uint8_t* vif) { return field<uint8_t*>(vif, 0x90); }
   const uint8_t* channelOf(const uint8_t* candidate) { return field<const uint8_t*>(candidate, 0x78); }
   uint8_t*& keyBuffer(uint32_t index) { return field<uint8_t*>(g_ic, 0x18c + index * 4U); }
   uint8_t*& softApStation(uint32_t index) { return field<uint8_t*>(softApVif(), 0x98 + index * 4U); }
@@ -375,7 +294,7 @@ void cnx_attach(uint8_t* ic) {
   field<CnxState*>(ic, 0) = &state;
   state.weights = Cnx::weighAll;
   state.flags |= flagAttached;
-  (void)ppRegisterTxCallback(reinterpret_cast<void*>(cnx_probe_rc_tx_cb), 0);
+  (void)ppRegisterTxCallback(cnx_probe_rc_tx_cb, 0);
 }
 
 void cnx_sta_connect_led_timer_cb(void* /*arg*/) {
@@ -494,7 +413,9 @@ void cnx_probe_rc(const void* candidateArg, int /*status*/) {
   }
 }
 
-void cnx_probe_rc_tx_cb(const uint8_t* m) {
+// cppcheck-suppress constParameterCallback ; the transmit callback's type
+void cnx_probe_rc_tx_cb(void* packet) {
+  const uint8_t* const m = static_cast<const uint8_t*>(packet);
   const uint8_t* const wh = field<const uint8_t*>(m, 0x10);
   uint8_t* const candidate = cnx_rc_search(wh + 0x10);
   if(candidate != nullptr) {
@@ -824,7 +745,7 @@ void cnx_update_bss_more(uint8_t* candidate, const Input::Beacon* params, int pr
   if(((static_cast<uint32_t>(field<uint16_t>(candidate, 0x1e)) ^ capability) & 0x400U) != 0U && current) { ieee80211_set_shortslottime(g_ic, capability & 0x400U); }
   field<uint16_t>(candidate, 0x1e) = params->capability;
   if(params->wme != nullptr) {
-    if(ieee80211_parse_wmeparams(candidate, params->wme) > 0 && current) { ieee80211_wme_updateparams(candidate, candidate + 0x55); }
+    if(ieee80211_parse_wmeparams(candidate, params->wme) > 0 && current) { ieee80211_wme_updateparams(); }
   } else if(candidate[0x55] != 0U) {
     memset(candidate + 0x55, 0, 25);
   }
@@ -843,7 +764,7 @@ void cnx_update_bss_more(uint8_t* candidate, const Input::Beacon* params, int pr
 void cnx_sta_leave(uint8_t* vif, uint8_t* node) {
   uint8_t* const netif = field<uint8_t*>(vif, 0);
   pm_keep_active_disable();
-  if(field<uint16_t>(node, 0x1a) != 0U) { ic_set_sta(0, 0, node, 0, static_cast<int>(field<uint16_t>(node, 0x1a) & 0xfffU), ieee80211_phy_type_get(), 0, 0); }
+  if(field<uint16_t>(node, 0x1a) != 0U) { ic_set_sta(0, 0, node, 0, field<uint16_t>(node, 0x1a) & 0xfffU, ieee80211_phy_type_get(), 0, 0); }
   sdkNetifSetDown(netif);
   if((netif[0x39] & 8U) != 0U) {
     sdkDhcpRelease(netif);
@@ -914,7 +835,7 @@ void mgd_probe_send_timeout(void* /*arg*/) {
 }
 
 void cnx_sta_associated(uint8_t* vif, uint8_t* node, bool /*reassociated*/) {
-  ic_set_sta(0, 1, node, 0, static_cast<int>(field<uint16_t>(node, 0x1a) & 0xfffU), ieee80211_phy_type_get(), 0, 0);
+  ic_set_sta(0, 1, node, 0, field<uint16_t>(node, 0x1a) & 0xfffU, ieee80211_phy_type_get(), 0, 0);
   pm_keep_active_enable();
   channelHint() = channelOf(node)[6] | channelHintValid;
   ets_timer_disarm(beaconTimer(vif));
@@ -989,7 +910,7 @@ void cnx_node_leave(uint8_t* vif, uint8_t* node) {
   }
   if(aid != 0U) {
     softApStationEvent(EVENT_SOFTAPMODE_STADISCONNECTED, node, __LINE__);
-    ic_set_sta(1, 0, node, static_cast<int>(aid & 0xfffU), static_cast<int>(aid & 0xfffU), ieee80211_phy_type_get(), 0, 0);
+    ic_set_sta(1, 0, node, aid & 0xfffU, aid & 0xfffU, ieee80211_phy_type_get(), 0, 0);
     softApAids() &= static_cast<uint16_t>(~(1U << (aid & 0x1fU)));
     field<uint16_t>(node, 0x1a) = 0U;
   }
@@ -1043,7 +964,7 @@ void Esp8266Net80211::Cnx::joinStation(uint8_t* vif, uint8_t* node, int subtype,
     field<uint16_t>(node, 0x1a) = static_cast<uint16_t>(aid | aidFlags);
     aids |= static_cast<uint32_t>(1U) << aid;
     softApAids() = static_cast<uint16_t>(aids);
-    ic_set_sta(1, 1, node, static_cast<int>(aid), static_cast<int>(aid), ieee80211_phy_type_get(), 0, 0);
+    ic_set_sta(1, 1, node, aid, aid, ieee80211_phy_type_get(), 0, 0);
   }
   sdkPrintf(joinText, node[0], node[1], node[2], node[3], node[4], node[5], field<uint16_t>(node, 0x1a) & aidMask);
   if(event_cb != nullptr) {

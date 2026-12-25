@@ -8,6 +8,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Api.hpp"
+
 extern "C" {
 #include <ets_sys.h>
 #include <spi_flash.h>
@@ -16,31 +19,15 @@ extern "C" {
 // defines the SDK's own.
 #undef os_printf_plus
 
-extern uint8_t g_ic[];
-
-void* pvPortZalloc(size_t size, const char* file, int line);
-int ets_memcmp(const void* left, const void* right, size_t length);
-void ets_bzero(void* destination, size_t length);
-void ets_delay_us(uint32_t microseconds);
-
 int32_t system_func1(uint32_t request);
 }
 
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 // ets_post answers 0 when the event is queued; the header's bool would hide the other bits.
 uint8_t etsPost(uint8_t priority, uint32_t signal, uint32_t parameter) asm("ets_post");
 
 namespace esp8266MainInterface {
 
-  template<typename T>
-  T& field(void* base, size_t offset) {
-    return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset);
-  }
-
-  template<typename T>
-  const T& field(const void* base, size_t offset) {
-    return *reinterpret_cast<const T*>(static_cast<const uint8_t*>(base) + offset);
-  }
+  using Esp8266Main::field;
 
   // The size of the system parameters, kept live at g_ic + 0x20c and in the last three sectors.
   constexpr uint32_t sysParamSize = 0x49cU;

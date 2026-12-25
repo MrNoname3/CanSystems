@@ -1,6 +1,10 @@
+#include "esp8266Net80211Bytes.hpp"
 #include "esp8266WpaIe.hpp"
 
 #include <string.h>
+
+using Esp8266Net80211::le16;
+using Esp8266Net80211::putLe16;
 
 namespace Esp8266Wpa::Ie {
 
@@ -12,15 +16,6 @@ namespace Esp8266Wpa::Ie {
     constexpr uint8_t kdeIgtk = 9U;
     constexpr uint8_t kdeTransitionDisable = 0x20U;   // under the WFA OUI
     constexpr size_t selectorLength = 4U;
-
-    uint16_t le16(const uint8_t* p) {
-      return static_cast<uint16_t>(p[0] | (static_cast<uint32_t>(p[1]) << 8U));
-    }
-
-    void putLe16(uint8_t* p, uint16_t value) {
-      p[0] = static_cast<uint8_t>(value & 0xffU);
-      p[1] = static_cast<uint8_t>(value >> 8);
-    }
 
     bool isIeee(const uint8_t* selector) {
       return memcmp(selector, ieeeOui, sizeof(ieeeOui)) == 0;

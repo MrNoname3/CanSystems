@@ -11,7 +11,15 @@
 #include <pgmspace.h>
 #include <stdint.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Vif.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PpApi.hpp"
 #include "esp8266Net80211InputRules.hpp"
+
+using Esp8266Main::field;
+using Esp8266Net80211::bodyLengthOf;
+using Esp8266Net80211::frameOf;
 
 namespace Input = Esp8266Net80211::InputRules;
 
@@ -21,35 +29,10 @@ extern "C" {
 #include <ets_sys.h>
 #include <user_interface.h>
 
-extern uint8_t g_ic[];
-
-void ppRecycleRxPkt(void* m);
-uint8_t ieee80211_chan2ieee(const uint8_t* channel);
 // The SDK-facing pbuf allocator of the lwIP glue, bound by its symbol as lwIP 2 renames it.
-void* sdkPbufAlloc(int layer, uint16_t length, int type) asm("pbuf_alloc");
-
-void ieee80211_deliver_data(uint8_t* vif, void* m);
-void* ieee80211_decap(void* m, const uint8_t* wh, uint32_t length, uint32_t headerLength);
-int ieee80211_setup_rates(uint8_t* node, const uint8_t* rates, const uint8_t* xrates, int flags);
-int ieee80211_setup_rateset(uint8_t* rates, const uint8_t* rateElement, const uint8_t* xrateElement, int flags);
-bool ieee80211_alloc_challenge(uint8_t* vif);
-int ieee80211_parse_beacon(void* m, Input::Beacon* params, int probeResponse, int rssi);
-int ieee80211_parse_wpa(const Input::Beacon* params);
-int ieee80211_parse_rsn(const Input::Beacon* params);
-int ieee80211_parse_action(uint8_t* vif, void* m);
 }
 
 namespace {
-
-  template<typename T>
-  T& field(void* base, uint32_t offset) {
-    return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset);
-  }
-
-  // A received packet: + 4 -> descriptor (word 1 the frame), + 0x10 -> receive control block,
-  // + 0x16 the body length, + 0x24 -> + 8 the channel record it came in on.
-  uint8_t*& frameOf(void* m) { return field<uint8_t*>(field<uint8_t*>(m, 4), 4); }
-  uint16_t& bodyLengthOf(void* m) { return field<uint16_t>(m, 0x16); }
 
   // The station's security profile (InputRules::parseWpa): g_ic + 0x23c.
   uint8_t* securityProfile() { return g_ic + 0x23c; }

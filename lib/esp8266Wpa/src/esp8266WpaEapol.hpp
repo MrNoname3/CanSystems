@@ -3,10 +3,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266Net80211Bytes.hpp"
+
 /// @brief The EAPOL-Key frame of IEEE 802.11-2020 12.7.2 with a 16-octet MIC, and what both
 /// ends of the 4-way handshake compute over it: the PTK and the MIC. Offsets in a key frame
 /// count from the descriptor type, after the 802.1X header.
 namespace Esp8266Wpa::Eapol {
+
+  using Esp8266Net80211::be16;
 
   constexpr size_t headerLength = 4U;               ///< 802.1X: version, type, body length
   constexpr uint8_t typeKey = 3U;
@@ -37,10 +41,6 @@ namespace Esp8266Wpa::Eapol {
   constexpr uint32_t infoRequest = 0x0800U;
   constexpr uint32_t infoEncrypted = 0x1000U;
   constexpr uint32_t infoSmk = 0x2000U;
-
-  inline uint16_t be16(const uint8_t* p) {
-    return static_cast<uint16_t>((static_cast<uint32_t>(p[0]) << 8U) | p[1]);
-  }
 
   inline void putBe16(uint8_t* p, uint16_t value) {
     p[0] = static_cast<uint8_t>(value >> 8);
