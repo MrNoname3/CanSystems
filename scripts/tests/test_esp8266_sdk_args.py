@@ -61,9 +61,9 @@ def test_prototypes_count_their_argument_registers() -> None:
 
 def test_a_prototype_short_of_an_argument_is_found() -> None:
     read = esp8266_sdk_args.argument_registers(PWRSAVE)
-    short = {"wifiSecurityHostap.cpp": "void ieee80211_node_pwrsave(uint8_t* node);\n"}
-    whole = {"wifiSecurityHostap.cpp": "void ieee80211_node_pwrsave(uint8_t* node, int enable);\n"}
-    assert esp8266_sdk_args.offenders(short, read) == [("wifiSecurityHostap.cpp", "ieee80211_node_pwrsave", 1, 2)]
+    short = {"esp8266Net80211Hostap.cpp": "void ieee80211_node_pwrsave(uint8_t* node);\n"}
+    whole = {"esp8266Net80211Hostap.cpp": "void ieee80211_node_pwrsave(uint8_t* node, int enable);\n"}
+    assert esp8266_sdk_args.offenders(short, read) == [("esp8266Net80211Hostap.cpp", "ieee80211_node_pwrsave", 1, 2)]
     assert esp8266_sdk_args.offenders(whole, read) == []
 
 

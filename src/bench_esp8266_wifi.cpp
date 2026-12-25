@@ -1,4 +1,4 @@
-// Bench sketch for lib/wifiSecurity on an ESP8266: joins a network, keeps traffic going, prints
+// Bench sketch for lib/esp8266Wpa on an ESP8266: joins a network, keeps traffic going, prints
 // the stack's status every few seconds and takes one-letter commands on the serial port. The
 // steps and what each should show are in docs/development.md, "Bench tools".
 #include <Arduino.h>
@@ -7,7 +7,7 @@
 #include <LittleFS.h>
 #include <WiFiUdp.h>
 
-#include "wifiSecurityEsp8266.hpp"
+#include "esp8266Wpa.hpp"
 
 namespace {
 
@@ -93,7 +93,7 @@ namespace {
   }
 
   void report() {
-    const WifiSecurity::Esp8266::Status s = WifiSecurity::Esp8266::status();
+    const Esp8266Wpa::Status s = Esp8266Wpa::status();
     Serial.printf("t=%lu wifi %d ip %s akm %u pmf %d h2e %d done %d sae %lums/%u deauth %u drop plain %lu replay %lu frag %lu rejected %lu stack %u heap %lu\n",
                   static_cast<unsigned long>(millis() / 1000U), static_cast<int>(WiFi.status()), WiFi.localIP().toString().c_str(), s.akm, s.pmf ? 1 : 0, s.h2e ? 1 : 0,
                   s.completed ? 1 : 0, static_cast<unsigned long>(s.saeMs), s.lastSaeStatus, s.lastDeauthReason, static_cast<unsigned long>(s.droppedUnprotected),
@@ -107,12 +107,12 @@ namespace {
     switch(key) {
       case 'q':
         Serial.println("bench: SA Query");
-        WifiSecurity::Esp8266::debugStartSaQuery();
+        Esp8266Wpa::debugStartSaQuery();
         break;
       case 'h': {
         static bool huntingAndPecking = false;
         huntingAndPecking = !huntingAndPecking;
-        WifiSecurity::Esp8266::debugHuntingAndPecking(huntingAndPecking);
+        Esp8266Wpa::debugHuntingAndPecking(huntingAndPecking);
         Serial.printf("bench: hunting-and-pecking %d\n", huntingAndPecking ? 1 : 0);
         break;
       }
@@ -157,7 +157,7 @@ namespace {
 #ifdef BENCH_SOFTAP_AUTHENTICATOR
       case 'g':
         Serial.println("bench: group rekey");
-        WifiSecurity::Esp8266::debugRekeyGroup();
+        Esp8266Wpa::debugRekeyGroup();
         break;
 #endif
       case 'f':
@@ -181,16 +181,16 @@ void setup() {
 #ifdef BENCH_TX_DBM
   WiFi.setOutputPower(static_cast<float>(BENCH_TX_DBM));
 #endif
-  Serial.println("\nwifiSecurity bench: q SA Query, h H&P, n scan, d disconnect, r reconnect, k keepalive, s status, a open AP, w WPA2 AP, x AP off, g group rekey, f raw beacons, m mode");
+  Serial.println("\nesp8266Wpa bench: q SA Query, h H&P, n scan, d disconnect, r reconnect, k keepalive, s status, a open AP, w WPA2 AP, x AP off, g group rekey, f raw beacons, m mode");
 #ifdef BENCH_SOFTAP_AUTHENTICATOR
-  WifiSecurity::Esp8266::SoftApSettings softAp;
+  Esp8266Wpa::SoftApSettings softAp;
 #ifdef BENCH_SOFTAP_SAE
   softAp.sae = true;                            // WPA3 transition mode
 #endif
 #ifdef BENCH_SOFTAP_REKEY_MINUTES
   softAp.groupRekeyMinutes = BENCH_SOFTAP_REKEY_MINUTES;
 #endif
-  WifiSecurity::Esp8266::enableSoftApAuthenticator(softAp);
+  Esp8266Wpa::enableSoftApAuthenticator(softAp);
   Serial.println("bench: soft AP authenticator on");
 #endif
   WiFi.persistent(false);

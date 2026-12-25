@@ -1,7 +1,7 @@
 """The two BearSSL commits that have to agree: the native tests' and the ESP8266 core's.
 
 The firmware links the BearSSL the core ships, built from the commit its tools/sdk/ssl/bearssl
-submodule records. The native suite builds lib/wifiSecurity against a BearSSL pinned by commit in
+submodule records. The native suite builds lib/esp8266Wpa against a BearSSL pinned by commit in
 platformio.ini, so its crypto is only the firmware's crypto while the two commits match.
 """
 

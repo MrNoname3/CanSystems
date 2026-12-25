@@ -1,6 +1,6 @@
 #pragma once
 
-// What this library calls in the rest of the WiFi stack (lib/wifiSecurity, lib/esp8266Pp and the
+// What this library calls in the rest of the WiFi stack (lib/esp8266Net80211, lib/esp8266Pp and the
 // SDK's heap and timers).
 
 #include <stddef.h>

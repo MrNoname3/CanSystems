@@ -6,7 +6,7 @@ from pathlib import Path
 Import("env")
 from esp8266_sdk_args import argument_registers, offenders
 
-LIBRARIES = ("wifiSecurity", "esp8266Main")
+LIBRARIES = ("esp8266Net80211", "esp8266Wpa", "esp8266Main")
 
 
 def linked_archives(env) -> list[Path]:

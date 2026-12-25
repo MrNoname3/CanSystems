@@ -13,7 +13,7 @@ import re
 # for an undefined one), the type letter and the name.
 NM_LINE = re.compile(r"^(.+?):(?:[0-9a-fA-F]+)?\s+([A-Za-z])\s+(\S+)$")
 
-LIBRARIES = ("wifiSecurity", "esp8266Main")
+LIBRARIES = ("esp8266Net80211", "esp8266Wpa", "esp8266Main")
 RENAMED = "_LWIP2"
 
 

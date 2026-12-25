@@ -1178,7 +1178,7 @@ void HdlAllBuffedEb(int discard) {
   } while(remaining != 0U);
 }
 
-// Takes a frame to send. lib/wifiSecurity's ppTxPkt(), which the senders call, stands in front of it.
+// Takes a frame to send. lib/esp8266Wpa's ppTxPkt(), which the senders call, stands in front of it.
 int ppSendPkt(EsfBuf* buffer) {
   const TxControl* control = controlOf(buffer);
   if(acOfTid(control->info & 0xfU) != ((control->info >> 20U) & 7U)) { halt(630U); }
