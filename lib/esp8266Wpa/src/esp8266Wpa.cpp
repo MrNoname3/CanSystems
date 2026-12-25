@@ -26,6 +26,7 @@
 #include <bearssl/bearssl.h>
 
 #include "esp8266WpaApCipher.hpp"
+#include "esp8266WpaApSaQuery.hpp"
 #include "esp8266WpaCrypto.hpp"
 #include "esp8266WpaIe.hpp"
 #include "esp8266WpaPmf.hpp"
@@ -252,6 +253,14 @@ namespace Esp8266Wpa {
       bool groupInstalled[4]{};
       bool eapolProtected{};                      // of the EAPOL frame being delivered
     };
+
+    // The association request an access point asked to repeat later.
+    struct AssocRetry {
+      os_timer_t timer;
+      uint8_t subtype{};
+      uint8_t count{};                            // in this join
+    };
+    AssocRetry assocRetry = {};
 
     enum class SaeStage : uint8_t {
       Idle,
@@ -1394,6 +1403,30 @@ namespace Esp8266Wpa {
       return Delivery::Drop;
     }
 
+    // An access point that still holds an association with management frame protection of ours
+    // refuses the request with a comeback time, in which it finds the old one dead (IEEE
+    // 802.11-2020 11.3.5). The request goes out again then, within the same join.
+    void associateAgain(void* /*context*/) {
+      if(!link.pending || (vif() == nullptr) || (vifBssid(vif()) == nullptr) || (memcmp(vifBssid(vif()), link.bssid, 6) != 0)) { return; }
+      (void)net80211_send_mgmt(vif(), assocRetry.subtype, 0U);
+    }
+
+    // @return false when the refusal is to end the join.
+    bool comeBack(const uint8_t* frame, size_t length) {
+      constexpr uint32_t longestTu = 5000U;
+      constexpr uint8_t most = 3U;
+      const uint32_t wait = Ie::associationComeback(frame + headerLength + 6U, length - headerLength - 6U);
+      if((wait == 0U) || (wait > longestTu) || (assocRetry.count >= most)) { return false; }
+      assocRetry.count++;
+      assocRetry.subtype = (frame[0] == subtypeReassocResponse) ? subtypeReassocRequest : subtypeAssocRequest;
+      const uint32_t ms = (wait * 1024U) / 1000U + 1U;
+      holdJoinTimer(ms + joinTimerHoldMs);
+      os_timer_disarm(&assocRetry.timer);
+      os_timer_setfn(&assocRetry.timer, associateAgain, nullptr);
+      os_timer_arm(&assocRetry.timer, ms, false);
+      return true;
+    }
+
     // @param teardown Set when the frame, once delivered, ends the association.
     Delivery filterManagement(void* m, uint8_t* frame, size_t length, bool& teardown) {
       const uint8_t subtype = frame[0];
@@ -1402,9 +1435,13 @@ namespace Esp8266Wpa {
       if((subtype == subtypeBeacon) || (subtype == subtypeProbeResponse)) { return acceptBeacon(frame, length) ? Delivery::Pass : Delivery::Drop; }
       if(subtype == subtypeAuth) { return authReceive(frame, length); }
       if(((subtype == subtypeAssocResponse) || (subtype == subtypeReassocResponse)) && link.pending && fromLink) {
-        if((length >= headerLength + 6U) && (le16(frame + headerLength + 2U) == 0U)) {
+        if(length < headerLength + 6U) { return Delivery::Pass; }
+        const uint16_t answer = le16(frame + headerLength + 2U);
+        if(answer == 0U) {
           link.pending = false;
           beginHandshake();
+        } else if((answer == ApSaQuery::statusRejectedTemporarily) && comeBack(frame, length)) {
+          return Delivery::Drop;
         }
         return Delivery::Pass;
       }
@@ -1542,6 +1579,8 @@ int ieee80211_send_mgmt(uint8_t* vifArg, int subtype, uint32_t argument) {
   if((subtype == subtypeAuth) && ((argument & 0xffffU) == 1U) && !saeSending()) {
     // A new connection attempt: whatever ran before is over.
     endLink();
+    os_timer_disarm(&assocRetry.timer);
+    assocRetry.count = 0U;
     saeFree();
     Crypto::secureZero(saePmk, sizeof(saePmk));
     saePmkValid = false;

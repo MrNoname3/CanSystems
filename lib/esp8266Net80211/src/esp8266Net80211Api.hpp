@@ -8,6 +8,13 @@
 
 #include "esp8266Net80211InputRules.hpp"
 
+namespace Esp8266Net80211 {
+
+  // esp8266Net80211Hostap.cpp
+  void softApAuthenticated(uint8_t* vif, const uint8_t* address);
+
+}  // namespace Esp8266Net80211
+
 extern "C" {
 #include <ets_sys.h>
 

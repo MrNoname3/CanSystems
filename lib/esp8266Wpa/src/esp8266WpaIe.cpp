@@ -48,6 +48,12 @@ namespace Esp8266Wpa::Ie {
     return nullptr;
   }
 
+  uint32_t associationComeback(const uint8_t* elements, size_t length) {
+    const uint8_t* const element = findElement(elements, length, elementTimeoutInterval);
+    if((element == nullptr) || (element[1] < 5U) || (element[2] != intervalComeback)) { return 0U; }
+    return static_cast<uint32_t>(element[3]) | (static_cast<uint32_t>(element[4]) << 8) | (static_cast<uint32_t>(element[5]) << 16) | (static_cast<uint32_t>(element[6]) << 24);
+  }
+
   namespace {
 
     // Reads a suite count and its list into a mask, or takes the default when the RSN element

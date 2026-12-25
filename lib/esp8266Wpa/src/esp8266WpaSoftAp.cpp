@@ -103,6 +103,7 @@ namespace {
     struct Deauth {
       uint8_t address[6];
       uint16_t reason;
+      bool returns;                               // authenticated anew, may associate at once
     };
     Deauth deauthPending[maxDeauthPending] = {};
     size_t deauthCount = 0U;
@@ -186,11 +187,12 @@ namespace {
     rekeyGroup();
   }
 
-  void queueSendAway(const uint8_t* a, uint16_t reason) {
+  void queueSendAway(const uint8_t* a, uint16_t reason, bool returns = false) {
     sdkPrintf(sentAwayFormat, a[0], a[1], a[2], a[3], a[4], a[5], reason);
     if(server->deauthCount < maxDeauthPending) {
       memcpy(server->deauthPending[server->deauthCount].address, a, 6U);
       server->deauthPending[server->deauthCount].reason = reason;
+      server->deauthPending[server->deauthCount].returns = returns;
       server->deauthCount++;
     }
     armTick(0U);
@@ -204,6 +206,7 @@ namespace {
       server->deauthCount--;
       const Server::Deauth& d = server->deauthPending[server->deauthCount];
       sendAway(d.address, d.reason);
+      if(d.returns && wifi_get_opmode() >= SOFTAP_MODE) { Esp8266Net80211::softApAuthenticated(*reinterpret_cast<uint8_t**>(g_ic + 0x14), d.address); }
     }
     const bool handshakes = server->authenticator.tick(millis());
     const bool exchanges = server->responder.tick(millis());
@@ -269,7 +272,8 @@ namespace {
     return Esp8266Wpa::sendAccessPointManagement(peer, subtypeAction, body, length);
   }
 
-  void saQueryExpired(void* /*context*/, const uint8_t peer[6]) { queueSendAway(peer, reasonNoLongerValid); }
+  // What started the query was an association request, so the station stands authenticated.
+  void saQueryExpired(void* /*context*/, const uint8_t peer[6]) { queueSendAway(peer, reasonNoLongerValid, true); }
 
   void authorize(void* /*context*/, const Authenticator::Station& station) {
     uint8_t* const node = nodeOf(station);

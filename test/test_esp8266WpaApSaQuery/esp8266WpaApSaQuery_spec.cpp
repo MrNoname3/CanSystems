@@ -3,10 +3,12 @@
 
 #include "BDDTest.h"
 #include "esp8266WpaApSaQuery.hpp"
+#include "esp8266WpaIe.hpp"
 
 namespace {
 
   using Esp8266Wpa::ApSaQuery;
+  namespace Ie = Esp8266Wpa::Ie;
   using Bytes = std::vector<uint8_t>;
 
   const Bytes station = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 };
@@ -161,8 +163,25 @@ bool test_comeback_body() {
   IT("builds the refusal with status 30 and a Timeout Interval element carrying the comeback time");
   uint8_t body[ApSaQuery::comebackLength];
   ApSaQuery::comebackResponse(body);
-  const Bytes expected = { 0x11, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x38, 0x05, 0x03, 0xe8, 0x03, 0x00, 0x00 };
+  const Bytes expected = { 0x11, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x38, 0x05, 0x03, 0x14, 0x05, 0x00, 0x00 };
   IS_TRUE(Bytes(body, body + sizeof(body)) == expected);
+  END_IT
+}
+
+bool test_comeback_read() {
+  IT("gives a station the comeback time of a refusal, and none without a sound element");
+  uint8_t body[ApSaQuery::comebackLength];
+  ApSaQuery::comebackResponse(body);
+  const uint32_t tu = Ie::associationComeback(body + 6, sizeof(body) - 6U);
+  IS_TRUE((tu * 1024U) / 1000U > ApSaQuery::timeoutMs);
+  const Bytes wide = { 0x01, 0x01, 0x82, 0x38, 0x05, 0x03, 0x01, 0x02, 0x03, 0x04 };
+  IS_EQUAL(Ie::associationComeback(wide.data(), wide.size()), 0x04030201U);
+  const Bytes otherType = { 0x38, 0x05, 0x01, 0x01, 0x00, 0x00, 0x00 };
+  IS_EQUAL(Ie::associationComeback(otherType.data(), otherType.size()), 0U);
+  const Bytes tooShort = { 0x38, 0x04, 0x03, 0x01, 0x00, 0x00 };
+  IS_EQUAL(Ie::associationComeback(tooShort.data(), tooShort.size()), 0U);
+  IS_EQUAL(Ie::associationComeback(wide.data(), wide.size() - 1U), 0U);
+  IS_EQUAL(Ie::associationComeback(nullptr, 0U), 0U);
   END_IT
 }
 
@@ -173,6 +192,7 @@ int main() {
   test_comeback_expires();
   test_forget_and_limit();
   test_comeback_body();
+  test_comeback_read();
   test_authentication_kept();
   FINISH
 }
