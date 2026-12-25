@@ -85,8 +85,7 @@ _NMIExceptionVector:
 .LnmiArea:
         .space  0x1c0
 
-// Defined here, as in the SDK, so the archive's object is not pulled in for it; the linker script's
-// assignment sets its address.
+// Defined here, as in the SDK; the linker script's assignment sets its address.
         .data
         .align  4
         .global _Pri_3_HandlerAddress

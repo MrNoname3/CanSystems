@@ -1,12 +1,11 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
-// The SDK's libnet80211 ieee80211.o, ieee80211_ets.o, ieee80211_phy.o and ieee80211_regdomain.o,
-// in source: every global they define is defined here, so the linker never pulls those members
-// in, and one left out fails the link as a duplicate (ieee80211_getmgtframe is
-// esp8266Wpa.cpp's, in front of net80211_getmgtframe). This is the 802.11 layer's state
-// (g_ic), its channel table, the attach sequence, the virtual interfaces of each operating mode,
-// the management frame allocator, the rate table of the PHY mode and the regulatory domain. Offsets and signatures
-// are those of NONOSDK22x_190703 (esp8266Net80211Output.cpp lists the layouts).
+// The SDK's libnet80211 ieee80211.o, ieee80211_ets.o, ieee80211_phy.o and ieee80211_regdomain.o, in
+// source (ieee80211_getmgtframe is esp8266Wpa.cpp's, in front of net80211_getmgtframe). This is the
+// 802.11 layer's state (g_ic), its channel table, the attach sequence, the virtual interfaces of
+// each operating mode, the management frame allocator, the rate table of the PHY mode and the
+// regulatory domain. Offsets and signatures are those of NONOSDK22x_190703
+// (esp8266Net80211Output.cpp lists the layouts).
 #ifndef NONOSDK22x_190703
 #error "esp8266Net80211Core replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif

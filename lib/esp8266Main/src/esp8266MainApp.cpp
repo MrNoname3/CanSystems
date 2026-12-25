@@ -1,11 +1,10 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
-// The SDK's libmain app_main.o, in source: every global it defines is defined here, so the linker
-// never pulls that member in. The boot path from call_user_start_local: flash size and clock from
-// the image header, the system parameters and their boot record, the cache, .bss, the MAC from
-// OTP, the RF calibration data, the radio, the watchdog, user_init and the interfaces. What runs
-// before the cache is on (user_start and all it calls first) is IRAM_ATTR and calls the boot ROM
-// only, as in the SDK; the rest runs from flash.
+// The SDK's libmain app_main.o, in source. The boot path from call_user_start_local: flash size and
+// clock from the image header, the system parameters and their boot record, the cache, .bss, the
+// MAC from OTP, the RF calibration data, the radio, the watchdog, user_init and the interfaces.
+// What runs before the cache is on (user_start and all it calls first) is IRAM_ATTR and calls the
+// boot ROM only, as in the SDK; the rest runs from flash.
 #ifndef NONOSDK22x_190703
 #error "esp8266MainApp replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif

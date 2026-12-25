@@ -1,10 +1,9 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
-// The SDK's libnet80211 ieee80211_sta.o, in source: every global it defines is defined here, so
-// the linker never pulls that member in, and one left out fails the link as a duplicate (sta_input
-// is esp8266Wpa.cpp's receive filter in front of net80211_sta_input). The parsing is
-// esp8266Net80211StaRules's; this is the station's state machine and receive path.
-// Offsets and signatures are those of NONOSDK22x_190703 (esp8266Net80211Output.cpp lists the layouts).
+// The SDK's libnet80211 ieee80211_sta.o, in source (sta_input is esp8266Wpa.cpp's receive filter in
+// front of net80211_sta_input). The parsing is esp8266Net80211StaRules's; this is the station's
+// state machine and receive path. Offsets and signatures are those of NONOSDK22x_190703
+// (esp8266Net80211Output.cpp lists the layouts).
 #ifndef NONOSDK22x_190703
 #error "esp8266Net80211Sta replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif

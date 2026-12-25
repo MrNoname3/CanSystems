@@ -3,9 +3,8 @@
 // The system half of the SDK's libmain user_interface.o, in source: the system_* calls, the
 // deferral of station, soft AP and restart requests while the radio sleeps, OTA boot selection,
 // the image length behind the flash erase protection, deep sleep, the parameter sectors, the
-// tasks and os_printf. With esp8266MainWifi.cpp it defines every global of that object, so the
-// linker never pulls it in. system_restart_local and its callers share this file: the SDK's own
-// calls reach it directly, never through the core's --wrap of it.
+// tasks and os_printf. The other half is esp8266MainWifi.cpp. system_restart_local and its callers
+// share this file: the SDK's own calls reach it directly, never through the core's --wrap of it.
 #ifndef NONOSDK22x_190703
 #error "esp8266MainSystem replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif

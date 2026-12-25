@@ -1,10 +1,9 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
-// The SDK's libmain eagle_lwip_if.c, in source: every global it defines is defined here, so the
-// linker never pulls that member in. It makes the lwIP netif of each interface (station 0, soft
-// AP 1), feeds received frames to it from one task per interface and sends its frames through
-// ieee80211_output_pbuf. The lwIP calls take the SDK's own netif and pbuf, so they go to the
-// core's lwIP 1.4 glue by their bare names (asm), never to the lwIP 2 names cc.h maps them to.
+// The SDK's libmain eagle_lwip_if.c, in source. It makes the lwIP netif of each interface (station
+// 0, soft AP 1), feeds received frames to it from one task per interface and sends its frames
+// through ieee80211_output_pbuf. The lwIP calls take the SDK's own netif and pbuf, so they go to
+// the core's lwIP 1.4 glue by their bare names (asm), never to the lwIP 2 names cc.h maps them to.
 #ifndef NONOSDK22x_190703
 #error "esp8266MainLwipIf replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif

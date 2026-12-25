@@ -1,11 +1,10 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
-// The SDK's libnet80211 wl_chm.o, in source: every global it defines is defined here, so the linker
-// never pulls that member in, and one left out fails the link as a duplicate. This is the channel
-// manager: the channel the radio is on, the home channel it returns to, and the one operation at
-// a time (a scan dwell, a probe, a connect) that takes the radio elsewhere, under a lock the
-// higher-priority requester can take over. Offsets and signatures are those of NONOSDK22x_190703
-// (esp8266Net80211Output.cpp lists the layouts).
+// The SDK's libnet80211 wl_chm.o, in source. This is the channel manager: the channel the radio is
+// on, the home channel it returns to, and the one operation at a time (a scan dwell, a probe, a
+// connect) that takes the radio elsewhere, under a lock the higher-priority requester can take
+// over. Offsets and signatures are those of NONOSDK22x_190703 (esp8266Net80211Output.cpp lists the
+// layouts).
 #ifndef NONOSDK22x_190703
 #error "esp8266Net80211Chm replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif

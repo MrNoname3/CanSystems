@@ -1,9 +1,8 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
-// The SDK's libmain eagle_lib.o, in source: every global it defines is defined here, so the linker
-// never pulls that member in. A small vsnprintf and the string helpers around it, as the SDK has
-// them: no precision, %o printed in hex (divide() knows bases 10 and 16 only), and the "<NULL>"
-// string read from the boot ROM's data.
+// The SDK's libmain eagle_lib.o, in source. A small vsnprintf and the string helpers around it, as
+// the SDK has them: no precision, %o printed in hex (divide() knows bases 10 and 16 only), and the
+// "<NULL>" string read from the boot ROM's data.
 #ifndef NONOSDK22x_190703
 #error "esp8266MainLib replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif

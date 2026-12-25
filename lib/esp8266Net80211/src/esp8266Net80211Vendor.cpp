@@ -1,11 +1,10 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
 // The SDK's libnet80211 ieee80211_ie_vendor.o, ieee80211_mesh_quick.o and ieee80211_rfid.o, in
-// source: every global they define is defined here, so the linker never pulls those members in,
-// and one left out fails the link as a duplicate. These are the ESP vendor elements (OUI
-// 18:fe:34) a beacon, probe or association frame carries, the mesh element the soft AP's beacon
-// may carry, and the hook that hands received group frames to an RFID locator. Offsets and
-// signatures are those of NONOSDK22x_190703 (esp8266Net80211Output.cpp lists the layouts).
+// source. These are the ESP vendor elements (OUI 18:fe:34) a beacon, probe or association frame
+// carries, the mesh element the soft AP's beacon may carry, and the hook that hands received group
+// frames to an RFID locator. Offsets and signatures are those of NONOSDK22x_190703
+// (esp8266Net80211Output.cpp lists the layouts).
 #ifndef NONOSDK22x_190703
 #error "esp8266Net80211Vendor replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif

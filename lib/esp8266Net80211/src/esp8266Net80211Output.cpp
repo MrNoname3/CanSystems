@@ -1,9 +1,8 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
-// The SDK's libnet80211 ieee80211_output.o, in source: every global it defines is defined here, so
-// the linker never pulls that member in, and one left out fails the link as a duplicate
-// (ieee80211_send_mgmt is esp8266Wpa.cpp's, in front of net80211_send_mgmt).
-// Offsets, register bits and signatures are those of NONOSDK22x_190703 (esp8266Wpa.cpp).
+// The SDK's libnet80211 ieee80211_output.o, in source (ieee80211_send_mgmt is esp8266Wpa.cpp's, in
+// front of net80211_send_mgmt). Offsets, register bits and signatures are those of
+// NONOSDK22x_190703 (esp8266Wpa.cpp).
 #ifndef NONOSDK22x_190703
 #error "esp8266Net80211Output replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif

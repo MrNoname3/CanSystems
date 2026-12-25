@@ -1,9 +1,8 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
-// The SDK's libnet80211 ieee80211_scan.o, in source: every global it defines is defined here, so
-// the linker never pulls that member in, and one left out fails the link as a duplicate. The
-// decisions are esp8266Net80211ScanRules's; this is the scan's channel walk, its scan list and
-// the station's candidate list feed. Offsets are those of NONOSDK22x_190703.
+// The SDK's libnet80211 ieee80211_scan.o, in source. The decisions are esp8266Net80211ScanRules's;
+// this is the scan's channel walk, its scan list and the station's candidate list feed. Offsets are
+// those of NONOSDK22x_190703.
 #ifndef NONOSDK22x_190703
 #error "esp8266Net80211Scan replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif

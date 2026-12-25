@@ -1,9 +1,9 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
-// The SDK's libmain ets_timer.o, in source: every global it defines is defined here, so the linker
-// never pulls that member in. The software timers: a list sorted by expiry in FRC2 ticks, the FRC2
-// alarm set to its head, and the alarm interrupt posting a task that runs every timer due. What the
-// SDK keeps in IRAM (arming, disarming, the list and the alarm) is IRAM_ATTR here too.
+// The SDK's libmain ets_timer.o, in source. The software timers: a list sorted by expiry in FRC2
+// ticks, the FRC2 alarm set to its head, and the alarm interrupt posting a task that runs every
+// timer due. What the SDK keeps in IRAM (arming, disarming, the list and the alarm) is IRAM_ATTR
+// here too.
 #ifndef NONOSDK22x_190703
 #error "esp8266MainTimer replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif

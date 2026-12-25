@@ -1,10 +1,8 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
-// The SDK's libnet80211 wl_cnx.o, in source: every global it defines is defined here, so the
-// linker never pulls that member in, and one left out fails the link as a duplicate. The
-// decisions are esp8266Net80211CnxRules's; this is the station's connection manager (its
-// candidate access points, connecting, timeouts, beacon loss) and the soft AP's station list.
-// Offsets are those of NONOSDK22x_190703.
+// The SDK's libnet80211 wl_cnx.o, in source. The decisions are esp8266Net80211CnxRules's; this is
+// the station's connection manager (its candidate access points, connecting, timeouts, beacon loss)
+// and the soft AP's station list. Offsets are those of NONOSDK22x_190703.
 #ifndef NONOSDK22x_190703
 #error "esp8266Net80211Cnx replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif

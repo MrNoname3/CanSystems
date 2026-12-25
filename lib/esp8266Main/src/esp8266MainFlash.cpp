@@ -1,10 +1,9 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
-// The SDK's libmain spi_flash.o, in source: every global it defines is defined here, so the linker
-// never pulls that member in. Flash read, write and erase through the boot ROM with the cache off,
-// the status registers of the chips the SDK knows (GD25Q32C/Q128C, ISSI, MXIC), their write
-// protection cleared before a write, and the switch to QIO. All of it but the read hook's setter
-// runs with the cache off, so it is IRAM_ATTR, as in the SDK.
+// The SDK's libmain spi_flash.o, in source. Flash read, write and erase through the boot ROM with
+// the cache off, the status registers of the chips the SDK knows (GD25Q32C/Q128C, ISSI, MXIC),
+// their write protection cleared before a write, and the switch to QIO. All of it but the read
+// hook's setter runs with the cache off, so it is IRAM_ATTR, as in the SDK.
 #ifndef NONOSDK22x_190703
 #error "esp8266MainFlash replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif

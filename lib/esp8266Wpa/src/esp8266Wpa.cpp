@@ -183,7 +183,7 @@ namespace Esp8266Wpa {
     constexpr size_t ccmpMicLength = 8U;
 
     constexpr size_t frameSlack = 32U;            // extra room in every management frame
-    constexpr uint32_t blobTimerHoldMs = 2500U;   // the SDK's auth timer while SAE runs
+    constexpr uint32_t joinTimerHoldMs = 2500U;   // the SDK's auth timer while SAE runs
     constexpr uint32_t saeSliceMs = 60U;          // computing per timer tick
     constexpr size_t altStackSize = 6144U;
     constexpr uint8_t altStackPaint = 0xa5U;
@@ -744,7 +744,7 @@ namespace Esp8266Wpa {
     }
 
     // The SDK's connection timer would end the attempt after a second; SAE takes longer.
-    void holdBlobTimer(uint32_t ms) {
+    void holdJoinTimer(uint32_t ms) {
       void* const timer = vifTimer(vif());
       ets_timer_disarm(static_cast<ETSTimer*>(timer));
       ets_timer_arm_new(static_cast<ETSTimer*>(timer), static_cast<int>(ms), 0, 1);
@@ -776,7 +776,7 @@ namespace Esp8266Wpa {
       if((sae != nullptr) && (sae->auth != nullptr)) { counters.lastSaeStatus = sae->auth->failureStatus(); }
       const bool current = saeTargetCurrent();
       saeFree();
-      if(current) { holdBlobTimer(1U); }
+      if(current) { holdJoinTimer(1U); }
     }
 
     void saeTransmit() {
@@ -785,7 +785,7 @@ namespace Esp8266Wpa {
       sae->sending = true;
       (void)net80211_send_mgmt(vif(), subtypeAuth, 1U);
       sae->sending = false;
-      holdBlobTimer(blobTimerHoldMs);
+      holdJoinTimer(joinTimerHoldMs);
     }
 
     struct HuntSlice {
@@ -864,7 +864,7 @@ namespace Esp8266Wpa {
         saeFree();
         return;
       }
-      holdBlobTimer(blobTimerHoldMs);
+      holdJoinTimer(joinTimerHoldMs);
       switch(sae->stage) {
         case SaeStage::Hunting: {
           HuntSlice slice = { false, false };
