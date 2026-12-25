@@ -409,6 +409,12 @@ namespace {
     if(sequence != 1) { return; }
     (void)ieee80211_send_mgmt(vif, subtypeAuth, 2U);
     uint8_t* node = cnx_node_search(wh + 10);
+    // A station that authenticates anew has lost its association, by a reset for one: with the
+    // old one in place its association request would be refused.
+    if(node != nullptr && field<uint16_t>(node, 0x1a) != 0U) {
+      cnx_node_leave(vif, node);
+      node = nullptr;
+    }
     if(node == nullptr) { node = cnx_node_alloc(wh + 10); }
     if(node == nullptr) { return; }
     node[0xea] = 1U;
