@@ -221,7 +221,8 @@ namespace {
       writeAnalogField(0x77U, 0U, 0x18U, 0U, 0U, 1U);
       writeAnalogField(0x77U, 0U, 0x1cU, 0U, 0U, 0U);
     } else {
-      rom(Rom::gateAnalog, 1U, ((settings.frequencyCorrection & 2U) != 0U) ? 0xc6186U : 0xd0000U);
+      // The fraction's high and low half. The SDK leaves the low one out of the call, where its register happens to hold it.
+      rom(Rom::gateAnalog, 1U, ((settings.frequencyCorrection & 2U) != 0U) ? 0xc6186U : 0xd0000U, 0xc6186U);
       writeAnalogField(0x77U, 0U, 0x1cU, 6U, 6U, 1U);
       writeAnalogField(0x77U, 0U, 0x1cU, 5U, 5U, 1U);
       ets_delay_us(5U);
