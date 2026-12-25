@@ -20,6 +20,28 @@ namespace {
 
   bool keepalive = true;
   uint32_t longestGapMs = 0U;                     // the longest time loop() did not run, per report
+  uint32_t rawBeacons = 0U;                       // raw beacons still to send through wifi_send_pkt_freedom()
+  uint32_t rawBeaconsSent = 0U;
+
+  // A beacon of the open network "wsfreedom" on the current channel, from the station's address.
+  void sendRawBeacon() {
+    static const char ssid[] = "wsfreedom";
+    uint8_t frame[24 + 12 + 2 + sizeof(ssid) - 1U + 6 + 3] = { 0x80U, 0U, 0U, 0U, 0xffU, 0xffU, 0xffU, 0xffU, 0xffU, 0xffU };
+    (void)wifi_get_macaddr(STATION_IF, frame + 10);
+    memcpy(frame + 16, frame + 10, 6);
+    uint8_t* body = frame + 24 + 8;               // the hardware fills in the timestamp
+    body[0] = 100U;                               // beacon interval, TU
+    body[2] = 0x01U;                              // ESS
+    body += 4;
+    *body++ = 0U;
+    *body++ = static_cast<uint8_t>(sizeof(ssid) - 1U);
+    memcpy(body, ssid, sizeof(ssid) - 1U);
+    body += sizeof(ssid) - 1U;
+    static const uint8_t rates[] = { 1U, 4U, 0x82U, 0x84U, 0x8bU, 0x96U, 3U, 1U };
+    memcpy(body, rates, sizeof(rates));
+    body[sizeof(rates)] = wifi_get_channel();
+    if(wifi_send_pkt_freedom(frame, sizeof(frame), true) == 0) { rawBeaconsSent++; }
+  }
 
   // A /24 address given at build time, its .1 the gateway, in place of DHCP.
   void useStaticAddress() {
@@ -138,6 +160,11 @@ namespace {
         WifiSecurity::Esp8266::debugRekeyGroup();
         break;
 #endif
+      case 'f':
+        rawBeacons = 300U;
+        rawBeaconsSent = 0U;
+        Serial.printf("bench: raw beacons on channel %u\n", static_cast<unsigned>(wifi_get_channel()));
+        break;
       case 'm':
         Serial.printf("bench: mode %d stations %d\n", static_cast<int>(WiFi.getMode()), WiFi.softAPgetStationNum());
         break;
@@ -154,7 +181,7 @@ void setup() {
 #ifdef BENCH_TX_DBM
   WiFi.setOutputPower(static_cast<float>(BENCH_TX_DBM));
 #endif
-  Serial.println("\nwifiSecurity bench: q SA Query, h H&P, n scan, d disconnect, r reconnect, k keepalive, s status, a open AP, w WPA2 AP, x AP off, g group rekey, m mode");
+  Serial.println("\nwifiSecurity bench: q SA Query, h H&P, n scan, d disconnect, r reconnect, k keepalive, s status, a open AP, w WPA2 AP, x AP off, g group rekey, f raw beacons, m mode");
 #ifdef BENCH_SOFTAP_AUTHENTICATOR
   WifiSecurity::Esp8266::SoftApSettings softAp;
 #ifdef BENCH_SOFTAP_SAE
@@ -177,6 +204,12 @@ void loop() {
   if(now - previous > longestGapMs) { longestGapMs = now - previous; }
   previous = now;
   if(Serial.available() > 0) { command(Serial.read()); }
+  static uint32_t lastBeacon = 0U;
+  if(rawBeacons > 0U && millis() - lastBeacon >= 100U) {
+    lastBeacon = millis();
+    sendRawBeacon();
+    if(--rawBeacons == 0U) { Serial.printf("bench: raw beacons sent %lu of 300\n", static_cast<unsigned long>(rawBeaconsSent)); }
+  }
   static uint32_t last = 0U;
   if(millis() - last < reportIntervalMs) { return; }
   last = millis();

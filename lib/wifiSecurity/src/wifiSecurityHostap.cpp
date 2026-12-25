@@ -160,6 +160,7 @@ namespace {
   constexpr uint8_t typeManagement = 0x00U;
   constexpr uint8_t typeControl = 0x04U;
   constexpr uint8_t typeData = 0x08U;
+  constexpr uint32_t nodeQos = 2U;                // node + 8: the station associated with WMM
   constexpr uint8_t subtypeAssocRequest = 0x00U;
   constexpr uint8_t subtypeAssocResponse = 0x10U;
   constexpr uint8_t subtypeReassocRequest = 0x20U;
@@ -552,6 +553,8 @@ namespace {
     if(((rates >> 7U) & 1U) != 0U) { return; }
     if((field<uint32_t>(g_ic, 0x1c) & 0x20U) != 0U && (rates & 0xffU) <= 0x2fU) { return; }
     vifNode(vif) = bssNode(vif);
+    // Every beacon offers WMM, so a station that answers with its WMM element gets QoS data.
+    field<uint32_t>(node, 8) = (elements.wmm != nullptr) ? (field<uint32_t>(node, 8) | nodeQos) : (field<uint32_t>(node, 8) & ~nodeQos);
     const size_t securityLength = (elements.security != nullptr) ? elements.security[1] + 2U : 0U;
     WifiSecurity::Cnx::joinStation(vif, node, response, elements.security, securityLength);
   }

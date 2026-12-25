@@ -86,6 +86,14 @@ namespace WifiSecurity::Ie {
   /// @brief Writes a station's WMM Information element without U-APSD. @return Its length, or 0.
   size_t buildWmmInfo(uint8_t* out, size_t capacity);
 
+  /// @brief The length of the element buildWmmParameter() writes.
+  constexpr size_t wmmParameterLength = 26U;
+
+  /// @brief Writes an access point's WMM Parameter element (WMM specification 2.2.2) with
+  /// parameter set count 0, no U-APSD and the specification's default EDCA parameters for the
+  /// four access categories. @return Its length, or 0.
+  size_t buildWmmParameter(uint8_t* out, size_t capacity);
+
   /// @brief The parts of EAPOL-Key key data a station uses. Element pointers include the
   /// header; KDE pointers point at the KDE data after its OUI and type.
   struct KeyData {

@@ -11,6 +11,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "wifiSecurityIe.hpp"
+
 extern "C" {
 #include <user_interface.h>
 
@@ -104,6 +106,8 @@ namespace {
   constexpr uint32_t frc2Count = 0x60000624;      // the FRC2 timer
   constexpr uint16_t etherTypeEapol = 0x888e;
   constexpr uint8_t pbufFlagProtect = 0x80U;      // the supplicant's, on an EAPOL frame to encrypt
+  constexpr uint32_t nodeQos = 2U;                // node + 8: the station associated with WMM
+  constexpr uint8_t nonQosTid = 16U;              // the sequence record of frames without QoS control
 
   uint8_t* staVif() { return field<uint8_t*>(g_ic, 0x10); }
   uint8_t* apVif() { return field<uint8_t*>(g_ic, 0x14); }
@@ -152,6 +156,8 @@ namespace {
     frm[2] = static_cast<uint8_t>((((flags & 0x100000U) != 0U) ? 2U : 0U) | (((flags & 0x200000U) != 0U) ? 4U : 0U));
     return frm + 3;
   }
+
+  uint8_t* addWmmParameter(uint8_t* frm) { return frm + WifiSecurity::Ie::buildWmmParameter(frm, WifiSecurity::Ie::wmmParameterLength); }
 
   uint8_t* addKept(uint8_t* frm, uint32_t offset) {
     const uint16_t* const kept = field<const uint16_t*>(g_ic, offset);
@@ -232,9 +238,16 @@ namespace {
 
   void setKey(const uint8_t* vif, void* m, uint8_t* key);
 
+  // The user priority of an IPv4 packet, its TOS precedence; 0 for anything else.
+  uint8_t userPriority(const uint8_t* eh, const uint8_t* payload, uint16_t length) {
+    if(eh[12] != 0x08U || eh[13] != 0x00U || length < 2U) { return 0U; }
+    return static_cast<uint8_t>(payload[1] >> 5U);
+  }
+
   // Turns the Ethernet frame in m into an 802.11 data frame for the current node; nullptr when the
-  // interface is in neither mode. Always a non-QoS frame: the SDK clears the node's QoS flag at
-  // every association, so its QoS header path (which stores the QoS control at address 0) never ran.
+  // interface is in neither mode. The access point sends a QoS data frame to a station that
+  // associated with WMM, a station's own frames go without QoS control (the SDK's QoS header path
+  // stored it at address 0, so the station never had one).
   void* encap(uint8_t* vif, void* m, bool protectEapol) {
     uint8_t* const node = field<uint8_t*>(vif, 0x90);
     const int8_t mode = field<int8_t>(vif, 0xc8);
@@ -243,7 +256,10 @@ namespace {
     bufferOf(m) += sizeof(eh);
     field<uint16_t>(m, 0x16) = static_cast<uint16_t>(field<uint16_t>(m, 0x16) - sizeof(eh));
     if(mode == 1 && (eh[0] & 1U) != 0U) { control(m, 0) |= 0x80U; }
-    field<uint16_t>(m, 0x14) = 24;
+    const bool qos = mode == 1 && (eh[0] & 1U) == 0U && (field<uint32_t>(node, 8) & nodeQos) != 0U;
+    const uint8_t tid = qos ? userPriority(eh, bufferOf(m), field<uint16_t>(m, 0x16)) : nonQosTid;
+    const uint16_t headerLength = qos ? 26U : 24U;
+    field<uint16_t>(m, 0x14) = headerLength;
 
     uint8_t* llc = bufferOf(m) - 8;                // LLC/SNAP header with the frame's EtherType
     bufferOf(m) = llc;
@@ -264,10 +280,14 @@ namespace {
       key = ieee80211_crypto_encap(vif, m);
     }
 
-    uint8_t* const wh = bufferOf(m) - 24;
+    uint8_t* const wh = bufferOf(m) - headerLength;
     bufferOf(m) = wh;
     field<uint8_t*>(m, 0x10) = wh;
-    wh[0] = 8;
+    wh[0] = qos ? 0x88U : 8U;
+    if(qos) {
+      wh[24] = tid;                               // normal acknowledgement, no A-MSDU
+      wh[25] = 0U;
+    }
     wh[2] = 0;
     wh[3] = 0;
     if(mode == 0) {
@@ -285,7 +305,7 @@ namespace {
       return nullptr;
     }
     if((control(m, 0) & 0x400000U) != 0U) { wh[1] |= 0x20U; }
-    const uint16_t sequence = field<uint16_t>(node, 0x9c)++;
+    const uint16_t sequence = field<uint16_t>(node, 0x7c + 2U * tid)++;
     field<uint16_t>(wh, 22) = static_cast<uint16_t>(sequence << 4);
 
     if(key != nullptr) { wh[1] |= 0x40U; }
@@ -394,7 +414,7 @@ namespace {
 
   void* buildAssocResponse(uint8_t* vif, const uint8_t* node, uint32_t status) {
     uint8_t* frm = nullptr;
-    const uint32_t length = ratesLength(9U, 16U) + xratesLength() + keptLength(0x144) + manufacturerLength(0x174) + 86U;
+    const uint32_t length = ratesLength(9U, 16U) + xratesLength() + keptLength(0x144) + manufacturerLength(0x174) + 86U + WifiSecurity::Ie::wmmParameterLength;
     void* const m = ieee80211_getmgtframe(&frm, 24, static_cast<int>(length));
     if(m == nullptr) { return nullptr; }
     field<uint16_t>(m, 0x14) = 24;
@@ -412,6 +432,7 @@ namespace {
       frm = ieee80211_add_htcap_vendor(frm, vif);
       frm = ieee80211_add_htinfo_vendor(frm, vif);
     }
+    if((field<uint32_t>(const_cast<uint8_t*>(node), 8) & nodeQos) != 0U) { frm = addWmmParameter(frm); }
     if(field<void*>(g_ic, 0x144) != nullptr) { frm = addKept(frm, 0x144); }
     frm = addManufacturer(frm, 0x174);
     setBodyLength(m, frm);
@@ -717,7 +738,7 @@ void* ieee80211_alloc_proberesp(uint8_t* vif, int legacy) {
   const uint32_t xrates = (count < 8) ? 0U : static_cast<uint32_t>(count) - 5U;
   const uint32_t channelSwitch = (g_ic[0x208] == 1U) ? 5U : 0U;
   const uint32_t simplePair = (simplePairState() == 7) ? 11U : 0U;
-  proberespLength = manufacturerLength(0x16c) + simplePair + keptLength(0x140) + field<uint32_t>(g_ic, 0x2bc) + rates + channelSwitch + xrates + 144U;
+  proberespLength = manufacturerLength(0x16c) + simplePair + keptLength(0x140) + field<uint32_t>(g_ic, 0x2bc) + rates + channelSwitch + xrates + 144U + WifiSecurity::Ie::wmmParameterLength;
   uint8_t* frm = nullptr;
   void* const m = ieee80211_getmgtframe(&frm, 24, static_cast<int>(proberespLength));
   if(m == nullptr) { return nullptr; }
@@ -743,6 +764,7 @@ void* ieee80211_alloc_proberesp(uint8_t* vif, int legacy) {
     frm = ieee80211_add_htcap(frm, vif);
     frm = ieee80211_add_htinfo(frm, vif);
   }
+  frm = addWmmParameter(frm);
   if(field<void*>(g_ic, 0x140) != nullptr) { frm = addKept(frm, 0x140); }
   frm = addManufacturer(frm, 0x16c);
   if(simplePair != 0U) { frm = ieee80211_add_ie_vendor_esp_simple_pair(frm, 1U, 0U, 0U, 0U, nullptr, 0U); }
@@ -899,6 +921,7 @@ namespace {
       field<uint8_t*>(offsets, 0x20) = frm;
       frm = ieee80211_add_htinfo(frm, vif);
     }
+    frm = addWmmParameter(frm);
     if(simplePairState() == 7) { frm = ieee80211_add_ie_vendor_esp_simple_pair(frm, 1U, 0U, 0U, 0U, nullptr, 0U); }
     field<uint16_t>(offsets, 0x1a) = static_cast<uint16_t>(frm - field<uint8_t*>(offsets, 0x14));
     field<uint16_t>(m, 0x16) = static_cast<uint16_t>(frm - (bufferOf(m) + field<uint16_t>(m, 0x14)));
@@ -912,7 +935,7 @@ extern "C" void* ieee80211_beacon_alloc(uint8_t* vif, uint8_t* offsets) {
   const uint32_t xrates = (count < 8) ? 0U : static_cast<uint32_t>(count) - 5U;
   const uint32_t channelSwitch = (g_ic[0x208] == 1U && g_ic[0x209] != 0U) ? 5U : 0U;
   const uint32_t simplePair = (simplePairState() == 7) ? 11U : 0U;
-  const uint32_t length = simplePair + channelSwitch + field<uint32_t>(g_ic, 0x2bc) + rates + xrates + manufacturerLength(0x164) + 163U;
+  const uint32_t length = simplePair + channelSwitch + field<uint32_t>(g_ic, 0x2bc) + rates + xrates + manufacturerLength(0x164) + 163U + WifiSecurity::Ie::wmmParameterLength;
   uint8_t* frm = nullptr;
   void* const m = ieee80211_getmgtframe(&frm, 24, static_cast<int>(length));
   if(m == nullptr) { return nullptr; }

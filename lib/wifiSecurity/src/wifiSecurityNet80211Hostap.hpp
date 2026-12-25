@@ -21,6 +21,7 @@ namespace WifiSecurity::Net80211Hostap {
     const uint8_t* htcap = nullptr;
     const uint8_t* security = nullptr;              ///< RSN, or the WPA vendor element
     const uint8_t* mesh = nullptr;                  ///< Espressif's mesh vendor element
+    const uint8_t* wmm = nullptr;                   ///< WMM Information or Parameter element, version 1
   };
 
   /// @brief Called with each Espressif vendor element long enough to carry its header.

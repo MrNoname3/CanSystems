@@ -178,6 +178,41 @@ namespace WifiSecurity::Ie {
     return sizeof(info);
   }
 
+  size_t buildWmmParameter(uint8_t* out, size_t capacity) {
+    // ACI/AIFSN, ECWmin | ECWmax << 4, TXOP limit in 32 us units: BE, BK, VI, VO.
+    static constexpr uint8_t parameter[wmmParameterLength] = {
+      elementVendor,
+      24U,
+      0x00U,
+      0x50U,
+      0xf2U,
+      2U,
+      1U,
+      1U,
+      0U,
+      0U,
+      0x03U,
+      0xa4U,
+      0x00U,
+      0x00U,
+      0x27U,
+      0xa4U,
+      0x00U,
+      0x00U,
+      0x42U,
+      0x43U,
+      0x5eU,
+      0x00U,
+      0x62U,
+      0x32U,
+      0x2fU,
+      0x00U,
+    };
+    if(capacity < sizeof(parameter)) { return 0U; }
+    memcpy(out, parameter, sizeof(parameter));
+    return sizeof(parameter);
+  }
+
   bool parseKeyData(const uint8_t* data, size_t length, KeyData& out) {
     out = KeyData();
     size_t pos = 0U;

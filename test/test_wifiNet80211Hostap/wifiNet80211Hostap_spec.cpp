@@ -80,6 +80,24 @@ bool test_vendor_visitor() {
   END_IT
 }
 
+bool test_wmm_element() {
+  IT("takes a station's WMM element of version 1, Information or Parameter, and no other");
+  const Bytes info = element(221, { 0x00, 0x50, 0xf2, 0x02, 0x00, 0x01, 0x00 });
+  const Bytes body = join({ ssid, rates, info });
+  Hostap::Elements found;
+  IS_TRUE(Hostap::parseAssociation(body.data(), body.size(), found, nullptr, nullptr));
+  IS_TRUE(found.wmm == body.data() + ssid.size() + rates.size());
+  // cppcheck-suppress useStlAlgorithm ; each element is its own assertion
+  for(const Bytes& other : { element(221, { 0x00, 0x50, 0xf2, 0x02, 0x02, 0x01, 0x00 }), element(221, { 0x00, 0x50, 0xf2, 0x02, 0x00, 0x02, 0x00 }),
+                             element(221, { 0x00, 0x50, 0xf2, 0x02, 0x00, 0x01 }) }) {
+    const Bytes otherBody = join({ ssid, rates, other });
+    Hostap::Elements otherFound;
+    IS_TRUE(Hostap::parseAssociation(otherBody.data(), otherBody.size(), otherFound, nullptr, nullptr));
+    IS_TRUE(otherFound.wmm == nullptr);
+  }
+  END_IT
+}
+
 bool test_parse_probe() {
   IT("collects a probe request's elements, the mesh element among them");
   const Bytes mesh = element(221, { 0x18, 0xfe, 0x34, 0x01, 0 });
@@ -165,6 +183,7 @@ int main() {
   test_header_size();
   test_parse_association();
   test_vendor_visitor();
+  test_wmm_element();
   test_parse_probe();
   test_association_acceptable();
   test_kept_element();
