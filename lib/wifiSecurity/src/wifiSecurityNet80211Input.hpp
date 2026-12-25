@@ -101,9 +101,9 @@ namespace WifiSecurity::Net80211Input {
   bool only11bRates(const uint8_t* rates, const uint8_t* xrates);
 
   /// @brief Whether an action frame is to be dropped: from another than bss (if there is one), or
-  /// a block-ack or HT action too short for its fixed fields. A vendor action never is.
+  /// too short for its category and action, or for a block-ack or HT action's fixed fields.
   /// @param wh the 802.11 header, the body after it (and after a CCMP header if protected)
-  /// @param length the body's length
+  /// @param length the body's length, a CCMP header counted
   bool dropAction(const uint8_t* wh, uint32_t length, const uint8_t* bss);
 
   /// @brief Rewrites an 802.11 data frame into an Ethernet one in front of its body: wh its header

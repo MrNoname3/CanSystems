@@ -418,8 +418,10 @@ bool test_drop_action() {
   IS_TRUE(drops(action(0, 8, 0, 2), 2, other));
   IS_FALSE(drops(action(0, 127, 0, 2), 2, other));
   IS_FALSE(drops(action(0, 3, 0, 9), 9, nullptr));
-  IS_TRUE(drops(action(0x40, 3, 0, 9), 8, accessPoint));
-  IS_FALSE(drops(action(0x40, 127, 0, 9), 9, other));
+  IS_FALSE(drops(action(0x40, 3, 0, 9), 17, accessPoint));
+  IS_TRUE(drops(action(0x40, 3, 0, 9), 16, accessPoint));
+  IS_FALSE(drops(action(0x40, 127, 0, 2), 10, other));
+  IS_TRUE(drops(action(0x40, 127, 0, 2), 9, other));
   END_IT
 }
 

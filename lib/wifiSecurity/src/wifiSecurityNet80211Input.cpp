@@ -234,16 +234,17 @@ namespace WifiSecurity::Net80211Input {
   }
 
   bool dropAction(const uint8_t* wh, uint32_t length, const uint8_t* bss) {
-    if(length < 2U) { return true; }
-    const uint8_t* const action = wh + headerLength + (((wh[1] & 0x40U) != 0U) ? ccmpHeaderLength : 0U);
+    const uint32_t cipherHeader = ((wh[1] & 0x40U) != 0U) ? ccmpHeaderLength : 0U;
+    if(length < cipherHeader + 2U) { return true; }
+    const uint8_t* const action = wh + headerLength + cipherHeader;
     if(action[0] == categoryVendor) { return false; }
     if(bss != nullptr && memcmp(wh + 10, bss, 6) != 0) { return true; }
     if(action[0] == categoryBlockAck) {
-      if(action[1] <= 1U) { return length < 9U; }   // ADDBA request, response
-      if(action[1] == 2U) { return length < 6U; }   // DELBA
+      if(action[1] <= 1U) { return length < cipherHeader + 9U; }   // ADDBA request, response
+      if(action[1] == 2U) { return length < cipherHeader + 6U; }   // DELBA
       return false;
     }
-    return action[0] == categoryHt && action[1] <= 1U && length < 3U;
+    return action[0] == categoryHt && action[1] <= 1U && length < cipherHeader + 3U;
   }
 
   uint8_t* decap(const uint8_t* wh, uint8_t* payload, uint16_t& bodyLength) {
