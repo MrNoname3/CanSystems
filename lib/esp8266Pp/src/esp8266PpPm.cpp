@@ -189,8 +189,8 @@ namespace {
   constexpr uint32_t infoPhy = 6U;
   constexpr uint32_t frameData = 1U << 9U;
   constexpr uint32_t frameInterface = 1U << 1U;
-  constexpr int sleepNullCallback = 5;
-  constexpr int wakeNullCallback = 6;
+  constexpr int sleepNullCallback = Esp8266Pp::txCallbackSleepNull;
+  constexpr int wakeNullCallback = Esp8266Pp::txCallbackWakeNull;
   constexpr uint8_t typeNullData = 0x48U;
   constexpr uint8_t fcPowerManagement = 0x10U;
   constexpr uint8_t timElement = 5U;

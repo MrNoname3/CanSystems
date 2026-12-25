@@ -129,7 +129,7 @@ namespace {
   constexpr int espProbeType = 1;
   constexpr int probeEvent = 7;
   constexpr int eventTask = 0x15;
-  constexpr int beaconTxCallback = 4;
+  constexpr int beaconTxCallback = Esp8266Pp::txCallbackBeacon;
   constexpr uint32_t freqCalScanType = 0x10fU;
   constexpr uint8_t freqCalRequester = 3U;
   constexpr int16_t freqStep = 40;

@@ -38,7 +38,7 @@ namespace {
   };
 
   constexpr uint32_t vendorSlot = 0U;
-  constexpr int txCallbackId = 7;
+  constexpr int txCallbackId = Esp8266Pp::txCallbackEspnow;
   constexpr uint8_t elementHeader = 7U;           // id, length, OUI, type, version
   constexpr uint8_t elementOverhead = 5U;         // what of it the element's length counts
 

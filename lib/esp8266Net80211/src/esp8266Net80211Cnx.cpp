@@ -292,7 +292,7 @@ void cnx_attach(uint8_t* ic) {
   field<CnxState*>(ic, 0) = &state;
   state.weights = Cnx::weighAll;
   state.flags |= flagAttached;
-  (void)ppRegisterTxCallback(cnx_probe_rc_tx_cb, 0);
+  (void)ppRegisterTxCallback(cnx_probe_rc_tx_cb, Esp8266Pp::txCallbackProbe);
 }
 
 void cnx_sta_connect_led_timer_cb(void* /*arg*/) {

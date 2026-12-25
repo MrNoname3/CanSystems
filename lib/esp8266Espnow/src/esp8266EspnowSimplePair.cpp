@@ -99,7 +99,7 @@ namespace {
   };
 
   constexpr uint32_t vendorSlot = 1U;
-  constexpr int txCallbackId = 9;
+  constexpr int txCallbackId = Esp8266Pp::txCallbackSimplePair;
   constexpr uint8_t noInterface = 2U;
   constexpr uint32_t keyIndex = 3U;
   constexpr uint8_t maxResends = 3U;

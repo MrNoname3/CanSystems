@@ -50,7 +50,7 @@ namespace {
   constexpr uint32_t flagCountermeasures = 0x4000000U;
   constexpr uint32_t nodePowerSave = 0x10U;
   constexpr uint32_t psqDefaultLength = 10U;
-  constexpr uint32_t mgmtCallbackId = 2U;
+  constexpr int mgmtCallbackId = Esp8266Pp::txCallbackManagement;
   constexpr uint32_t extIv = 0x20U;
   constexpr uint32_t nonQosTid = 16U;
   constexpr uint32_t authTimeoutMs = 1000U;

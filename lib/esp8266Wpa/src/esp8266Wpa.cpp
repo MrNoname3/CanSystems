@@ -174,11 +174,11 @@ namespace Esp8266Wpa {
     constexpr int algorithmTkip = 2;
     constexpr uint32_t pbufFlagMessage4 = 0x40U;
     constexpr uint32_t pbufFlagProtect = 0x80U;   // read by ieee80211_output_pbuf()
-    constexpr int eapolTxCallbackId = 3;
+    constexpr int eapolTxCallbackId = Esp8266Pp::txCallbackEapol;
     constexpr uint32_t txControlHardwareEncrypt = 0x40U;   // word 0
     constexpr uint32_t txControlKeyMask = 0xfffU;           // word 3: key and cipher
     constexpr uint32_t txControlNoKey = 0x80U;
-    constexpr uint32_t apTxCallbackId = 7U;                // ESP-NOW's, which this firmware does not link
+    constexpr uint32_t apTxCallbackId = Esp8266Pp::txCallbackAccessPointCipher;
     constexpr size_t apTxSlots = 8U;
     constexpr size_t ccmpMicLength = 8U;
 
@@ -1444,7 +1444,7 @@ namespace Esp8266Wpa {
 
   void setSoftApCipherHooks(const SoftApCipherHooks* hooks) {
     if(apTxCopies == nullptr) { apTxCopies = static_cast<ApTxCopy*>(calloc(apTxSlots, sizeof(ApTxCopy))); }
-    if(!apTxCallbackRegistered) { apTxCallbackRegistered = ppRegisterTxCallback(apTxDone, static_cast<int>(apTxCallbackId)) == 0; }
+    if(!apTxCallbackRegistered) { apTxCallbackRegistered = ppRegisterTxCallback(apTxDone, apTxCallbackId) == 0; }
     accessPointCryptoToSoftware();
     softApCipher = hooks;
   }
