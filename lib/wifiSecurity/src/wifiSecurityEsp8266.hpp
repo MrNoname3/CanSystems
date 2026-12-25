@@ -10,10 +10,7 @@
 /// management frame protection, and a receive filter against plaintext injection, fragment and
 /// A-MSDU attacks and CCMP replays. It defines every libwpa and libnet80211 function the rest of
 /// the SDK calls, so the firmware links without either. Its net80211 sources hand it every frame
-/// received, sent and allocated; the SDK's transmission it sees through a link-time wrap, so the
-/// firmware must link with:
-///
-///     -Wl,--wrap=ppTxPkt
+/// received, sent and allocated, and its ppTxPkt() stands in front of lib/esp8266Pp's transmission.
 ///
 /// The SSID and password come from the station configuration as usual (WiFi.begin()). Nothing
 /// here needs a call for the defaults; configure() changes the policy.

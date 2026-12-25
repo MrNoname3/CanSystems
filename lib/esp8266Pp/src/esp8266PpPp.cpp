@@ -203,7 +203,7 @@ void pp_enable_idle_timer();
 void pp_try_enable_idle_timer();
 void ppPeocessRxPktHdr(uint8_t* header);
 void HdlAllBuffedEb(int discard);
-int ppTxPkt(EsfBuf* buffer);
+int ppSendPkt(EsfBuf* buffer);
 void ppProcessWaitQ();
 int ppRegisterTxCallback(void (*callback)(EsfBuf* buffer), int id);
 int ppUnregisterTxCallback(int id);
@@ -1165,7 +1165,7 @@ void HdlAllBuffedEb(int discard) {
       const uint32_t overhead = overheadOf(controlOf(buffer));
       buffer->length = static_cast<uint16_t>(buffer->length - overhead);
       addDescriptorLength(buffer->last, 0x1000U - overhead);
-      ppTxPkt(buffer);
+      ppSendPkt(buffer);                          // ppTxPkt() has had the frame already
     } else if(discard == 1) {
       ets_intr_lock();
       ppDiscardMPDU(buffed_eb_arr[bufferedRead]);
@@ -1178,7 +1178,8 @@ void HdlAllBuffedEb(int discard) {
   } while(remaining != 0U);
 }
 
-int ppTxPkt(EsfBuf* buffer) {
+// Takes a frame to send. lib/wifiSecurity's ppTxPkt(), which the senders call, stands in front of it.
+int ppSendPkt(EsfBuf* buffer) {
   const TxControl* control = controlOf(buffer);
   if(acOfTid(control->info & 0xfU) != ((control->info >> 20U) & 7U)) { halt(630U); }
   markFrame(buffer);
