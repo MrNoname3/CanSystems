@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <iterator>
 
+#include "esp8266WpaIe.hpp"
+
 namespace Esp8266Wpa {
 
   namespace {
@@ -19,9 +21,7 @@ namespace Esp8266Wpa {
     constexpr uint8_t categorySaQuery = 8U;
     constexpr uint8_t actionRequest = 0U;
     constexpr uint8_t actionResponse = 1U;
-    constexpr uint8_t elementTimeoutInterval = 56U;
-    constexpr uint8_t intervalComeback = 3U;
-    constexpr uint32_t comebackTu = 1000U;          // past timeoutMs, in 1024 us units
+    constexpr uint32_t comebackTu = 1300U;          // past timeoutMs by more than a tick, in 1024 us units
 
   }  // namespace
 
@@ -118,7 +118,7 @@ namespace Esp8266Wpa {
       0x11U, 0x00U,                                 // capability: ESS, privacy
       static_cast<uint8_t>(statusRejectedTemporarily), 0x00U,
       0x00U, 0x00U,                                 // no AID
-      elementTimeoutInterval, 5U, intervalComeback,
+      Ie::elementTimeoutInterval, 5U, Ie::intervalComeback,
       static_cast<uint8_t>(comebackTu), static_cast<uint8_t>(comebackTu >> 8), 0x00U, 0x00U,
     };
     // clang-format on

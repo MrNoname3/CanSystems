@@ -12,6 +12,8 @@ namespace Esp8266Wpa::Ie {
   constexpr uint8_t elementRsn = 48U;
   constexpr uint8_t elementRsnx = 244U;
   constexpr uint8_t elementVendor = 221U;
+  constexpr uint8_t elementTimeoutInterval = 56U;
+  constexpr uint8_t intervalComeback = 3U;        ///< a Timeout Interval element's type
 
   // Suite types under the 00-0F-AC OUI.
   constexpr uint8_t cipherTkip = 2U;
@@ -53,6 +55,10 @@ namespace Esp8266Wpa::Ie {
   /// @return The element, header included, or nullptr when it is absent or the list is
   /// malformed before it.
   const uint8_t* findElement(const uint8_t* elements, size_t length, uint8_t id);
+
+  /// @brief The association comeback time an element list gives (element 56), in units of
+  /// 1024 us, or 0.
+  uint32_t associationComeback(const uint8_t* elements, size_t length);
 
   /// @brief Parses an RSN element, header included, that fits in `available` bytes. Fields may
   /// be cut short as 9.4.2.24.1 allows; counts that run past the element, a version other than

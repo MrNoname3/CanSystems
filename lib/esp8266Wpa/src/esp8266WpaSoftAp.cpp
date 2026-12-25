@@ -13,6 +13,7 @@
 
 #include "esp8266MainSdk.hpp"
 #include "esp8266Net80211Api.hpp"
+#include "esp8266PpApi.hpp"
 #include "esp8266WpaApi.hpp"
 #include "esp8266WpaApCipher.hpp"
 #include "esp8266WpaApSaQuery.hpp"
@@ -102,6 +103,7 @@ namespace {
     struct Deauth {
       uint8_t address[6];
       uint16_t reason;
+      bool returns;                               // authenticated anew, may associate at once
     };
     Deauth deauthPending[maxDeauthPending] = {};
     size_t deauthCount = 0U;
@@ -118,16 +120,17 @@ namespace {
     return reinterpret_cast<uint8_t**>(g_ic + 0x188 + 4U * entry);
   }
 
-  // The key entry the SDK keeps for each key, filled as libwpa's wpa_auth_set_key() does. The
-  // hardware gets no key: one there turns on the access point's hardware CCMP, which then also
-  // stops the station's software-protected frames from leaving.
-  bool storeKeyEntry(size_t entry, int hardwareIndex) {
+  // The key entry the SDK keeps for each key, filled as libwpa's wpa_auth_set_key() does, and
+  // the key in the hardware.
+  bool storeKeyEntry(size_t entry, uint32_t keyIndex, const uint8_t* address, const uint8_t* key) {
+    const uint32_t hardwareIndex = static_cast<uint32_t>(entry) + 1U;
     uint8_t** const slot = keyEntry(entry);
     free(*slot);
     *slot = static_cast<uint8_t*>(calloc(1U, keyEntrySize));
     if(*slot == nullptr) { return false; }
     *reinterpret_cast<uint8_t**>(*slot + keyEntryCipher) = sdkCipherCcmp;
     *reinterpret_cast<uint16_t*>(*slot) = static_cast<uint16_t>(hardwareIndex);
+    Esp8266Wpa::installAccessPointKey(keyIndex, address, hardwareIndex, key);
     return true;
   }
 
@@ -184,11 +187,12 @@ namespace {
     rekeyGroup();
   }
 
-  void queueSendAway(const uint8_t* a, uint16_t reason) {
+  void queueSendAway(const uint8_t* a, uint16_t reason, bool returns = false) {
     sdkPrintf(sentAwayFormat, a[0], a[1], a[2], a[3], a[4], a[5], reason);
     if(server->deauthCount < maxDeauthPending) {
       memcpy(server->deauthPending[server->deauthCount].address, a, 6U);
       server->deauthPending[server->deauthCount].reason = reason;
+      server->deauthPending[server->deauthCount].returns = returns;
       server->deauthCount++;
     }
     armTick(0U);
@@ -202,6 +206,7 @@ namespace {
       server->deauthCount--;
       const Server::Deauth& d = server->deauthPending[server->deauthCount];
       sendAway(d.address, d.reason);
+      if(d.returns && wifi_get_opmode() >= SOFTAP_MODE) { Esp8266Net80211::softApAuthenticated(*reinterpret_cast<uint8_t**>(g_ic + 0x14), d.address); }
     }
     const bool handshakes = server->authenticator.tick(millis());
     const bool exchanges = server->responder.tick(millis());
@@ -231,14 +236,14 @@ namespace {
 
   bool installPairwise(void* /*context*/, const Authenticator::Station& station, const uint8_t tk[16]) {
     const size_t entry = static_cast<size_t>(nodeOf(station)[232]) + 1U;
-    return server->cipher.setPairwise(station.address(), tk, station.usesPmf()) && storeKeyEntry(entry, static_cast<int>(entry) + 1);
+    return server->cipher.setPairwise(station.address(), tk, station.usesPmf()) && storeKeyEntry(entry, 0U, station.address(), tk);
   }
 
   bool installGroup(void* /*context*/, uint8_t keyId, const uint8_t gtk[Authenticator::gtkLength]) {
     uint8_t* const node = static_cast<uint8_t*>(cnx_node_search(broadcast));
     if(node == nullptr) { return false; }
     const size_t entry = static_cast<size_t>(keyId) + 2U;
-    if(!server->cipher.setGroup(keyId, gtk) || !storeKeyEntry(entry, static_cast<int>(entry) + 1)) { return false; }
+    if(!server->cipher.setGroup(keyId, gtk) || !storeKeyEntry(entry, keyId, broadcast, gtk)) { return false; }
     node[233] = static_cast<uint8_t>(keyId + 1U);
     server->groupKeyId = keyId;
     return true;
@@ -267,7 +272,8 @@ namespace {
     return Esp8266Wpa::sendAccessPointManagement(peer, subtypeAction, body, length);
   }
 
-  void saQueryExpired(void* /*context*/, const uint8_t peer[6]) { queueSendAway(peer, reasonNoLongerValid); }
+  // What started the query was an association request, so the station stands authenticated.
+  void saQueryExpired(void* /*context*/, const uint8_t peer[6]) { queueSendAway(peer, reasonNoLongerValid, true); }
 
   void authorize(void* /*context*/, const Authenticator::Station& station) {
     uint8_t* const node = nodeOf(station);
@@ -413,6 +419,8 @@ namespace {
 
   bool cipherReceive(uint8_t* frame, size_t length) { return (server != nullptr) && server->cipher.receive(frame, length); }
 
+  bool cipherAccept(const uint8_t* frame, size_t length) { return (server != nullptr) && server->cipher.accept(frame, length); }
+
   bool cipherAdmitsPlain(const uint8_t* frame, size_t length) { return (server == nullptr) || server->cipher.admitsPlain(frame, length); }
 
   size_t cipherTransmit(uint8_t* frame, size_t length) { return (server != nullptr) ? server->cipher.transmit(frame, length) : 0U; }
@@ -520,7 +528,7 @@ namespace Esp8266Wpa {
 
   void enableSoftApAuthenticator(const SoftApSettings& wanted) {
     static const EntryPoints own = { startServing, stationInit, validate, associated, stationDeinit, receive };
-    static const SoftApCipherHooks hooks = { cipherReceive, cipherAdmitsPlain, cipherTransmit, authenticate, cipherProtectManagement, stationManagement };
+    static const SoftApCipherHooks hooks = { cipherReceive, cipherAccept, cipherAdmitsPlain, cipherTransmit, authenticate, cipherProtectManagement, stationManagement };
     settings = wanted;
     entryPoints = &own;
     setSoftApCipherHooks(&hooks);

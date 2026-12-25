@@ -7,7 +7,10 @@ namespace Esp8266Wpa {
 
   /// @brief The soft access point's CCMP, which the frame path calls; see ApCipher.
   struct SoftApCipherHooks {
+    /// A protected management frame from a station: decrypted in place, or false to drop it.
     bool (*receive)(uint8_t* frame, size_t length);
+    /// A data frame from a station that the hardware decrypted: false to drop it.
+    bool (*accept)(const uint8_t* frame, size_t length);
     bool (*admitsPlain)(const uint8_t* frame, size_t length);
     size_t (*transmit)(uint8_t* frame, size_t length);
     /// An SAE Authentication frame (header and body, no FCS). Returns false to drop it; true
@@ -31,5 +34,9 @@ namespace Esp8266Wpa {
   /// @brief Set by enableSoftApAuthenticator(); until then the frame path leaves the access
   /// point's frames alone.
   void setSoftApCipherHooks(const SoftApCipherHooks* hooks);
+
+  /// @brief Gives the hardware a CCMP key of the access point's. Its management frames stay
+  /// with ApCipher.
+  void installAccessPointKey(uint32_t keyIndex, const uint8_t address[6], uint32_t hardwareIndex, const uint8_t key[16]);
 
 }  // namespace Esp8266Wpa

@@ -13,6 +13,24 @@ struct LmacConfMib;
 struct Trc;
 struct TxControl;
 
+namespace Esp8266Pp {
+
+  // Who is told that a frame has left, for ppRegisterTxCallback(). There is room for ten.
+  enum TxCallback : uint8_t {
+    txCallbackProbe,
+    txCallbackAccessPointCipher,
+    txCallbackManagement,
+    txCallbackEapol,
+    txCallbackBeacon,
+    txCallbackSleepNull,
+    txCallbackWakeNull,
+    txCallbackEspnow,
+    txCallbackFreedom,
+    txCallbackSimplePair,
+  };
+
+}  // namespace Esp8266Pp
+
 extern "C" {
 #include <ets_sys.h>
 

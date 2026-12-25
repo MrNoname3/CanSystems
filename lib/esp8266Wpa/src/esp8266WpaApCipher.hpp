@@ -3,13 +3,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/// @brief The access point's CCMP-128 in software (IEEE 802.11-2020 12.5.3): a pairwise key for
-/// each associated station and one group key. Received frames are checked against a replay
-/// counter per station and traffic class that only ever grows; transmitted frames are refused
-/// unless their packet number exceeds the last one sent under the same key, so no nonce is
-/// ever used twice. For stations with management frame protection it also protects and checks
-/// their robust management frames, and it signs group-addressed ones with BIP-CMAC-128 once an
-/// IGTK is in. Keys are wiped when they are replaced or removed.
+/// @brief The access point's CCMP-128 in software (IEEE 802.11-2020 12.5.3), and the replay
+/// check of what the hardware decrypts: a pairwise key for each associated station and one
+/// group key. Received frames are checked against a replay counter per station and traffic
+/// class that only ever grows; transmitted frames are refused unless their packet number
+/// exceeds the last one sent under the same key, so no nonce is ever used twice. For stations
+/// with management frame protection it also protects and checks their robust management
+/// frames, and it signs group-addressed ones with BIP-CMAC-128 once an IGTK is in. Keys are
+/// wiped when they are replaced or removed.
 namespace Esp8266Wpa {
 
   class ApCipher final {
@@ -54,6 +55,10 @@ namespace Esp8266Wpa {
     /// forged or replayed: it must be dropped.
     bool receive(uint8_t* frame, size_t length);
 
+    /// @brief Checks a protected data frame a station sent to this AP that the hardware has
+    /// decrypted: the same refusals as receive() but the MIC, which is the hardware's to verify.
+    bool accept(const uint8_t* frame, size_t length);
+
     /// @brief Whether an unprotected frame from a station may pass: not a data frame that carries
     /// data from a station that has its pairwise key, nor a robust management frame from a
     /// station with management frame protection.
@@ -94,6 +99,9 @@ namespace Esp8266Wpa {
       bool protectManagement;
     };
 
+    // The station and replay counter a protected frame belongs to and its packet number, or
+    // null when the frame must be dropped whatever its MIC says.
+    Station* admit(const uint8_t* frame, size_t length, size_t& slot, uint64_t& pn) const;
     Station* find(const uint8_t address[addressLength]) const;
     static void wipe(Station* station);
 

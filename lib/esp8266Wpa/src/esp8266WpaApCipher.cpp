@@ -129,34 +129,49 @@ namespace Esp8266Wpa {
     return find(frame + 10) == nullptr;
   }
 
-  bool ApCipher::receive(uint8_t* frame, size_t length) {
-    if((length < 24U) || ((frame[1] & fcProtected) == 0U) || isGroup(frame + 4)) { return false; }
+  ApCipher::Station* ApCipher::admit(const uint8_t* frame, size_t length, size_t& slot, uint64_t& pn) const {
+    if((length < 24U) || ((frame[1] & fcProtected) == 0U) || isGroup(frame + 4)) { return nullptr; }
     const uint8_t type = static_cast<uint8_t>(frame[0] & typeMask);
-    size_t slot = managementSlot;
+    const size_t macHeader = Crypto::macHeaderLength(frame);
+    slot = managementSlot;
     if(type == typeData) {
-      if((frame[1] & directionMask) != toDs) { return false; }
+      if((frame[1] & directionMask) != toDs) { return nullptr; }
       slot = nonQosSlot;
       if((frame[0] & subtypeQos) != 0U) {
-        const size_t qc = Crypto::macHeaderLength(frame) - (((frame[1] & fcOrder) != 0U) ? 6U : 2U);
-        if(length <= qc) { return false; }
+        const size_t qc = macHeader - (((frame[1] & fcOrder) != 0U) ? 6U : 2U);
+        if(length <= qc) { return nullptr; }
         slot = frame[qc] & 0x0fU;
       }
     } else if(type != typeManagement) {
-      return false;
+      return nullptr;
     }
     Station* const station = find(frame + 10);
-    const size_t macHeader = Crypto::macHeaderLength(frame);
-    if((station == nullptr) || (length < macHeader + ccmpHeaderLength + micLength)) { return false; }
-    if((slot == managementSlot) && !station->protectManagement) { return false; }
+    if((station == nullptr) || (length < macHeader + ccmpHeaderLength + micLength)) { return nullptr; }
+    if((slot == managementSlot) && !station->protectManagement) { return nullptr; }
     uint8_t keyId = 0U;
+    if(!readCcmpHeader(frame + macHeader, keyId, pn) || (keyId != 0U)) { return nullptr; }
+    if(((station->receivedSeen & (static_cast<uint32_t>(1U) << slot)) != 0U) && (pn <= station->received[slot])) { return nullptr; }
+    return station;
+  }
+
+  bool ApCipher::receive(uint8_t* frame, size_t length) {
+    size_t slot = 0U;
     uint64_t pn = 0U;
-    if(!readCcmpHeader(frame + macHeader, keyId, pn) || (keyId != 0U)) { return false; }
-    const uint32_t seenBit = static_cast<uint32_t>(1U) << slot;
-    if(((station->receivedSeen & seenBit) != 0U) && (pn <= station->received[slot])) { return false; }
+    Station* const station = admit(frame, length, slot, pn);
     uint64_t verified = 0U;
-    if(!Crypto::ccmpDecrypt(station->key, frame, length, &verified)) { return false; }
+    if((station == nullptr) || !Crypto::ccmpDecrypt(station->key, frame, length, &verified)) { return false; }
     station->received[slot] = verified;
-    station->receivedSeen |= seenBit;
+    station->receivedSeen |= static_cast<uint32_t>(1U) << slot;
+    return true;
+  }
+
+  bool ApCipher::accept(const uint8_t* frame, size_t length) {
+    size_t slot = 0U;
+    uint64_t pn = 0U;
+    Station* const station = admit(frame, length, slot, pn);
+    if((station == nullptr) || (slot == managementSlot)) { return false; }
+    station->received[slot] = pn;
+    station->receivedSeen |= static_cast<uint32_t>(1U) << slot;
     return true;
   }
 

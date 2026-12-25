@@ -26,6 +26,7 @@
 #include <bearssl/bearssl.h>
 
 #include "esp8266WpaApCipher.hpp"
+#include "esp8266WpaApSaQuery.hpp"
 #include "esp8266WpaCrypto.hpp"
 #include "esp8266WpaIe.hpp"
 #include "esp8266WpaPmf.hpp"
@@ -174,11 +175,12 @@ namespace Esp8266Wpa {
     constexpr int algorithmTkip = 2;
     constexpr uint32_t pbufFlagMessage4 = 0x40U;
     constexpr uint32_t pbufFlagProtect = 0x80U;   // read by ieee80211_output_pbuf()
-    constexpr int eapolTxCallbackId = 3;
+    constexpr int eapolTxCallbackId = Esp8266Pp::txCallbackEapol;
     constexpr uint32_t txControlHardwareEncrypt = 0x40U;   // word 0
     constexpr uint32_t txControlKeyMask = 0xfffU;           // word 3: key and cipher
-    constexpr uint32_t txControlNoKey = 0x80U;
-    constexpr uint32_t apTxCallbackId = 7U;                // ESP-NOW's, which this firmware does not link
+    constexpr uint32_t txControlStationKey0 = 0U;
+    constexpr uint32_t txControlAccessPointKey0 = 0x80U;
+    constexpr uint32_t apTxCallbackId = Esp8266Pp::txCallbackAccessPointCipher;
     constexpr size_t apTxSlots = 8U;
     constexpr size_t ccmpMicLength = 8U;
 
@@ -204,6 +206,10 @@ namespace Esp8266Wpa {
       const uint32_t* rx = *reinterpret_cast<uint32_t* const*>(static_cast<uint8_t*>(m) + 0x10);
       return (((rx[0] >> 14) & 3U) == 0U) ? ((rx[0] >> 16) & 0xfffU) : (rx[1] >> 8);
     }
+
+    // What the MAC says of a received frame, 0 for one without a fault. A protected frame whose MIC
+    // is wrong is handed up too, its body left over from an earlier frame.
+    uint8_t rxStatus(void* m) { return static_cast<uint8_t>((*reinterpret_cast<uint32_t* const*>(static_cast<uint8_t*>(m) + 0x10))[2]); }
 
     void setRxLength(void* m, size_t length) {
       uint32_t* rx = *reinterpret_cast<uint32_t**>(static_cast<uint8_t*>(m) + 0x10);
@@ -247,6 +253,14 @@ namespace Esp8266Wpa {
       bool groupInstalled[4]{};
       bool eapolProtected{};                      // of the EAPOL frame being delivered
     };
+
+    // The association request an access point asked to repeat later.
+    struct AssocRetry {
+      os_timer_t timer;
+      uint8_t subtype{};
+      uint8_t count{};                            // in this join
+    };
+    AssocRetry assocRetry = {};
 
     enum class SaeStage : uint8_t {
       Idle,
@@ -579,20 +593,12 @@ namespace Esp8266Wpa {
     // cannot decrypt are dropped before sta_input() sees them. With PMF they are left to
     // Pmf, as Espressif's own PMF stack does (wDev_Crypto_Conf() in the ESP8266 RTOS SDK).
     volatile uint32_t* const cryptoConfStation = reinterpret_cast<volatile uint32_t*>(0x3ff20800U);
+    volatile uint32_t* const cryptoConfAccessPoint = reinterpret_cast<volatile uint32_t*>(0x3ff20804U);
+    constexpr uint32_t cryptoConfEncrypt = 0x1U;            // encrypts what the interface sends
     constexpr uint32_t cryptoConfManagementByHardware = 0x20000U;
 
     void managementCryptoToSoftware() {
       if(link.decision.pmf) { *cryptoConfStation = *cryptoConfStation & ~cryptoConfManagementByHardware; }
-    }
-
-    // The access point's: with these bits the hardware takes protected frames itself and, holding
-    // no key for them (ApCipher has the keys), hands on their headers with stale bodies.
-    volatile uint32_t* const cryptoConfAccessPoint = reinterpret_cast<volatile uint32_t*>(0x3ff20804U);
-    constexpr uint32_t cryptoConfDataByHardware = 0x10000U;
-
-    void accessPointCryptoToSoftware() {
-      constexpr uint32_t byHardware = cryptoConfDataByHardware | cryptoConfManagementByHardware;
-      if((*cryptoConfAccessPoint & byHardware) != 0U) { *cryptoConfAccessPoint = *cryptoConfAccessPoint & ~byHardware; }
     }
 
     bool installPairwise(void* /*context*/, const uint8_t tk[16]) {
@@ -1215,13 +1221,24 @@ namespace Esp8266Wpa {
       return protectedLength;
     }
 
-    // A frame protected in software goes out without a hardware key: given one (the control
-    // words default to key 0), the hardware alters the frame and the AP drops it. Key 0x80 is
-    // the one Espressif's PMF stack sets for these frames.
+    // Whether the hardware encrypts the access point's data. A frame protected in software leaves
+    // untouched only through an interface whose encryption is off, and a station with PMF sends
+    // such frames: so the access point's is on only while there is no station interface. It is
+    // switched with nothing queued, or a frame would leave under the other rule.
+    bool accessPointEncryptsInHardware() {
+      const bool wanted = wifi_get_opmode() == SOFTAP_MODE;
+      const bool on = (*cryptoConfAccessPoint & cryptoConfEncrypt) != 0U;
+      if((wanted == on) || (ppCheckTxIdle(1) != 0)) { return on; }
+      *cryptoConfAccessPoint = *cryptoConfAccessPoint ^ cryptoConfEncrypt;
+      return wanted;
+    }
+
+    // Sends a frame protected in software, or one with nothing to protect, past the hardware's
+    // cipher: through the access point's interface or, while that one encrypts, the station's.
     void sendWithoutHardwareKey(void* m) {
       uint32_t* const control = *reinterpret_cast<uint32_t**>(static_cast<uint8_t*>(m) + 0x24);
       control[0] &= ~txControlHardwareEncrypt;
-      control[3] = (control[3] & ~txControlKeyMask) | txControlNoKey;
+      control[3] = (control[3] & ~txControlKeyMask) | (accessPointEncryptsInHardware() ? txControlStationKey0 : txControlAccessPointKey0);
     }
 
     // --- The soft access point's CCMP ---------------------------------------------------------
@@ -1386,6 +1403,30 @@ namespace Esp8266Wpa {
       return Delivery::Drop;
     }
 
+    // An access point that still holds an association with management frame protection of ours
+    // refuses the request with a comeback time, in which it finds the old one dead (IEEE
+    // 802.11-2020 11.3.5). The request goes out again then, within the same join.
+    void associateAgain(void* /*context*/) {
+      if(!link.pending || (vif() == nullptr) || (vifBssid(vif()) == nullptr) || (memcmp(vifBssid(vif()), link.bssid, 6) != 0)) { return; }
+      (void)net80211_send_mgmt(vif(), assocRetry.subtype, 0U);
+    }
+
+    // @return false when the refusal is to end the join.
+    bool comeBack(const uint8_t* frame, size_t length) {
+      constexpr uint32_t longestTu = 5000U;
+      constexpr uint8_t most = 3U;
+      const uint32_t wait = Ie::associationComeback(frame + headerLength + 6U, length - headerLength - 6U);
+      if((wait == 0U) || (wait > longestTu) || (assocRetry.count >= most)) { return false; }
+      assocRetry.count++;
+      assocRetry.subtype = (frame[0] == subtypeReassocResponse) ? subtypeReassocRequest : subtypeAssocRequest;
+      const uint32_t ms = (wait * 1024U) / 1000U + 1U;
+      holdJoinTimer(ms + joinTimerHoldMs);
+      os_timer_disarm(&assocRetry.timer);
+      os_timer_setfn(&assocRetry.timer, associateAgain, nullptr);
+      os_timer_arm(&assocRetry.timer, ms, false);
+      return true;
+    }
+
     // @param teardown Set when the frame, once delivered, ends the association.
     Delivery filterManagement(void* m, uint8_t* frame, size_t length, bool& teardown) {
       const uint8_t subtype = frame[0];
@@ -1394,9 +1435,13 @@ namespace Esp8266Wpa {
       if((subtype == subtypeBeacon) || (subtype == subtypeProbeResponse)) { return acceptBeacon(frame, length) ? Delivery::Pass : Delivery::Drop; }
       if(subtype == subtypeAuth) { return authReceive(frame, length); }
       if(((subtype == subtypeAssocResponse) || (subtype == subtypeReassocResponse)) && link.pending && fromLink) {
-        if((length >= headerLength + 6U) && (le16(frame + headerLength + 2U) == 0U)) {
+        if(length < headerLength + 6U) { return Delivery::Pass; }
+        const uint16_t answer = le16(frame + headerLength + 2U);
+        if(answer == 0U) {
           link.pending = false;
           beginHandshake();
+        } else if((answer == ApSaQuery::statusRejectedTemporarily) && comeBack(frame, length)) {
+          return Delivery::Drop;
         }
         return Delivery::Pass;
       }
@@ -1444,9 +1489,27 @@ namespace Esp8266Wpa {
 
   void setSoftApCipherHooks(const SoftApCipherHooks* hooks) {
     if(apTxCopies == nullptr) { apTxCopies = static_cast<ApTxCopy*>(calloc(apTxSlots, sizeof(ApTxCopy))); }
-    if(!apTxCallbackRegistered) { apTxCallbackRegistered = ppRegisterTxCallback(apTxDone, static_cast<int>(apTxCallbackId)) == 0; }
-    accessPointCryptoToSoftware();
+    if(!apTxCallbackRegistered) { apTxCallbackRegistered = ppRegisterTxCallback(apTxDone, apTxCallbackId) == 0; }
     softApCipher = hooks;
+  }
+
+  void installAccessPointKey(uint32_t keyIndex, const uint8_t address[6], uint32_t hardwareIndex, const uint8_t key[16]) {
+    const uint32_t off = ~*cryptoConfAccessPoint & cryptoConfEncrypt;
+    (void)ic_set_key(1U, static_cast<uint32_t>(algorithmCcmp), keyIndex, address, hardwareIndex, key, 16U);
+    *cryptoConfAccessPoint = *cryptoConfAccessPoint & ~(cryptoConfManagementByHardware | off);
+  }
+
+  // PBKDF2 takes a third of a second, longer than a queued frame lives: so before the first frame
+  // of the attempt, not after it nor between the association response and message 1.
+  void prepareJoin(const uint8_t bssid[6]) {
+    const Bss* const bss = findBss(bssid);
+    if((bss == nullptr) || (bss->decision.verdict != Policy::Verdict::Rsn) || (bss->decision.akm == Ie::akmSae)) { return; }
+    Config config;
+    readConfig(config);
+    uint8_t pmk[32];
+    (void)pskFor(config, pmk);
+    Crypto::secureZero(pmk, sizeof(pmk));
+    wipeConfig(config);
   }
 
   void onTransitionDisable(TransitionDisableHandler handler) { transitionHandler = handler; }
@@ -1516,6 +1579,8 @@ int ieee80211_send_mgmt(uint8_t* vifArg, int subtype, uint32_t argument) {
   if((subtype == subtypeAuth) && ((argument & 0xffffU) == 1U) && !saeSending()) {
     // A new connection attempt: whatever ran before is over.
     endLink();
+    os_timer_disarm(&assocRetry.timer);
+    assocRetry.count = 0U;
     saeFree();
     Crypto::secureZero(saePmk, sizeof(saePmk));
     saePmkValid = false;
@@ -1527,16 +1592,6 @@ int ieee80211_send_mgmt(uint8_t* vifArg, int subtype, uint32_t argument) {
         return -1;
       }
       return 0;
-    }
-    if((bss != nullptr) && (bss->decision.verdict == Policy::Verdict::Rsn)) {
-      // PBKDF2 takes a third of a second: here, before the SDK's timers run, not between the
-      // association response and message 1.
-      Config config;
-      readConfig(config);
-      uint8_t pmk[32];
-      (void)pskFor(config, pmk);
-      Crypto::secureZero(pmk, sizeof(pmk));
-      wipeConfig(config);
     }
   }
   return net80211_send_mgmt(vifArg, subtype, argument);
@@ -1562,7 +1617,6 @@ uint32_t hostap_input(uint8_t* vifArg, void* m, int rssi, int nf) {
   const size_t received = rxLength(m);
   if(received < headerLength + fcsLength) { return net80211_hostap_input(vifArg, m, rssi, nf); }
   size_t length = received - fcsLength;
-  accessPointCryptoToSoftware();
   bool pass = true;
   bool taken = false;                            // by the SAE responder or the SA Query procedure, not refused
   const bool sae = (frame[0] == subtypeAuth) && (length >= headerLength + 2U) && (le16(frame + headerLength) == SaeAuth::algorithmSae);
@@ -1575,8 +1629,9 @@ uint32_t hostap_input(uint8_t* vifArg, void* m, int rssi, int nf) {
       apAuth.silencing = true;
     }
   } else if((frame[1] & flagProtected) != 0U) {
-    pass = softApCipher->receive(frame, length);
-    if(pass && ((frame[0] & typeMask) == typeManagement)) {
+    const bool management = (frame[0] & typeMask) == typeManagement;
+    pass = management ? softApCipher->receive(frame, length) : ((rxStatus(m) == 0U) && softApCipher->accept(frame, length));
+    if(pass && management) {
       length = ApCipher::stripManagement(frame, length);
       setRxLength(m, length + fcsLength);
     }
@@ -1600,7 +1655,7 @@ int ppTxPkt(void* m) {
   uint8_t* const frame = reinterpret_cast<uint8_t*>(descriptor[1]);
   if((frame[0] & typeMask) != typeManagement) {
     const uint32_t* const control = *reinterpret_cast<uint32_t* const*>(static_cast<uint8_t*>(m) + 0x24);
-    if((softApCipher != nullptr) && ((frame[0] & typeMask) == typeData) && ((frame[1] & (flagFromDs | flagToDs)) == flagFromDs) && ((control[0] & txControlHardwareEncrypt) != 0U)) {
+    if((softApCipher != nullptr) && ((frame[0] & typeMask) == typeData) && ((frame[1] & (flagFromDs | flagToDs)) == flagFromDs) && ((control[0] & txControlHardwareEncrypt) != 0U) && !accessPointEncryptsInHardware()) {
       encryptAccessPointData(m);
     }
     return ppSendPkt(m);
@@ -1668,8 +1723,9 @@ namespace {
   constexpr int eventTaskPriority = 21;
   constexpr size_t eventSize = 44U;
 
-  // RSN element of the association request, as g_ic + 0x14c points at it: 16-bit length first.
-  uint8_t assocRsn[2U + maxElement];
+  // RSN element of the association request, as g_ic + 0x14c points at it: 16-bit length first,
+  // which is read as one halfword.
+  alignas(2) uint8_t assocRsn[2U + maxElement];
 
   alignas(4) const char connectedFormat[] PROGMEM = "\nconnected with %s, channel %d\n";
   alignas(4) const char dhcpFormat[] PROGMEM = "dhcp client start...\n";

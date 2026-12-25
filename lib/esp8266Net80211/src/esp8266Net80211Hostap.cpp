@@ -129,7 +129,7 @@ namespace {
   constexpr int espProbeType = 1;
   constexpr int probeEvent = 7;
   constexpr int eventTask = 0x15;
-  constexpr int beaconTxCallback = 4;
+  constexpr int beaconTxCallback = Esp8266Pp::txCallbackBeacon;
   constexpr uint32_t freqCalScanType = 0x10fU;
   constexpr uint8_t freqCalRequester = 3U;
   constexpr int16_t freqStep = 40;
@@ -408,19 +408,7 @@ namespace {
     }
     if(sequence != 1) { return; }
     (void)ieee80211_send_mgmt(vif, subtypeAuth, 2U);
-    uint8_t* node = cnx_node_search(wh + 10);
-    if(node == nullptr) { node = cnx_node_alloc(wh + 10); }
-    if(node == nullptr) { return; }
-    node[0xea] = 1U;
-    memcpy(node, wh + 10, 6);
-    ieee80211_psq_init(node + 0xc0);
-    ETSTimer* const timer = &field<ETSTimer>(node, 0xf0);
-    ets_timer_disarm(timer);
-    ets_timer_setfn(timer, hostap_handle_timer, node);
-    ets_timer_arm_new(timer, 2000, 1, 1);
-    uint32_t flags = field<uint32_t>(node, 8) | 0x20U | 0x20000U;
-    flags = (vif[0x54] == 3U) ? (flags & ~0x11U) : (flags | authorized);
-    field<uint32_t>(node, 8) = flags;
+    Esp8266Net80211::softApAuthenticated(vif, wh + 10);
   }
 
   struct Vendor {
@@ -848,6 +836,29 @@ namespace {
   }
 
 }  // namespace
+
+// The node of a station that has authenticated: it may associate now.
+void Esp8266Net80211::softApAuthenticated(uint8_t* vif, const uint8_t* address) {
+  uint8_t* node = cnx_node_search(address);
+  // A station that authenticates anew has lost its association, by a reset for one: with the
+  // old one in place its association request would be refused.
+  if(node != nullptr && field<uint16_t>(node, 0x1a) != 0U) {
+    cnx_node_leave(vif, node);
+    node = nullptr;
+  }
+  if(node == nullptr) { node = cnx_node_alloc(address); }
+  if(node == nullptr) { return; }
+  node[0xea] = 1U;
+  memcpy(node, address, 6);
+  ieee80211_psq_init(node + 0xc0);
+  ETSTimer* const timer = &field<ETSTimer>(node, 0xf0);
+  ets_timer_disarm(timer);
+  ets_timer_setfn(timer, hostap_handle_timer, node);
+  ets_timer_arm_new(timer, 2000, 1, 1);
+  uint32_t flags = field<uint32_t>(node, 8) | 0x20U | 0x20000U;
+  flags = (vif[0x54] == 3U) ? (flags & ~0x11U) : (flags | authorized);
+  field<uint32_t>(node, 8) = flags;
+}
 
 extern "C" {
 

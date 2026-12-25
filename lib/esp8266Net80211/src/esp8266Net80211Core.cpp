@@ -40,7 +40,7 @@ namespace {
   constexpr uint32_t channelFlags = 0x83U;        // 2 GHz, CCK and OFDM
   constexpr size_t vifSize = 0x2a0U;
   constexpr size_t nodeSize = 0x118U;
-  constexpr uint32_t freedomCallbackId = 8U;
+  constexpr int freedomCallbackId = Esp8266Pp::txCallbackFreedom;
   constexpr uint8_t phyModeB = 1U;
   constexpr uint8_t countryAuto = 0U;
   constexpr uint8_t countryConfigured = 1U;

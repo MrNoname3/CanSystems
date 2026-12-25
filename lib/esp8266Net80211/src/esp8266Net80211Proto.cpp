@@ -50,7 +50,7 @@ namespace {
   constexpr uint32_t flagCountermeasures = 0x4000000U;
   constexpr uint32_t nodePowerSave = 0x10U;
   constexpr uint32_t psqDefaultLength = 10U;
-  constexpr uint32_t mgmtCallbackId = 2U;
+  constexpr int mgmtCallbackId = Esp8266Pp::txCallbackManagement;
   constexpr uint32_t extIv = 0x20U;
   constexpr uint32_t nonQosTid = 16U;
   constexpr uint32_t authTimeoutMs = 1000U;
@@ -138,6 +138,7 @@ void ieee80211_mlme_connect_bss(uint8_t* bss, void* /*config*/, uint32_t reassoc
   uint8_t* const vif = field<uint8_t*>(g_ic, 0x10);
   field<uint8_t*>(vif, 0x90) = bss;
   memcpy(vif + 0x48, bss, 6U);
+  Esp8266Wpa::prepareJoin(bss);
   if(reassociate == 0U) {
     if(fresh != 0U) {
       (void)ieee80211_send_mgmt(vif, subtypeDeauth, 3U);
