@@ -106,6 +106,12 @@ namespace Esp8266Net80211::InputRules {
   /// @param length the body's length, a CCMP header counted
   bool dropAction(const uint8_t* wh, uint32_t length, const uint8_t* bss);
 
+  /// @brief Whether a data frame carries one whole MSDU, which is all decap() can take: not a
+  /// fragment, not an A-MSDU, and with room for an LLC header.
+  /// @param length the frame's as received, header and FCS included.
+  /// @param bodyLength what is left of the body once the cipher's fields are off.
+  bool holdsWholeFrame(const uint8_t* wh, uint32_t length, uint32_t headerLength, uint16_t bodyLength);
+
   /// @brief Rewrites an 802.11 data frame into an Ethernet one in front of its body: wh its header
   /// (it may overlap where the Ethernet header goes), payload the body, at least 8 bytes long, and
   /// bodyLength its length. An RFC 1042 header gives way to the Ethernet type, except for AppleTalk

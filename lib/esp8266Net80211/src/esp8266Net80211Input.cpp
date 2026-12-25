@@ -58,9 +58,9 @@ void ieee80211_deliver_data(uint8_t* vif, void* m) {
 }
 
 // Turns the 802.11 data frame in m, its header a copy at wh, into an Ethernet frame in place;
-// nullptr, m dropped, when it is too short.
+// nullptr, m dropped, when it does not hold one whole.
 void* ieee80211_decap(void* m, const uint8_t* wh, uint32_t length, uint32_t headerLength) {
-  if(length < headerLength + 14U) {
+  if(!Input::holdsWholeFrame(wh, length, headerLength, bodyLengthOf(m))) {
     ppRecycleRxPkt(m);
     return nullptr;
   }

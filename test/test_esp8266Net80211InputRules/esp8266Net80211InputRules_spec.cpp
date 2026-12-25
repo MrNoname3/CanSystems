@@ -461,6 +461,33 @@ bool test_decap_other_bodies() {
   END_IT
 }
 
+bool test_holds_whole_frame() {
+  IT("takes only a data frame with one whole MSDU");
+  uint8_t wh[34] = { 0x88U, 0x01U };                          // QoS data to the access point
+  IS_TRUE(Input::holdsWholeFrame(wh, 26U + 60U + 4U, 26U, 60U));
+  IS_TRUE(Input::holdsWholeFrame(wh, 26U + 76U + 4U, 26U, 60U));   // 16 octets of cipher fields off
+  IS_FALSE(Input::holdsWholeFrame(wh, 26U + 13U, 26U, 9U));
+  IS_TRUE(Input::holdsWholeFrame(wh, 26U + 24U + 4U, 26U, 8U));
+  IS_FALSE(Input::holdsWholeFrame(wh, 26U + 23U + 4U, 26U, 7U));
+  IS_FALSE(Input::holdsWholeFrame(wh, 26U + 12U + 4U, 26U, static_cast<uint16_t>(12U - 16U)));
+  wh[1] = 0x05U;                                              // more fragments
+  IS_FALSE(Input::holdsWholeFrame(wh, 90U, 26U, 60U));
+  wh[1] = 0x01U;
+  wh[22] = 0x31U;                                             // fragment 1
+  IS_FALSE(Input::holdsWholeFrame(wh, 90U, 26U, 60U));
+  wh[22] = 0x30U;
+  wh[24] = 0x80U;                                             // A-MSDU
+  IS_FALSE(Input::holdsWholeFrame(wh, 90U, 26U, 60U));
+  wh[0] = 0x08U;                                              // without QoS these octets are body
+  IS_TRUE(Input::holdsWholeFrame(wh, 88U, 24U, 60U));
+  wh[0] = 0x88U;
+  wh[1] = 0x03U;                                              // four addresses
+  IS_TRUE(Input::holdsWholeFrame(wh, 96U, 32U, 60U));
+  wh[30] = 0x80U;
+  IS_FALSE(Input::holdsWholeFrame(wh, 96U, 32U, 60U));
+  END_IT
+}
+
 int main() {
   SUITE("WifiNet80211Input");
   test_beacon_fields();
@@ -479,5 +506,6 @@ int main() {
   test_drop_action();
   test_decap_rfc1042();
   test_decap_other_bodies();
+  test_holds_whole_frame();
   FINISH
 }

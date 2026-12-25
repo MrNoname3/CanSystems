@@ -242,6 +242,18 @@ namespace Esp8266Net80211::InputRules {
     return action[0] == categoryHt && action[1] <= 1U && length < cipherHeader + 3U;
   }
 
+  bool holdsWholeFrame(const uint8_t* wh, uint32_t length, uint32_t headerLength, uint16_t bodyLength) {
+    constexpr uint32_t fcsLength = 4U;
+    constexpr uint32_t llcLength = 8U;
+    constexpr uint32_t shortest = 14U;
+    if(length < headerLength + shortest) { return false; }
+    // A body longer than the frame is one the cipher's fields did not fit in.
+    if(bodyLength < llcLength || bodyLength > length - headerLength - fcsLength) { return false; }
+    if((wh[1] & 0x04U) != 0U || (wh[22] & 0x0fU) != 0U) { return false; }
+    const uint32_t qosControl = ((wh[1] & 3U) == 3U) ? 30U : 24U;
+    return (wh[0] & 0x80U) == 0U || (wh[qosControl] & 0x80U) == 0U;
+  }
+
   uint8_t* decap(const uint8_t* wh, uint8_t* payload, uint16_t& bodyLength) {
     // The addresses first: the Ethernet header may overwrite the 802.11 one.
     uint8_t addresses[12];
