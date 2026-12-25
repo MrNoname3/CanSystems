@@ -113,7 +113,7 @@ namespace WifiSecurity {
     Eapol::derivePtk(association.akm, association.pmk, association.ownAddress, association.apAddress, snonce, nonce, out);
   }
 
-  bool Supplicant::sendKey(const uint8_t* request, uint16_t keyInfo, const uint8_t* nonce, const uint8_t* keyData, size_t keyDataLength, const uint8_t kck[16], bool installAfter) const {
+  bool Supplicant::sendKey(const uint8_t* request, uint16_t keyInfo, const uint8_t* nonce, const uint8_t* keyData, size_t keyDataLength, const uint8_t kck[16], bool installAfter, bool protect) const {
     const size_t length = headerLength + keyHeaderLength + keyDataLength;
     uint8_t frame[maxFrameLength] = { 0U };
     if(length > sizeof(frame)) { return false; }
@@ -132,7 +132,7 @@ namespace WifiSecurity {
     putBe16(key + offDataLength, static_cast<uint16_t>(keyDataLength));
     if(keyDataLength > 0U) { memcpy(key + keyHeaderLength, keyData, keyDataLength); }
     Eapol::writeMic(association.akm, kck, frame, length);
-    const bool sent = callbacks.send(callbacks.context, frame, length, installAfter);
+    const bool sent = callbacks.send(callbacks.context, frame, length, installAfter, protect);
     secureZero(frame, length);
     return sent;
   }
@@ -190,7 +190,7 @@ namespace WifiSecurity {
     if((info & infoPairwise) != 0U) {
       if((info & infoIndexMask) != 0U) { return Outcome::Ignored; }
       if((info & (infoMic | infoEncrypted)) != 0U) {
-        return processMessage3(key, keyData, keyDataLength);
+        return processMessage3(key, keyData, keyDataLength, wasProtected);
       }
       return processMessage1(key, wasProtected);
     }
@@ -213,11 +213,13 @@ namespace WifiSecurity {
     if(state != State::Completed) { state = State::Handshake; }
 
     const uint16_t info = static_cast<uint16_t>(descriptorVersion() | infoPairwise | infoMic);
-    if(!sendKey(key, info, snonce, ownElements, ownElementsLength, tptk.kck, false)) { return Outcome::Ignored; }
+    // The answer goes as the request came: in the clear while the AP has no key yet, a repeated
+    // message 3 included, and under the old key in a rekey, where the AP drops a plaintext one.
+    if(!sendKey(key, info, snonce, ownElements, ownElementsLength, tptk.kck, false, wasProtected)) { return Outcome::Ignored; }
     return Outcome::Answered;
   }
 
-  Supplicant::Outcome Supplicant::processMessage3(const uint8_t* key, const uint8_t* keyData, size_t keyDataLength) {
+  Supplicant::Outcome Supplicant::processMessage3(const uint8_t* key, const uint8_t* keyData, size_t keyDataLength, bool wasProtected) {
     const uint16_t info = be16(key + offInfo);
     if(((info & infoMic) == 0U) || ((info & infoEncrypted) == 0U) || ((info & infoInstall) == 0U)) { return fail(reasonUnspecified); }
     if(memcmp(anonce, key + offNonce, nonceLength) != 0) { return fail(reasonUnspecified); }
@@ -247,7 +249,7 @@ namespace WifiSecurity {
       state = State::InstallPending;
     }
     const uint16_t reply = static_cast<uint16_t>((info & infoSecure) | descriptorVersion() | infoPairwise | infoMic);
-    if(!sendKey(key, reply, nullptr, nullptr, 0U, ptk.kck, installAfter)) { return fail(reasonUnspecified); }
+    if(!sendKey(key, reply, nullptr, nullptr, 0U, ptk.kck, installAfter, wasProtected)) { return fail(reasonUnspecified); }
     return Outcome::Answered;
   }
 
@@ -332,7 +334,7 @@ namespace WifiSecurity {
     if((kd.igtk != nullptr) && (!association.pmf || !installIgtk(kd.igtk, kd.igtkLength))) { return fail(reasonUnspecified); }
 
     const uint16_t reply = static_cast<uint16_t>((info & infoIndexMask) | descriptorVersion() | infoSecure | infoMic);
-    if(!sendKey(key, reply, nullptr, nullptr, 0U, ptk.kck, false)) { return Outcome::Ignored; }
+    if(!sendKey(key, reply, nullptr, nullptr, 0U, ptk.kck, false, true)) { return Outcome::Ignored; }
     return Outcome::Answered;
   }
 
