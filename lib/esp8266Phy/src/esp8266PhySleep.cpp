@@ -7,6 +7,8 @@
 #error "esp8266PhySleep replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif
 
+#include "esp8266PhyState.hpp"
+
 #include <pgmspace.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -14,14 +16,10 @@
 extern "C" {
 #include <ets_sys.h>
 
-extern uint8_t chip6_phy_init_ctrl[];
-extern uint32_t chip6_sleep_params;
 extern uint32_t adc_rand_noise;
 extern uint8_t sleep_mode_flag;
 extern uint8_t periodic_cal_flag;
 extern uint8_t bbpll_cal_flag;
-extern uint8_t do_pwctrl_flag;
-extern void (**g_phyFuns)();
 
 void ets_delay_us(uint32_t microseconds);
 void gpio_output_set(uint32_t set, uint32_t clear, uint32_t enable, uint32_t disable);
@@ -30,11 +28,13 @@ void change_bbpll160();
 void sleep_set_rxpbus(uint32_t on);
 uint32_t get_adc_rand();
 void noise_check_loop(int a, int b);
-void periodic_cal(uint32_t powerControl);
+void periodic_cal();
 
 void pm_set_sleep_mode(uint32_t mode);
 void pm_wakeup_init(uint32_t mode, uint32_t again);
 }
+
+using namespace Esp8266Phy;
 
 namespace {
 
@@ -42,15 +42,6 @@ namespace {
   constexpr uint32_t modeLightKeepBaseband = 2U;
   constexpr uint32_t modeCalibration = 4U;
   constexpr uint32_t modeModem = 8U;
-
-  // Offsets in the PHY's settings.
-  constexpr size_t settingCrystal = 1U;
-  constexpr size_t settingCoexistence = 53U;
-  constexpr size_t settingCoexistencePriority = 54U;
-  constexpr size_t settingSleepSupply = 57U;
-  constexpr size_t settingCalibration = 100U;
-  constexpr size_t settingBasebandPower = 101U;
-  constexpr size_t settingModemAnalog = 108U;
 
   constexpr uint32_t rtc = 0x60000700U;
   constexpr uint32_t rtcSleepOptions = rtc + 0x00U;
@@ -111,28 +102,15 @@ namespace {
   uint8_t refusedByHardware;
   int32_t chipVersion = -1;                       // read from the fuses on first use
 
-  inline __attribute__((always_inline)) volatile uint32_t& reg(uint32_t address) { return *reinterpret_cast<volatile uint32_t*>(address); }
-  inline __attribute__((always_inline)) void setBits(uint32_t address, uint32_t bits) { reg(address) = reg(address) | bits; }
-  inline __attribute__((always_inline)) void clearBits(uint32_t address, uint32_t bits) { reg(address) = reg(address) & ~bits; }
-  inline __attribute__((always_inline)) void setField(uint32_t address, uint32_t mask, uint32_t value) { reg(address) = (reg(address) & ~mask) | value; }
-
-  // The analog blocks' registers, written over the chip's internal I2C bus.
-  void writeAnalog(uint32_t block, uint32_t host, uint32_t address, uint32_t value) {
-    reinterpret_cast<void (*)(uint32_t, uint32_t, uint32_t, uint32_t)>(g_phyFuns[38])(block, host, address, value);
-  }
-  void writeAnalogField(uint32_t block, uint32_t host, uint32_t address, uint32_t high, uint32_t low, uint32_t value) {
-    reinterpret_cast<void (*)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t)>(g_phyFuns[39])(block, host, address, high, low, value);
-  }
-
   bool isLight(uint32_t mode) { return mode == modeLight || mode == modeLightKeepBaseband; }
   bool sleepsRadio(uint32_t mode) { return isLight(mode) || mode == modeModem; }
 
   // A Bluetooth chip shares the antenna: 1 and 3 with the pins' levels one way, 4 and 5 the other.
   bool sharesAntenna() {
-    const uint8_t mode = chip6_phy_init_ctrl[settingCoexistence];
+    const uint8_t mode = chip6_phy_init_ctrl.coexistence;
     return mode == 1U || mode == 3U || mode == 4U || mode == 5U;
   }
-  bool sharesInverted() { return chip6_phy_init_ctrl[settingCoexistence] >= 4U; }
+  bool sharesInverted() { return chip6_phy_init_ctrl.coexistence >= 4U; }
 
   // GPIO0 and GPIO3 tell the Bluetooth chip who has the antenna: always opposite levels.
   void drivePins(bool gpio0) {
@@ -162,7 +140,7 @@ void IRAM_ATTR pm_rtc_clock_cali(uint32_t* state) {
   while((reg(rtcMeasured) & (1U << 31U)) == 0U) {}
   const uint32_t count = reg(rtcMeasured) & 0x0fffffffU;
   measuring = false;
-  const uint8_t crystal = chip6_phy_init_ctrl[settingCrystal];
+  const uint8_t crystal = chip6_phy_init_ctrl.crystal;
   uint32_t megahertz = 40U;
   if(crystal == 1U) { megahertz = 26U; }
   if(crystal == 2U) { megahertz = 24U; }
@@ -184,7 +162,7 @@ void pm_set_sleep_cycles(uint32_t cycles) {
 
 // `baseband` 4 powers the baseband down.
 void pm_sleep_opt(uint32_t baseband, uint32_t /*unused*/, uint32_t options, uint32_t mode) {
-  const uint8_t supply = chip6_phy_init_ctrl[settingSleepSupply];
+  const uint8_t supply = chip6_phy_init_ctrl.sharedCrystal;
   if(supply == 0U) {
     clearBits(rtcSupply, 3U);
   } else if(supply == 1U) {
@@ -231,12 +209,12 @@ namespace {
 }  // namespace
 
 void pm_sleep_opt_bb_off(uint32_t mode) {
-  const bool powered = get_chip_version() != 2 || chip6_phy_init_ctrl[settingBasebandPower] == 2U;
+  const bool powered = get_chip_version() != 2 || chip6_phy_init_ctrl.basebandPower == 2U;
   pm_sleep_opt(4U, 0U, powered ? optionsPowered : optionsLowPower, mode);
 }
 
 void pm_sleep_opt_bb_on(uint32_t mode) {
-  const bool powered = get_chip_version() != 2 || chip6_phy_init_ctrl[settingBasebandPower] == 2U;
+  const bool powered = get_chip_version() != 2 || chip6_phy_init_ctrl.basebandPower == 2U;
   pm_sleep_opt(0U, 0U, powered ? optionsPowered : optionsLowPower, mode);
 }
 
@@ -332,7 +310,7 @@ void pm_unmask_bt(uint32_t priority) {
 
 void pm_set_wakeup_mac() {
   if(sharesAntenna()) {
-    pm_unmask_bt(chip6_phy_init_ctrl[settingCoexistencePriority]);
+    pm_unmask_bt(chip6_phy_init_ctrl.coexistenceProtocol);
   } else {
     reg(macCoexistence) = 0U;
   }
@@ -357,13 +335,13 @@ void pm_set_sleep_btco() {
   if(!sharesAntenna()) { return; }
   setField(pinGpio3, pinFunction, 0x30U);
   clearBits(pinGpio0, pinFunction);
-  if(chip6_phy_init_ctrl[settingCoexistencePriority] >= 2U) { drivePins(!sharesInverted()); }
+  if(chip6_phy_init_ctrl.coexistenceProtocol >= 2U) { drivePins(!sharesInverted()); }
 }
 
 // Awake, the MAC drives the pins itself from priority 2 up.
 void pm_set_wakeup_btco() {
   if(!sharesAntenna()) { return; }
-  const uint8_t priority = chip6_phy_init_ctrl[settingCoexistencePriority];
+  const uint8_t priority = chip6_phy_init_ctrl.coexistenceProtocol;
   if(priority >= 2U) {
     setField(pinGpio3, pinFunction, 0x20U);
     setField(pinGpio0, pinFunction, 0x20U);
@@ -393,9 +371,9 @@ void pm_set_sleep_mode(uint32_t mode) {
   pm_set_sleep_btco();
   pm_sleep_set_mac();
   pm_check_mac_idle();
-  if(mode == modeModem && chip6_phy_init_ctrl[settingModemAnalog] == 255U) {
+  if(mode == modeModem && chip6_phy_init_ctrl.vdd33 == 255U) {
     setBits(0x60000594U, 1U);
-    reinterpret_cast<void (*)(uint32_t, uint32_t, uint32_t)>(g_phyFuns[43])(6U, 1U, 2U);
+    force(6U, 1U, 2U);
     clearBits(0x60000594U, 1U);
   }
   if(sleepsRadio(mode)) { clearBits(systemClockGate, gateRadio); }
@@ -419,11 +397,10 @@ void pm_wakeup_init(uint32_t mode, uint32_t again) {
       writeAnalog(101U, 4U, 0U, 198U);
       writeAnalogField(108U, 2U, 0U, 0U, 0U, 1U);
     }
-    constexpr uint32_t waking = 1U << 27U;        // has the driver restore rather than calibrate
-    chip6_sleep_params |= waking;
+    chip6_sleep_params.flags |= PhyCalibration::waking;
     (void)register_chipv6_phy(nullptr);
     ets_delay_us(10U);
-    chip6_sleep_params &= ~waking;
+    chip6_sleep_params.flags &= ~PhyCalibration::waking;
   } else {
     ets_delay_us(10U);
   }
@@ -442,9 +419,9 @@ void pm_wakeup_init(uint32_t mode, uint32_t again) {
   if(isLight(mode) && again == 0U && refusedBySdio == 0U && periodic_cal_flag == 1U && calibrationFits == 1U) {
     periodic_cal_flag = 0U;
     calibrationFits = 0U;
-    if((chip6_phy_init_ctrl[settingCalibration] & 2U) == 0U) {
+    if((chip6_phy_init_ctrl.calibration & 2U) == 0U) {
       pm_set_sleep_mode(modeCalibration);
-      periodic_cal(do_pwctrl_flag);
+      periodic_cal();
       pm_wakeup_init(modeCalibration, 0U);
     }
   }
