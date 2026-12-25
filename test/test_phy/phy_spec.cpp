@@ -1,4 +1,5 @@
 #include "BDDTest.h"
+#include "esp8266PhyState.hpp"
 #include "esp8266PhyTime.hpp"
 
 namespace {
@@ -35,9 +36,42 @@ bool test_to_microseconds() {
   END_IT
 }
 
+bool test_at_channel() {
+  IT("finds a channel's value between the four it was measured on, by their distance in MHz");
+  IS_EQUAL(Esp8266Phy::atChannel<int8_t>(1U, 10, 20, 40, 84), 10);
+  IS_EQUAL(Esp8266Phy::atChannel<int8_t>(3U, 10, 20, 40, 84), 14);
+  IS_EQUAL(Esp8266Phy::atChannel<int8_t>(6U, 10, 20, 40, 84), 20);
+  IS_EQUAL(Esp8266Phy::atChannel<int8_t>(9U, 10, 20, 40, 84), 32);
+  IS_EQUAL(Esp8266Phy::atChannel<int8_t>(11U, 10, 20, 40, 84), 40);
+  IS_EQUAL(Esp8266Phy::atChannel<int8_t>(12U, 10, 20, 40, 84), 50);
+  IS_EQUAL(Esp8266Phy::atChannel<int8_t>(13U, 10, 20, 40, 84), 60);
+  IS_EQUAL(Esp8266Phy::atChannel<int8_t>(14U, 10, 20, 40, 84), 84);
+  END_IT
+}
+
+bool test_at_channel_falling() {
+  IT("rounds a falling value towards the lower channel's");
+  IS_EQUAL(Esp8266Phy::atChannel<int8_t>(2U, 10, 7, 7, 7), 10);
+  IS_EQUAL(Esp8266Phy::atChannel<int8_t>(3U, 10, 7, 7, 7), 9);
+  IS_EQUAL(Esp8266Phy::atChannel<int8_t>(12U, 0, 0, 0, -10), -2);
+  END_IT
+}
+
+bool test_limited() {
+  IT("limits a value to a range");
+  IS_EQUAL(Esp8266Phy::limited(-393, -392, -340), -392);
+  IS_EQUAL(Esp8266Phy::limited(-392, -392, -340), -392);
+  IS_EQUAL(Esp8266Phy::limited(-350, -392, -340), -350);
+  IS_EQUAL(Esp8266Phy::limited(0, -392, -340), -340);
+  END_IT
+}
+
 int main() {
   test_to_cycles();
   test_to_cycles_large();
   test_to_microseconds();
+  test_at_channel();
+  test_at_channel_falling();
+  test_limited();
   FINISH
 }
