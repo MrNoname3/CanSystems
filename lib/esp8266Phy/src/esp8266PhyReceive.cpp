@@ -11,11 +11,6 @@
 using namespace Esp8266Phy;
 
 extern "C" {
-void chip_v6_set_chan(int channel);
-void chip_v6_rxmax_ext_ana(int level);
-void ram_pbus_set_rxgain(uint32_t gain);
-void ram_rfcal_rxiq(uint32_t tries, uint32_t gain, int attenuation, int8_t* result, uint32_t a, uint32_t debug);
-
 uint8_t phy_rx_gain_dc_flag;
 uint32_t* phy_rx_gain_dc_table;                   // 64 words of gains, 60 of DC offsets and a checksum
 uint8_t rxmax_ext_level;
@@ -288,7 +283,6 @@ namespace {
 }  // namespace
 
 extern "C" {
-
 // Which filter 802.11b is received and sent through: 1 is channel 14's, 2 the others'.
 void dig_11b_filt_sel(int filter) {
   constexpr uint32_t filters = 0x60009c04U;

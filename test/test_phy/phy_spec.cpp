@@ -66,6 +66,36 @@ bool test_limited() {
   END_IT
 }
 
+bool test_channel_frequency() {
+  IT("knows the channels' frequencies, 14's apart from the others");
+  IS_EQUAL(Esp8266Phy::channelFrequency(1U), 2412U);
+  IS_EQUAL(Esp8266Phy::channelFrequency(13U), 2472U);
+  IS_EQUAL(Esp8266Phy::channelFrequency(14U), 2484U);
+  IS_EQUAL(Esp8266Phy::channelFrequency(0U), 2484U);
+  END_IT
+}
+
+bool test_pll_divider() {
+  IT("divides 4/3 of the frequency by the crystal's, less 32, in 16 fractional bits");
+  IS_EQUAL(Esp8266Phy::pllDivider(2412U, 0, 0U), 0x306666U);
+  IS_EQUAL(Esp8266Phy::pllDivider(2437U, 0, 1U), 0x5cf96fU);
+  IS_EQUAL(Esp8266Phy::pllDivider(2447U, 0, 1U), 0x5d7cb7U);
+  IS_EQUAL(Esp8266Phy::pllDivider(2484U, 0, 1U), 0x5f6276U);
+  IS_EQUAL(Esp8266Phy::pllDivider(2412U, 0, 2U), 0x660000U);
+  IS_EQUAL(Esp8266Phy::pllDivider(2412U, 1024, 1U), Esp8266Phy::pllDivider(2413U, 0, 1U));
+  IS_EQUAL(Esp8266Phy::pllDivider(2412U, -300, 2U), 0x660000U - 1067U);
+  END_IT
+}
+
+bool test_carrier_ratio() {
+  IT("gives the carrier's ratio, rounded but for channel 14");
+  IS_EQUAL(Esp8266Phy::carrierRatio(1U), 21737U);
+  IS_EQUAL(Esp8266Phy::carrierRatio(7U), 21470U);
+  IS_EQUAL(Esp8266Phy::carrierRatio(13U), 21209U);
+  IS_EQUAL(Esp8266Phy::carrierRatio(14U), 21106U);
+  END_IT
+}
+
 int main() {
   test_to_cycles();
   test_to_cycles_large();
@@ -73,5 +103,8 @@ int main() {
   test_at_channel();
   test_at_channel_falling();
   test_limited();
+  test_channel_frequency();
+  test_pll_divider();
+  test_carrier_ratio();
   FINISH
 }

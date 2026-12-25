@@ -25,7 +25,6 @@ struct PhyOperations {
 
 extern "C" {
 void** phy_get_romfuncs();
-void fix_cache_bug();
 void ets_update_cpu_frequency(uint32_t megahertz);
 void gpio_output_set(uint32_t set, uint32_t clear, uint32_t enable, uint32_t disable);
 void Uart_Init(uint8_t uart);
@@ -37,39 +36,14 @@ uint32_t get_chip_version();
 void pm_set_sleep_cycles(uint32_t cycles);
 void pm_wakeup_opt(uint32_t cause, uint32_t mask);
 void pm_wait4wakeup(uint32_t mode);
-void pm_set_sleep_mode(uint32_t mode);
-void pm_wakeup_init(uint32_t mode, uint32_t again);
 
-void chip_v6_rf_init(int channel, uint32_t argument);
-void chip_v6_set_chan(int channel);
-void chip_v6_set_chan_wakeup_exit(uint32_t channel);
-int chip_v6_unset_chanfreq();
-void chip_v6_set_sense();
 void rom_chip_v5_enable_cca();
 void rom_chip_v5_disable_cca();
-void ram_rxiq_cover_mg_mp();
-void ram_cal_tos_v60();
-void ram_pbus_debugmode();
-void ram_chip_v6_rx_init();
-void ram_get_fm_sar_dout();
-void ram_restart_cal();
-void ram_rxiq_get_mis();
-void ram_ana_inf_gating_en();
-void ram_rfcal_txiq(PhyCalibration* state, int8_t* result, uint32_t gain, uint32_t tone, uint32_t attenuation, uint32_t a, uint32_t b, uint32_t c);
-void rc_cal();
-void init_cal_dcoffset(uint32_t* flags, uint16_t* offsets);
-void txpwr_offset(int offset);
-void tx_pwctrl_bg_init();
-void low_power_set(uint32_t on, uint32_t gain, int attenuation);
 
-int ram_get_noisefloor();
-void ram_set_noise_floor(int noise);
-void ram_start_noisefloor(uint32_t samples);
 void ram_tx_mac_enable();
 void ram_tx_mac_disable();
 int chip_v6_set_chanfreq(uint32_t frequency, int calibrate, int unused);
 int chip_v6_initialize_bb();
-void chip_v6_set_chan_misc(uint32_t channel);
 int rtc_mem_recovery(void* first, const void* last, uint32_t offset);
 bool rtc_mem_check(int check);
 void write_data_to_rtc(const uint8_t* data);
@@ -79,7 +53,6 @@ PhySettings chip6_phy_init_ctrl;
 PhyCalibration chip6_sleep_params;
 int16_t phy_freq_offset;
 uint32_t adc_rand_noise;
-uint32_t check_result;
 uint8_t rx_table_renew_en;                        // the receiver's gain table has to be measured
 uint8_t init_rf_no_cal;
 uint8_t periodic_cal_flag;
@@ -113,7 +86,11 @@ namespace {
 
   bool registered;
 
-  const PhyOperations operations = { chip_v6_rf_init, chip_v6_set_chanfreq, chip_v6_set_chan, chip_v6_unset_chanfreq, rom_chip_v5_enable_cca, rom_chip_v5_disable_cca, chip_v6_initialize_bb, chip_v6_set_sense };
+  // The chip has nothing to do for these two of the table's operations.
+  int deleteChannel() { return 0; }
+  void setSense() {}
+
+  const PhyOperations operations = { chip_v6_rf_init, chip_v6_set_chanfreq, chip_v6_set_chan, deleteChannel, rom_chip_v5_enable_cca, rom_chip_v5_disable_cca, chip_v6_initialize_bb, setSense };
 
   void setRom(Rom function, void (*replacement)()) { g_phyFuns[static_cast<size_t>(function)] = replacement; }
   template<typename Function>
@@ -221,7 +198,8 @@ namespace {
       writeAnalogField(0x77U, 0U, 0x18U, 0U, 0U, 1U);
       writeAnalogField(0x77U, 0U, 0x1cU, 0U, 0U, 0U);
     } else {
-      rom(Rom::gateAnalog, 1U, ((settings.frequencyCorrection & 2U) != 0U) ? 0xc6186U : 0xd0000U);
+      // The fraction's high and low half. The SDK leaves the low one out of the call, where its register happens to hold it.
+      rom(Rom::gateAnalog, 1U, ((settings.frequencyCorrection & 2U) != 0U) ? 0xc6186U : 0xd0000U, 0xc6186U);
       writeAnalogField(0x77U, 0U, 0x1cU, 6U, 6U, 1U);
       writeAnalogField(0x77U, 0U, 0x1cU, 5U, 5U, 1U);
       ets_delay_us(5U);
@@ -419,7 +397,6 @@ namespace {
 }  // namespace
 
 extern "C" {
-
 void ram_tx_mac_enable() {}
 void ram_tx_mac_disable() {}
 
@@ -547,7 +524,7 @@ void change_bbpll160() {
   if(power == 1U || (power == 0U && version > 1U)) { setPll(); }
 }
 
-// The settings of the channel that chip_60_set_channel leaves to others.
+// The settings of the channel that setChannel leaves to others.
 void chip_v6_set_chan_misc(uint32_t channel) {
   constexpr uint32_t macWakeState = 0x3ff20c70U;
   const PhyCalibration& state = chip6_sleep_params;
@@ -581,7 +558,7 @@ int chip_v6_initialize_bb() {
   initTransmitCapacitors();
   initTransmitPower(settings.lowPower == 0U);
   const int attenuation = std::max<int>(static_cast<int8_t>(state.attenuation[3][3] + 31), 0);
-  ram_rfcal_txiq(&state, &state.transmitIq[0], tx_rf_ana_gain, 0x40U, static_cast<uint32_t>(attenuation), 0U, 0U, 1U);
+  ram_rfcal_txiq(&state.flags, &state.transmitIq[0], tx_rf_ana_gain, 0x40U, static_cast<uint32_t>(attenuation), 0, 0U, 1U);
   if(rx_table_renew_en != 0U) { chip_v6_set_chan(6); }
   configureReceiver();
   setBits(0x3ff20c70U, 2U);

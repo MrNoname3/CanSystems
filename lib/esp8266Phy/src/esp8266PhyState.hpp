@@ -67,7 +67,8 @@ struct PhySettings {
   uint8_t reserved106[2] = {};
   uint8_t vdd33 = 0;                                  // in 0.1 V; 255 measures it
   uint8_t deepSleepCalibration = 0;                   // the wakes from deep sleep between two calibrations
-  uint8_t reserved110[3] = {};
+  uint8_t channel14Own = 0;                           // channel 14 is at channel14Frequency instead
+  uint8_t channel14Frequency[2] = {};                 // in MHz, the low byte first
   uint8_t frequencyCorrection = 0;
   int8_t frequencyOffset = 0;                         // in 8 kHz
   uint8_t powerUpCalibration = 0;
@@ -139,35 +140,48 @@ namespace Esp8266Phy {
     getNoiseFloor = 10,
     disableIqEstimate = 12,
     enableIqEstimate = 13,
+    getPowerDb = 11,
     linearToDb = 14,
+    enableTransmitClock = 15,
     enableReceiveClock = 16,
     frequencyToChannel = 17,
     getReceiveIqMismatch = 18,
     initSar = 19,
+    setToneScale = 20,
     setLoopbackGain = 21,
     setNoiseFloor = 22,
     startNoiseFloor = 25,
     startTone = 26,
     stopTone = 27,
+    getTonePower = 28,
     disableMacTransmit = 29,
     enableMacTransmit = 30,
     gateAnalog = 31,
     initReceive = 34,
+    initTransmit = 35,
     readAnalog = 36,
     readAnalogField = 37,
     writeAnalog = 38,
     writeAnalogField = 39,
     pbusDebugMode = 40,
+    startOffsetCalibration = 41,
+    endOffsetCalibration = 42,
     pbusForce = 43,
+    pbusRead = 44,
     pbusWorkMode = 47,
     receiveOff = 48,
     receiveOn = 49,
     transmitOff = 50,
     transmitOnLowGain = 52,
     restartCalibration = 54,
+    resetPll = 55,
+    writePll = 56,
     calibrateToneOffset = 58,
     calibrateDcOffset = 59,
+    setReceiveIq = 62,
+    setTransmitIq = 66,
     coverReceiveIq = 67,
+    findIqSwitches = 69,
   };
 
   template<typename Result = void, typename... Arguments>
@@ -195,6 +209,25 @@ namespace Esp8266Phy {
   constexpr int limited(int value, int low, int high) {
     if(value < low) { return low; }
     return (value > high) ? high : value;
+  }
+
+  /// @brief The channel's middle in MHz; channel 14 stands apart from the others.
+  constexpr uint32_t channelFrequency(uint32_t channel) { return (channel - 1U < 13U) ? 2407U + channel * 5U : 2484U; }
+
+  /// @brief The RF PLL's divider with 16 fractional bits, less 32: it runs at 4/3 of the frequency.
+  /// @param offset is added to the frequency, in 1/1024 MHz
+  /// @param crystal is PhySettings::crystal
+  constexpr uint32_t pllDivider(uint32_t frequency, int offset, uint8_t crystal) {
+    uint32_t megahertz = 40U;
+    if(crystal == 1U) { megahertz = 26U; }
+    if(crystal == 2U) { megahertz = 24U; }
+    return ((frequency * 1024U + static_cast<uint32_t>(offset)) * 256U) / (megahertz * 3U) - (32U << 16U);
+  }
+
+  /// @brief 50 * 2^20 over the channel's MHz, by which the baseband turns a carrier's offset into a clock's.
+  constexpr uint32_t carrierRatio(uint32_t channel) {
+    const uint32_t frequency = channelFrequency(channel);
+    return (frequency == 2484U) ? 21106U : (52428800U + frequency / 2U) / frequency;
   }
 
 }  // namespace Esp8266Phy
