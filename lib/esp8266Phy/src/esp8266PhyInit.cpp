@@ -548,7 +548,7 @@ void change_bbpll160() {
   if(power == 1U || (power == 0U && version > 1U)) { setPll(); }
 }
 
-// The settings of the channel that chip_60_set_channel leaves to others.
+// The settings of the channel that setChannel leaves to others.
 void chip_v6_set_chan_misc(uint32_t channel) {
   constexpr uint32_t macWakeState = 0x3ff20c70U;
   const PhyCalibration& state = chip6_sleep_params;

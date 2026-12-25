@@ -48,8 +48,6 @@ namespace {
   uint32_t continuousSaved[4];
   bool continuous;
 
-  void selectChannel(int channel) { chip_60_set_channel(channel, chip6_phy_init_ctrl.crystal, 0U, phy_freq_offset, &chip6_sleep_params, 100U, 1U); }
-
   void startCalibration() {
     int8_t offsets[2];
     rom(Rom::pbusDebugMode);
@@ -85,7 +83,7 @@ namespace {
   // The attenuation that gives each target power on one channel.
   void calibratePower(uint32_t channel, bool calibrate) {
     PhyCalibration& state = chip6_sleep_params;
-    selectChannel(static_cast<int>(channel));
+    setChannel(channel, true);
     set_txcap_reg(&state.channelCapacitor[channel - 1U][0]);
     if(do_pwctrl_flag == 0U && channel == 6U) { cal_rf_ana_gain(); }
     const int backoff = calibrate ? measureBackoff(&state.targetPower[0]) : 0;
@@ -240,7 +238,7 @@ namespace Esp8266Phy {
     if((state.flags & PhyCalibration::capacitorDone) == 0U) {
       startCalibration();
       for(size_t i = 0U; i < sizeof(capacitorChannels); i++) {
-        selectChannel(capacitorChannels[i]);
+        setChannel(capacitorChannels[i], true);
         if(i == 0U) {
           const uint8_t target = 0x30U;
           int8_t attenuation = 0;

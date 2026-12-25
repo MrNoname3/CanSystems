@@ -14,7 +14,6 @@ void set_txcap_reg(const uint8_t* capacitor);
 void set_txdc_pbus(uint32_t gain, int8_t* offsets, int force);
 void set_rfanagain_dc_reg(uint32_t gain, const int8_t* offsets);
 void ram_pbus_xpd_tx_on(uint32_t gain);
-void chip_60_set_channel(int channel, uint32_t crystal, uint32_t a, int offset, PhyCalibration* state, uint32_t b, uint32_t c);
 
 extern uint8_t rx_table_renew_en;
 extern uint8_t do_pwctrl_flag;
@@ -39,6 +38,8 @@ namespace Esp8266Phy {
 
   constexpr int signedByte(int value) { return static_cast<int>((static_cast<uint32_t>(value) & 0xffU) ^ 0x80U) - 0x80; }
 
+  /// @brief Tunes the RF to the channel and the frequency offset; without `wait` the PLL may not have locked yet.
+  void setChannel(uint32_t channel, bool wait);
   void configureReceiver();
   void initNoiseFloor();
   void setMostPower(uint8_t power);
