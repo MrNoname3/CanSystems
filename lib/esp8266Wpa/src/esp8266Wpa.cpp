@@ -1668,8 +1668,9 @@ namespace {
   constexpr int eventTaskPriority = 21;
   constexpr size_t eventSize = 44U;
 
-  // RSN element of the association request, as g_ic + 0x14c points at it: 16-bit length first.
-  uint8_t assocRsn[2U + maxElement];
+  // RSN element of the association request, as g_ic + 0x14c points at it: 16-bit length first,
+  // which is read as one halfword.
+  alignas(2) uint8_t assocRsn[2U + maxElement];
 
   alignas(4) const char connectedFormat[] PROGMEM = "\nconnected with %s, channel %d\n";
   alignas(4) const char dhcpFormat[] PROGMEM = "dhcp client start...\n";
