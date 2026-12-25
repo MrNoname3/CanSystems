@@ -1,0 +1,65 @@
+#include "esp8266EspnowKey.hpp"
+
+#include <pgmspace.h>
+
+#include "esp8266EspnowSdk.hpp"
+
+namespace {
+
+  // The block: + 0 the hardware entry (16 bits), + 8 / + 0x0c the receive packet number, + 0x90 /
+  // + 0x94 the transmit one, + 0x98 -> the cipher's operations, + 0xa0 the key, + 0xb0 its length,
+  // + 0xb1 the key id, + 0xb2 the hardware entry again.
+  constexpr size_t blockSize = 184U;
+  constexpr size_t cipherOffset = 0x98U;
+  constexpr size_t keyOffset = 0xa0U;
+  constexpr size_t lengthOffset = 0xb0U;
+  constexpr size_t keyIdOffset = 0xb1U;
+  constexpr size_t entryOffset = 0xb2U;
+  constexpr uint8_t keyId = 3U;
+  constexpr uint32_t algorithmCcmp = 3U;
+
+  alignas(4) const char sourceFile[] PROGMEM = "esp8266EspnowKey.cpp";
+
+  void program(uint8_t* block, uint8_t interface, const uint8_t* mac, const uint8_t* key) {
+    memcpy(block + keyOffset, key, Espnow::VendorKey::keyLength);
+    (void)ic_set_key(interface, algorithmCcmp, keyId, mac, block[entryOffset], block + keyOffset, Espnow::VendorKey::keyLength);
+  }
+
+}  // namespace
+
+namespace Espnow::VendorKey {
+
+  Result install(uint8_t*& block, uint8_t interface, const uint8_t* mac, const uint8_t key[keyLength]) {
+    block = static_cast<uint8_t*>(pvPortZalloc(blockSize, sourceFile, __LINE__));
+    if(block == nullptr) { return Result::noMemory; }
+    const int entry = ieee80211_avs_fetch_key_idx();
+    if(entry < 0) {
+      vPortFree(block, sourceFile, __LINE__);
+      block = nullptr;
+      return Result::noEntry;
+    }
+    Espnow::setField<const uint8_t*>(block, cipherOffset, ccmp);
+    block[0] = static_cast<uint8_t>(entry);
+    block[entryOffset] = static_cast<uint8_t>(entry);
+    block[lengthOffset] = keyLength;
+    block[keyIdOffset] = keyId;
+    program(block, interface, mac, key);
+    return Result::ok;
+  }
+
+  void replace(uint8_t* block, uint8_t interface, const uint8_t* mac, const uint8_t key[keyLength]) {
+    ic_remove_key(block[entryOffset]);
+    program(block, interface, mac, key);
+  }
+
+  void remove(uint8_t*& block) {
+    if(block == nullptr) { return; }
+    ic_remove_key(block[entryOffset]);
+    ieee80211_avs_clear_key_idx(block[entryOffset]);
+    vPortFree(block, sourceFile, __LINE__);
+    block = nullptr;
+  }
+
+  const uint8_t* bytes(const uint8_t* block) { return block + keyOffset; }
+
+}  // namespace Espnow::VendorKey

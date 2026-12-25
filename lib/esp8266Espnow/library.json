@@ -1,0 +1,7 @@
+{
+  "name": "esp8266Espnow",
+  "description": "The ESP8266 NonOS SDK's libespnow built from source: ESP-NOW and simple pair, on the vendor action frames of lib/wifiSecurity.",
+  "build": {
+    "libArchive": false
+  }
+}
