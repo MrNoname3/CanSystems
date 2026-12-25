@@ -11,27 +11,7 @@
 using namespace Esp8266Phy;
 
 extern "C" {
-void pm_set_sleep_mode(uint32_t mode);
-void pm_wakeup_init(uint32_t mode, uint32_t again);
-void phy_after_init_enrx();
-uint32_t stop_dig_rx();
-void start_dig_rx(uint32_t state);
-void bbpll_cal(int thorough);
-int phy_dig_spur_set(int channel, int frequency);
-void phy_dig_spur_prot(int offset);
-void chip_v6_set_chan_misc(uint32_t channel);
-
-void chip_v6_rxmax_ext_ana(uint32_t level);
-void chip_v6_set_chan(int channel);
-void ram_pbus_set_rxgain(uint32_t gain);
-void ram_pbus_debugmode();
-void ram_chip_v6_rx_init();
-void ram_ana_inf_gating_en(uint32_t on, uint32_t high, uint32_t low);
-void ram_restart_cal();
 void chip_v6_set_chan_offset(uint8_t channel, int offset);
-void chip_v6_set_chan_wakeup_exit(uint32_t channel);
-void chip_v6_rf_init(int channel, uint32_t argument);
-void low_power_set(uint32_t on, uint32_t gain, int attenuation);
 uint32_t phy_get_check_flag(int unused);
 
 extern uint8_t chan14_mic_en;
@@ -126,7 +106,6 @@ namespace Esp8266Phy {
 }  // namespace Esp8266Phy
 
 extern "C" {
-
 // The gain's bits lie scattered over the receiver's stages, some of them in the reverse order.
 void ram_pbus_set_rxgain(uint32_t gain) {
   const uint32_t mixer = rom<uint32_t>(Rom::pbusRead, 3U, 2U);
@@ -161,11 +140,11 @@ void ram_pbus_xpd_tx_on(uint32_t gain) {
 }
 
 // Tunes the receiver's input from the PLL's capacitor, which follows the frequency and the chip.
-void chip_v6_rxmax_ext_ana(uint32_t level) {
+void chip_v6_rxmax_ext_ana(int level) {
   const int capacitor = static_cast<int>(readAnalogField(pll, 1U, 5U, 7U, 0U));
-  writeAnalog(0x64U, 0U, 4U, receiveCapacitor((capacitor * 24 - 340) / 227, level > 2U));
-  writeAnalog(0x64U, 0U, 7U, receiveCapacitor((capacitor * 23 + 29) / 207, level > 1U));
-  writeAnalog(0x61U, 1U, 5U, (level == 0U) ? 0xe0U : 0xefU);
+  writeAnalog(0x64U, 0U, 4U, receiveCapacitor((capacitor * 24 - 340) / 227, level > 2));
+  writeAnalog(0x64U, 0U, 7U, receiveCapacitor((capacitor * 23 + 29) / 207, level > 1));
+  writeAnalog(0x61U, 1U, 5U, (level == 0) ? 0xe0U : 0xefU);
 }
 
 void ram_chip_v6_rx_init() {

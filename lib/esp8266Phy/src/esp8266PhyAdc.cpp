@@ -14,11 +14,6 @@
 using namespace Esp8266Phy;
 
 extern "C" {
-void pm_set_sleep_mode(uint32_t mode);
-void pm_wakeup_init(uint32_t mode, uint32_t again);
-void read_sar_dout(uint16_t* samples);
-
-void txpwr_offset(int offset);
 void phy_adc_read_fast(uint16_t* values, uint16_t count, uint8_t divider);
 
 uint8_t tout_dis_txpwr_track;                     // the transmit power's tracking leaves the converter alone
@@ -99,7 +94,6 @@ namespace {
 }  // namespace
 
 extern "C" {
-
 // The six rates' target power: the init data's, less what a low supply costs.
 void txpwr_offset(int offset) {
   const PhySettings& settings = chip6_phy_init_ctrl;
@@ -158,9 +152,8 @@ void IRAM_ATTR phy_adc_read_fast(uint16_t* values, uint16_t count, uint8_t divid
     startSar();
     ets_delay_us(1U);
     waitForSar();
-    const uint32_t raw = ~reg(sarResult);
-    const uint32_t fine = std::min<uint32_t>((static_cast<uint32_t>(std::max(static_cast<int>(raw & 0xffU) - 21, 0)) * 279U) >> 8U, 0xffU);
-    values[i] = (chip6_phy_init_ctrl.vdd33 == supplyMeasured) ? notMeasured : static_cast<uint16_t>((fine + (raw & 0x700U) + 1U) >> 1U);
+    const uint32_t sample = sarSample(~reg(sarResult));
+    values[i] = (chip6_phy_init_ctrl.vdd33 == supplyMeasured) ? notMeasured : static_cast<uint16_t>((sample + 1U) >> 1U);
   }
   connectInput(0U);
   reg(sarControl) = control;

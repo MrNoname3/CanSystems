@@ -11,19 +11,11 @@
 using namespace Esp8266Phy;
 
 extern "C" {
-extern int8_t rfcal_bb_atten_init;
-
-void ram_rfcal_pwrctrl(uint32_t tone, const uint8_t* targets, uint32_t count, uint32_t a, int attenuation, int8_t* result, uint32_t b, uint32_t debug);
-void ram_rfcal_txcap(uint32_t tone, uint8_t attenuation, uint32_t a, uint32_t b, uint8_t* capacitor);
-int tx_pwr_backoff(const uint8_t* targets, uint8_t* saturated);
-void cal_rf_ana_gain();
-void ram_set_txbb_atten(const uint8_t* targetIndex, int offset, const int8_t* attenuation, uint32_t own11b, int power11b);
-
 uint16_t tx_rf_ana_gain = 0x0bf0U;
 uint8_t do_pwctrl_flag;
 int8_t phy_in_vdd33_offset;
-uint8_t phy_set_most_tpw_disbg;                   // the power asked for is above what the calibration gives
-uint8_t phy_set_most_tpw_index;                   // the first target power that is not above it
+uint8_t phy_set_most_tpw_disbg;
+uint8_t phy_set_most_tpw_index;
 uint8_t chan14_mic_en;
 }
 
@@ -167,7 +159,6 @@ namespace {
 }  // namespace
 
 extern "C" {
-
 // The target powers on the present channel, `offset` higher.
 void get_phy_target_power(uint8_t* targets, int8_t offset) {
   const PhyCalibration& state = chip6_sleep_params;
