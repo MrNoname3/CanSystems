@@ -6,6 +6,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+namespace Esp8266Wpa {
+
+  // Derives the key an attempt to join this access point needs, unless it is at hand. To be
+  // called before the attempt's first frame, as it blocks for longer than a queued frame lives.
+  void prepareJoin(const uint8_t bssid[6]);
+
+}  // namespace Esp8266Wpa
+
 extern "C" {
 #include <ets_sys.h>
 

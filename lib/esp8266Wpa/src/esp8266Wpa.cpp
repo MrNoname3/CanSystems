@@ -1462,6 +1462,19 @@ namespace Esp8266Wpa {
     *cryptoConfAccessPoint = *cryptoConfAccessPoint & ~(cryptoConfManagementByHardware | off);
   }
 
+  // PBKDF2 takes a third of a second, longer than a queued frame lives: so before the first frame
+  // of the attempt, not after it nor between the association response and message 1.
+  void prepareJoin(const uint8_t bssid[6]) {
+    const Bss* const bss = findBss(bssid);
+    if((bss == nullptr) || (bss->decision.verdict != Policy::Verdict::Rsn) || (bss->decision.akm == Ie::akmSae)) { return; }
+    Config config;
+    readConfig(config);
+    uint8_t pmk[32];
+    (void)pskFor(config, pmk);
+    Crypto::secureZero(pmk, sizeof(pmk));
+    wipeConfig(config);
+  }
+
   void onTransitionDisable(TransitionDisableHandler handler) { transitionHandler = handler; }
 
   void setTransitionDisabled(bool disabled) {
@@ -1540,16 +1553,6 @@ int ieee80211_send_mgmt(uint8_t* vifArg, int subtype, uint32_t argument) {
         return -1;
       }
       return 0;
-    }
-    if((bss != nullptr) && (bss->decision.verdict == Policy::Verdict::Rsn)) {
-      // PBKDF2 takes a third of a second: here, before the SDK's timers run, not between the
-      // association response and message 1.
-      Config config;
-      readConfig(config);
-      uint8_t pmk[32];
-      (void)pskFor(config, pmk);
-      Crypto::secureZero(pmk, sizeof(pmk));
-      wipeConfig(config);
     }
   }
   return net80211_send_mgmt(vifArg, subtype, argument);
