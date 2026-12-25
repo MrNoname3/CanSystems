@@ -1,0 +1,443 @@
+// The SDK's libespnow simple_pair.o, in source: the API of the SDK's simple_pair.h. An access
+// point and a station that share a temporary key agree on a lasting one in three vendor action
+// frames. The station asks (request), the access point accepts or refuses (answer), and from then
+// on under the temporary key the station confirms and the access point sends the lasting key.
+//
+//   station:      idle -> scan -> requesting -> requested -> confirming -> confirmed -> done
+//   access point: idle -> announce -> accepting -> accepted -> sendingKey -> keySent, or refusing
+//
+// A state that sends moves on when its frame is acknowledged and sends again otherwise. Every
+// ending goes through the timeout timer, whose callback returns to idle and reports `outcome`.
+// Simple pair has slot 1 of the vendor action frames' receive and key callbacks, and transmit
+// callback 9.
+
+#include <pgmspace.h>
+
+#include "esp8266EspnowKey.hpp"
+#include "esp8266EspnowSdk.hpp"
+
+#ifdef ARDUINO_ARCH_ESP8266
+extern "C" {
+#include <c_types.h>
+#include <simple_pair.h>
+}
+#else
+extern "C" void simple_pair_deinit();
+#endif
+
+extern "C" {
+int simple_pair_enter_state(uint32_t next);
+uint32_t simple_pair_get_state();
+uint8_t* simple_pair_get_peer_mac();
+}
+
+namespace {
+
+  using Espnow::accessPointInterface;
+  using Espnow::stationInterface;
+  using Espnow::VendorKey::keyLength;
+
+  enum : uint32_t {  // NOLINT(performance-enum-size): the width the SDK's callers pass
+    idle = 0U,
+    scan,
+    requesting,
+    requested,
+    confirming,
+    confirmed,
+    done,
+    announce,
+    refusing,
+    accepting,
+    accepted,
+    sendingKey,
+    keySent,
+  };
+
+  // What the status callback gets, the SDK's SP_ST_t.
+  enum Outcome : uint8_t {
+    finished = 0U,
+    requestReceived,
+    refused,
+    timedOut,
+    sendError,
+    keyInstallError,
+    keyOverlap,
+    operationError,
+    unknownError,
+    none,
+  };
+
+  enum Frame : uint8_t {
+    frameRequest = 2U,
+    frameAnswer,
+    frameConfirm,
+    frameKey,
+  };
+
+  using StatusCallback = void (*)(uint8_t* mac, uint8_t status);
+
+  struct Pairing {
+    uint32_t state = idle;
+    uint8_t* key = nullptr;                       // the temporary key, while installed
+    StatusCallback callback = nullptr;
+    ETSTimer timeout = {};
+    ETSTimer resend = {};
+    uint8_t interface = 0U;                       // noInterface until a scan or an announcement
+    uint8_t resends = 0U;
+    uint8_t outcome = finished;
+    uint8_t temporaryKey[keyLength] = {};
+    uint8_t lastingKey[keyLength] = {};
+    uint8_t mac[6] = {};
+    bool peerSet = false;
+  };
+
+  // What the beacon, probe and scan code finds at g_ic + 0x1e0.
+  struct Functions {
+    uint32_t (*state)();
+    int (*enterState)(uint32_t next);
+    uint8_t* (*peerMac)();
+  };
+
+  constexpr uint32_t vendorSlot = 1U;
+  constexpr int txCallbackId = 9;
+  constexpr uint8_t noInterface = 2U;
+  constexpr uint32_t keyIndex = 3U;
+  constexpr uint8_t maxResends = 3U;
+  constexpr int resendMs = 500;
+  constexpr int endMs = 100;                      // an ending is reported this much later
+  constexpr int answerMs = 120000;                // for the other side's application to decide
+  constexpr int stepMs = 10000;
+  constexpr uint32_t keySettleUs = 20000U;        // for the access point to install the key too
+  constexpr size_t functionsOffset = 0x1e0U;
+
+  // The element: + 1 its length, + 7 the frame, + 8 a flag (set on a request and a confirmation,
+  // set on an answer that refuses, clear with the key), + 10 set on the two frames of the key
+  // exchange, + 11 the key.
+  constexpr size_t headerLength = 11U;
+  constexpr uint8_t minElement = 9U;
+  constexpr uint8_t minKeyElement = 9U + keyLength;
+
+  constexpr int errorTransition = -1;
+  constexpr int errorSending = -2;
+  constexpr int errorOverlap = -3;
+
+  alignas(4) const char sourceFile[] PROGMEM = "esp8266EspnowSimplePair.cpp";
+
+  Pairing* pairing;
+
+  void arm(ETSTimer& timer, int milliseconds) { ets_timer_arm_new(&timer, milliseconds, 0, 1); }
+
+  void waitFor(Outcome outcome, int milliseconds) {
+    pairing->outcome = outcome;
+    ets_timer_disarm(&pairing->timeout);
+    arm(pairing->timeout, milliseconds);
+  }
+
+  // Reports a status for the peer agreed on, or for another sender's address.
+  void report(uint8_t status, const uint8_t* mac = nullptr) {
+    if(pairing == nullptr || pairing->callback == nullptr) { return; }
+    pairing->callback((mac != nullptr) ? const_cast<uint8_t*>(mac) : pairing->mac, status);
+  }
+
+  // The current state's frame; 0 when it is on its way.
+  int sendFrame() {
+    Frame frame = frameRequest;
+    uint8_t flag = 1U;
+    uint8_t withKey = 0U;
+    switch(pairing->state) {
+      case requesting: break;
+      case confirming:
+        frame = frameConfirm;
+        withKey = 1U;
+        break;
+      case refusing: frame = frameAnswer; break;
+      case accepting:
+        frame = frameAnswer;
+        flag = 0U;
+        break;
+      case sendingKey:
+        frame = frameKey;
+        flag = 0U;
+        withKey = 1U;
+        break;
+      default: return errorSending;
+    }
+    if(pairing->interface == noInterface) { return errorSending; }
+    const uint8_t length = (frame == frameKey) ? keyLength : 0U;
+    uint8_t element[headerLength + keyLength];
+    (void)ieee80211_add_ie_vendor_esp_simple_pair(element, frame, flag, 0U, withKey, (length != 0U) ? pairing->lastingKey : nullptr, length);
+    return ieee80211_send_action_vendor_spec(Espnow::interfaceOf(pairing->interface), pairing->mac, element, headerLength + length, static_cast<uint32_t>(txCallbackId), vendorSlot);
+  }
+
+  int sendOrRetry() {
+    if(sendFrame() == 0) { return 0; }
+    arm(pairing->resend, resendMs);
+    return errorSending;
+  }
+
+  // Installs the temporary key; on an error the pairing ends with it.
+  int installKey() {
+    if(wDev_Is_Mac_Key_Exist(pairing->mac, keyIndex) != 0) {
+      waitFor(keyOverlap, endMs);
+      return errorOverlap;
+    }
+    if(pairing->key != nullptr || Espnow::VendorKey::install(pairing->key, pairing->interface, pairing->mac, pairing->temporaryKey) != Espnow::VendorKey::Result::ok) {
+      waitFor(keyInstallError, endMs);
+      return errorSending;
+    }
+    return 0;
+  }
+
+  void enterIdle() {
+    pairing->state = idle;
+    pairing->resends = 0U;
+    pairing->outcome = none;
+    ets_timer_disarm(&pairing->timeout);
+    ets_timer_disarm(&pairing->resend);
+    Espnow::VendorKey::remove(pairing->key);
+  }
+
+  // The only state each one can be entered from.
+  bool follows(uint32_t next, uint32_t current) {
+    switch(next) {
+      case scan:
+      case announce: return current == idle;
+      case refusing:
+      case accepting: return current == announce;
+      default: return current == next - 1U;
+    }
+  }
+
+  void timeoutExpired(void* /*argument*/) {
+    if(pairing == nullptr) { return; }
+    const uint8_t outcome = pairing->outcome;
+    enterIdle();
+    report(outcome);
+  }
+
+  void resendExpired(void* /*argument*/) {
+    if(pairing == nullptr) { return; }
+    if(pairing->resends++ >= maxResends) {
+      enterIdle();
+      report(sendError);
+      return;
+    }
+    if(sendFrame() != 0) { arm(pairing->resend, resendMs); }
+  }
+
+  // cppcheck-suppress constParameterCallback ; the SDK's callback type
+  void transmitted(void* m) {
+    const int acknowledged = Espnow::acknowledged(m);
+    if(pairing == nullptr || acknowledged < 0) { return; }
+    if(acknowledged == 0) {
+      arm(pairing->resend, resendMs);
+      return;
+    }
+    pairing->resends = 0U;
+    switch(pairing->state) {
+      case requesting:
+      case confirming:
+      case accepting:
+      case sendingKey: (void)simple_pair_enter_state(pairing->state + 1U); break;
+      case refusing: enterIdle(); break;
+      default:
+        enterIdle();
+        report(unknownError);
+        break;
+    }
+  }
+
+  void receive(const uint8_t* address, const uint8_t* element, uint8_t /*length*/) {
+    if(pairing == nullptr || element[1] < minElement) { return; }
+    const uint8_t frame = element[7];
+    if(frame < frameRequest || frame > frameKey) { return; }
+    const uint8_t receiver = (frame == frameRequest || frame == frameConfirm) ? accessPointInterface : stationInterface;
+    if(pairing->interface != receiver) {
+      report(operationError, address);
+      return;
+    }
+    const bool flag = element[8] != 0U;
+    if(frame == frameRequest) {
+      if(!flag) { return; }
+      ets_timer_disarm(&pairing->timeout);
+      report(requestReceived, address);
+      return;
+    }
+    if(memcmp(pairing->mac, address, sizeof(pairing->mac)) != 0) { return; }
+    if(frame == frameKey && (flag || element[10] == 0U || element[1] < minKeyElement)) { return; }
+    ets_timer_disarm(&pairing->timeout);
+    if(frame == frameAnswer) {
+      if(!flag) {
+        (void)simple_pair_enter_state(confirming);
+        return;
+      }
+      enterIdle();
+      report(refused);
+    } else if(frame == frameConfirm) {
+      (void)simple_pair_enter_state(flag ? sendingKey : idle);
+    } else {
+      Espnow::VendorKey::remove(pairing->key);
+      memcpy(pairing->lastingKey, element + headerLength, keyLength);
+      (void)simple_pair_enter_state(done);
+    }
+  }
+
+  uint8_t* keyOf(const uint8_t* /*address*/) { return (pairing == nullptr) ? nullptr : pairing->key; }
+
+  int restart(uint32_t next) {
+    const int result = simple_pair_enter_state(idle);
+    return (result != 0) ? result : simple_pair_enter_state(next);
+  }
+
+  // The application's decision, which only makes sense on one kind of interface.
+  int decide(uint32_t next, uint8_t excludedMode, bool needsPeer) {
+    if(Espnow::operatingMode() == excludedMode) { return -1; }
+    if(pairing == nullptr || pairing->interface == noInterface) { return -2; }
+    if(needsPeer && !pairing->peerSet) { return -3; }
+    return simple_pair_enter_state(next);
+  }
+
+  void freeAll() {
+    vPortFree(Espnow::field<Functions*>(g_ic, functionsOffset), sourceFile, __LINE__);
+    Espnow::setField<Functions*>(g_ic, functionsOffset, nullptr);
+    vPortFree(pairing, sourceFile, __LINE__);
+    pairing = nullptr;
+  }
+
+}  // namespace
+
+extern "C" {
+
+// Moves to `next`; 0, or a negative error. A step that does not follow the current state ends the
+// pairing with an operation error.
+int simple_pair_enter_state(uint32_t next) {
+  if(pairing == nullptr) { return errorTransition; }
+  if(next > keySent) { return 0; }
+  if(next == idle) {
+    enterIdle();
+    return 0;
+  }
+  if(!follows(next, pairing->state)) {
+    pairing->outcome = operationError;
+    arm(pairing->timeout, endMs);
+    return errorTransition;
+  }
+  pairing->state = next;
+  switch(next) {
+    case scan: pairing->interface = stationInterface; break;
+    case announce:
+      pairing->interface = accessPointInterface;
+      BcnEb_update = 1U;
+      break;
+    case requested: waitFor(timedOut, answerMs); break;
+    case confirmed: waitFor(timedOut, stepMs); break;
+    case done: waitFor(finished, endMs); break;
+    case keySent:
+      Espnow::VendorKey::remove(pairing->key);
+      waitFor(finished, endMs);
+      break;
+    case confirming: {
+      const int result = installKey();
+      if(result != 0) { return result; }
+      ets_delay_us(keySettleUs);
+      return sendOrRetry();
+    }
+    case accepted: {
+      const int result = installKey();
+      if(result != 0) { return result; }
+      waitFor(timedOut, stepMs);
+      break;
+    }
+    case accepting: ets_timer_disarm(&pairing->timeout); return sendOrRetry();
+    default: return sendOrRetry();
+  }
+  return 0;
+}
+
+uint32_t simple_pair_get_state() { return (pairing == nullptr) ? static_cast<uint32_t>(idle) : pairing->state; }
+
+uint8_t* simple_pair_get_peer_mac() { return (pairing == nullptr) ? nullptr : pairing->mac; }
+
+int simple_pair_init() {
+  if(pairing != nullptr) { return -1; }
+  pairing = static_cast<Pairing*>(pvPortZalloc(sizeof(Pairing), sourceFile, __LINE__));
+  if(pairing == nullptr) { return -2; }
+  Functions* const functions = static_cast<Functions*>(pvPortZalloc(sizeof(Functions), sourceFile, __LINE__));
+  if(functions == nullptr) {
+    freeAll();
+    return -3;
+  }
+  functions->state = simple_pair_get_state;
+  functions->enterState = simple_pair_enter_state;
+  functions->peerMac = simple_pair_get_peer_mac;
+  Espnow::setField<Functions*>(g_ic, functionsOffset, functions);
+  pairing->interface = noInterface;
+  pairing->outcome = none;
+  ets_timer_setfn(&pairing->timeout, timeoutExpired, nullptr);
+  ets_timer_setfn(&pairing->resend, resendExpired, nullptr);
+  int result = 0;
+  if(register_ieee80211_action_vendor_spec_cb(vendorSlot, receive) != 0) {
+    result = -4;
+  } else if(register_ieee80211_action_vendor_get_key_cb(vendorSlot, keyOf) != 0) {
+    result = -5;
+  } else if(ppRegisterTxCallback(transmitted, txCallbackId) != 0) {
+    result = -6;
+  }
+  if(result != 0) { simple_pair_deinit(); }
+  return result;
+}
+
+void simple_pair_deinit() {
+  if(pairing == nullptr) { return; }
+  enterIdle();
+  unregister_ieee80211_action_vendor_spec_cb(vendorSlot);
+  unregister_ieee80211_action_vendor_get_key_cb(vendorSlot);
+  (void)ppUnregisterTxCallback(txCallbackId);
+  freeAll();
+}
+
+int simple_pair_state_reset() { return simple_pair_enter_state(idle); }
+
+int simple_pair_ap_enter_announce_mode() { return restart(announce); }
+
+int simple_pair_sta_enter_scan_mode() { return restart(scan); }
+
+int simple_pair_sta_start_negotiate() { return decide(requesting, 2U, true); }
+
+int simple_pair_ap_start_negotiate() { return decide(accepting, 1U, true); }
+
+int simple_pair_ap_refuse_negotiate() { return decide(refusing, 1U, false); }
+
+// cppcheck-suppress constParameterPointer ; the SDK's prototype
+int simple_pair_set_peer_ref(uint8_t* mac, uint8_t* temporaryKey, uint8_t* lastingKey) {
+  if(pairing == nullptr) { return -1; }
+  if(mac == nullptr || temporaryKey == nullptr) { return -2; }
+  memcpy(pairing->mac, mac, sizeof(pairing->mac));
+  memcpy(pairing->temporaryKey, temporaryKey, keyLength);
+  if(lastingKey != nullptr) { memcpy(pairing->lastingKey, lastingKey, keyLength); }
+  pairing->peerSet = true;
+  return 0;
+}
+
+// Copies out whichever of the three is asked for.
+int simple_pair_get_peer_ref(uint8_t* mac, uint8_t* temporaryKey, uint8_t* lastingKey) {
+  if(pairing == nullptr) { return -1; }
+  if(mac != nullptr) { memcpy(mac, pairing->mac, sizeof(pairing->mac)); }
+  if(temporaryKey != nullptr) { memcpy(temporaryKey, pairing->temporaryKey, keyLength); }
+  if(lastingKey != nullptr) { memcpy(lastingKey, pairing->lastingKey, keyLength); }
+  return 0;
+}
+
+int register_simple_pair_status_cb(StatusCallback callback) {
+  if(pairing == nullptr) { return -1; }
+  pairing->callback = callback;
+  return 0;
+}
+
+void unregister_simple_pair_status_cb() {
+  if(pairing != nullptr) { pairing->callback = nullptr; }
+}
+
+int simple_pair_get_version() { return 0x105; }
+
+}  // extern "C"
