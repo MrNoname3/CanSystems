@@ -75,6 +75,8 @@ namespace {
 
   bool receive(ApCipher& cipher, Bytes frame) { return cipher.receive(frame.data(), frame.size()); }
 
+  bool accept(ApCipher& cipher, const Bytes& frame) { return cipher.accept(frame.data(), frame.size()); }
+
   // A management frame of `subtype` from `from` to `to`, BSSID the AP, with `body`.
   Bytes management(uint8_t subtype, const Bytes& to, const Bytes& from, const Bytes& content) {
     Bytes frame = { static_cast<uint8_t>(subtype << 4), 0x00, 0x00, 0x00 };
@@ -196,6 +198,33 @@ bool test_receive_drops() {
   keyOne[29] |= 0x40U;                              // key ID 1 in the CCMP header
   IS_FALSE(receive(cipher, keyOne));
   IS_TRUE(receive(cipher, fromStation(tk, 0U, 7U)));
+  END_IT
+}
+
+bool test_accept_hardware_decrypted() {
+  IT("checks a frame the hardware decrypted as receive() does, but its MIC");
+  ApCipher cipher;
+  IS_TRUE(cipher.setPairwise(station.data(), tk.data(), true));
+  const Bytes first = fromStation(tk, 0U, 10U);
+  IS_TRUE(accept(cipher, first));
+  IS_FALSE(accept(cipher, first));                            // replayed
+  IS_FALSE(accept(cipher, fromStation(tk, 0U, 9U)));
+  IS_FALSE(receive(cipher, first));                           // both share the counters
+  IS_TRUE(receive(cipher, fromStation(tk, 0U, 11U)));
+  IS_FALSE(accept(cipher, fromStation(tk, 0U, 11U)));
+  IS_TRUE(accept(cipher, fromStation(tk, 5U, 2U)));           // another TID counts on its own
+  Bytes decrypted = fromStation(tk, 0U, 12U);
+  decrypted[34] ^= 0xffU;
+  IS_TRUE(accept(cipher, decrypted));                         // the body is no business of accept()
+  IS_FALSE(accept(cipher, fromStation(tk, 0U, 13U, 0x02U)));  // FromDS
+  IS_FALSE(accept(cipher, fromStation(tk, 0U, 13U, 0x01U, hex("ffffffffffff"))));
+  IS_FALSE(accept(cipher, fromStation(tk, 0U, 13U, 0x01U, ap, hex("020000000009"))));
+  Bytes managementFrame = management(12U, ap, station, deauthReason);
+  managementFrame.resize(managementFrame.size() + ApCipher::overhead);
+  const size_t length = Crypto::ccmpProtectManagement(tk.data(), 14U, 0U, managementFrame.data(), managementFrame.size() - ApCipher::overhead);
+  IS_EQUAL(length, managementFrame.size());
+  IS_FALSE(accept(cipher, managementFrame));                  // left to receive()
+  IS_TRUE(receive(cipher, managementFrame));
   END_IT
 }
 
@@ -358,6 +387,7 @@ int main() {
   test_receive_decrypts();
   test_receive_replay();
   test_receive_drops();
+  test_accept_hardware_decrypted();
   test_admits_plain();
   test_remove_and_rekey();
   test_table_limit();

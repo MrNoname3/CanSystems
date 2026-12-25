@@ -177,7 +177,8 @@ namespace Esp8266Wpa {
     constexpr int eapolTxCallbackId = Esp8266Pp::txCallbackEapol;
     constexpr uint32_t txControlHardwareEncrypt = 0x40U;   // word 0
     constexpr uint32_t txControlKeyMask = 0xfffU;           // word 3: key and cipher
-    constexpr uint32_t txControlNoKey = 0x80U;
+    constexpr uint32_t txControlStationKey0 = 0U;
+    constexpr uint32_t txControlAccessPointKey0 = 0x80U;
     constexpr uint32_t apTxCallbackId = Esp8266Pp::txCallbackAccessPointCipher;
     constexpr size_t apTxSlots = 8U;
     constexpr size_t ccmpMicLength = 8U;
@@ -204,6 +205,10 @@ namespace Esp8266Wpa {
       const uint32_t* rx = *reinterpret_cast<uint32_t* const*>(static_cast<uint8_t*>(m) + 0x10);
       return (((rx[0] >> 14) & 3U) == 0U) ? ((rx[0] >> 16) & 0xfffU) : (rx[1] >> 8);
     }
+
+    // What the MAC says of a received frame, 0 for one without a fault. A protected frame whose MIC
+    // is wrong is handed up too, its body left over from an earlier frame.
+    uint8_t rxStatus(void* m) { return static_cast<uint8_t>((*reinterpret_cast<uint32_t* const*>(static_cast<uint8_t*>(m) + 0x10))[2]); }
 
     void setRxLength(void* m, size_t length) {
       uint32_t* rx = *reinterpret_cast<uint32_t**>(static_cast<uint8_t*>(m) + 0x10);
@@ -579,20 +584,12 @@ namespace Esp8266Wpa {
     // cannot decrypt are dropped before sta_input() sees them. With PMF they are left to
     // Pmf, as Espressif's own PMF stack does (wDev_Crypto_Conf() in the ESP8266 RTOS SDK).
     volatile uint32_t* const cryptoConfStation = reinterpret_cast<volatile uint32_t*>(0x3ff20800U);
+    volatile uint32_t* const cryptoConfAccessPoint = reinterpret_cast<volatile uint32_t*>(0x3ff20804U);
+    constexpr uint32_t cryptoConfEncrypt = 0x1U;            // encrypts what the interface sends
     constexpr uint32_t cryptoConfManagementByHardware = 0x20000U;
 
     void managementCryptoToSoftware() {
       if(link.decision.pmf) { *cryptoConfStation = *cryptoConfStation & ~cryptoConfManagementByHardware; }
-    }
-
-    // The access point's: with these bits the hardware takes protected frames itself and, holding
-    // no key for them (ApCipher has the keys), hands on their headers with stale bodies.
-    volatile uint32_t* const cryptoConfAccessPoint = reinterpret_cast<volatile uint32_t*>(0x3ff20804U);
-    constexpr uint32_t cryptoConfDataByHardware = 0x10000U;
-
-    void accessPointCryptoToSoftware() {
-      constexpr uint32_t byHardware = cryptoConfDataByHardware | cryptoConfManagementByHardware;
-      if((*cryptoConfAccessPoint & byHardware) != 0U) { *cryptoConfAccessPoint = *cryptoConfAccessPoint & ~byHardware; }
     }
 
     bool installPairwise(void* /*context*/, const uint8_t tk[16]) {
@@ -1215,13 +1212,24 @@ namespace Esp8266Wpa {
       return protectedLength;
     }
 
-    // A frame protected in software goes out without a hardware key: given one (the control
-    // words default to key 0), the hardware alters the frame and the AP drops it. Key 0x80 is
-    // the one Espressif's PMF stack sets for these frames.
+    // Whether the hardware encrypts the access point's data. A frame protected in software leaves
+    // untouched only through an interface whose encryption is off, and a station with PMF sends
+    // such frames: so the access point's is on only while there is no station interface. It is
+    // switched with nothing queued, or a frame would leave under the other rule.
+    bool accessPointEncryptsInHardware() {
+      const bool wanted = wifi_get_opmode() == SOFTAP_MODE;
+      const bool on = (*cryptoConfAccessPoint & cryptoConfEncrypt) != 0U;
+      if((wanted == on) || (ppCheckTxIdle(1) != 0)) { return on; }
+      *cryptoConfAccessPoint = *cryptoConfAccessPoint ^ cryptoConfEncrypt;
+      return wanted;
+    }
+
+    // Sends a frame protected in software, or one with nothing to protect, past the hardware's
+    // cipher: through the access point's interface or, while that one encrypts, the station's.
     void sendWithoutHardwareKey(void* m) {
       uint32_t* const control = *reinterpret_cast<uint32_t**>(static_cast<uint8_t*>(m) + 0x24);
       control[0] &= ~txControlHardwareEncrypt;
-      control[3] = (control[3] & ~txControlKeyMask) | txControlNoKey;
+      control[3] = (control[3] & ~txControlKeyMask) | (accessPointEncryptsInHardware() ? txControlStationKey0 : txControlAccessPointKey0);
     }
 
     // --- The soft access point's CCMP ---------------------------------------------------------
@@ -1445,8 +1453,13 @@ namespace Esp8266Wpa {
   void setSoftApCipherHooks(const SoftApCipherHooks* hooks) {
     if(apTxCopies == nullptr) { apTxCopies = static_cast<ApTxCopy*>(calloc(apTxSlots, sizeof(ApTxCopy))); }
     if(!apTxCallbackRegistered) { apTxCallbackRegistered = ppRegisterTxCallback(apTxDone, apTxCallbackId) == 0; }
-    accessPointCryptoToSoftware();
     softApCipher = hooks;
+  }
+
+  void installAccessPointKey(uint32_t keyIndex, const uint8_t address[6], uint32_t hardwareIndex, const uint8_t key[16]) {
+    const uint32_t off = ~*cryptoConfAccessPoint & cryptoConfEncrypt;
+    (void)ic_set_key(1U, static_cast<uint32_t>(algorithmCcmp), keyIndex, address, hardwareIndex, key, 16U);
+    *cryptoConfAccessPoint = *cryptoConfAccessPoint & ~(cryptoConfManagementByHardware | off);
   }
 
   void onTransitionDisable(TransitionDisableHandler handler) { transitionHandler = handler; }
@@ -1562,7 +1575,6 @@ uint32_t hostap_input(uint8_t* vifArg, void* m, int rssi, int nf) {
   const size_t received = rxLength(m);
   if(received < headerLength + fcsLength) { return net80211_hostap_input(vifArg, m, rssi, nf); }
   size_t length = received - fcsLength;
-  accessPointCryptoToSoftware();
   bool pass = true;
   bool taken = false;                            // by the SAE responder or the SA Query procedure, not refused
   const bool sae = (frame[0] == subtypeAuth) && (length >= headerLength + 2U) && (le16(frame + headerLength) == SaeAuth::algorithmSae);
@@ -1575,8 +1587,9 @@ uint32_t hostap_input(uint8_t* vifArg, void* m, int rssi, int nf) {
       apAuth.silencing = true;
     }
   } else if((frame[1] & flagProtected) != 0U) {
-    pass = softApCipher->receive(frame, length);
-    if(pass && ((frame[0] & typeMask) == typeManagement)) {
+    const bool management = (frame[0] & typeMask) == typeManagement;
+    pass = management ? softApCipher->receive(frame, length) : ((rxStatus(m) == 0U) && softApCipher->accept(frame, length));
+    if(pass && management) {
       length = ApCipher::stripManagement(frame, length);
       setRxLength(m, length + fcsLength);
     }
@@ -1600,7 +1613,7 @@ int ppTxPkt(void* m) {
   uint8_t* const frame = reinterpret_cast<uint8_t*>(descriptor[1]);
   if((frame[0] & typeMask) != typeManagement) {
     const uint32_t* const control = *reinterpret_cast<uint32_t* const*>(static_cast<uint8_t*>(m) + 0x24);
-    if((softApCipher != nullptr) && ((frame[0] & typeMask) == typeData) && ((frame[1] & (flagFromDs | flagToDs)) == flagFromDs) && ((control[0] & txControlHardwareEncrypt) != 0U)) {
+    if((softApCipher != nullptr) && ((frame[0] & typeMask) == typeData) && ((frame[1] & (flagFromDs | flagToDs)) == flagFromDs) && ((control[0] & txControlHardwareEncrypt) != 0U) && !accessPointEncryptsInHardware()) {
       encryptAccessPointData(m);
     }
     return ppSendPkt(m);
