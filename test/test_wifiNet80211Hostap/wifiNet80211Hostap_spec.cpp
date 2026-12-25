@@ -87,6 +87,7 @@ bool test_wmm_element() {
   Hostap::Elements found;
   IS_TRUE(Hostap::parseAssociation(body.data(), body.size(), found, nullptr, nullptr));
   IS_TRUE(found.wmm == body.data() + ssid.size() + rates.size());
+  // cppcheck-suppress useStlAlgorithm ; each element is its own assertion
   for(const Bytes& other : { element(221, { 0x00, 0x50, 0xf2, 0x02, 0x02, 0x01, 0x00 }), element(221, { 0x00, 0x50, 0xf2, 0x02, 0x00, 0x02, 0x00 }),
                              element(221, { 0x00, 0x50, 0xf2, 0x02, 0x00, 0x01 }) }) {
     const Bytes otherBody = join({ ssid, rates, other });
