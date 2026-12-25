@@ -61,16 +61,14 @@ extern uint8_t dhcpc_flag;
 extern uint8_t sdkCipherTkip[] asm("tkip");      // each cipher's operations
 extern uint8_t sdkCipherCcmp[] asm("ccmp");
 extern uint8_t sdkCipherWep[] asm("wep");
-// The linker's --wrap fixes these names, so they cannot be anything else.
-// NOLINTBEGIN(bugprone-reserved-identifier)
-int __real_ppTxPkt(void* m);
-// NOLINTEND(bugprone-reserved-identifier)
 // The SDK's receive, send and allocation entry points in source (wifiSecuritySta, Hostap, Output
-// and Ieee80211.cpp), which the filters below stand in front of under the SDK's names.
+// and Ieee80211.cpp, and lib/esp8266Pp's ppSendPkt), which the filters below stand in front of
+// under the SDK's names.
 uint32_t net80211_sta_input(void* vif, void* m, int rssi, int nf);
 void* net80211_getmgtframe(uint8_t** body, int headroom, int length);
 int net80211_send_mgmt(void* vif, int subtype, uint32_t argument);
 uint32_t net80211_hostap_input(void* vif, void* m, int rssi, int nf);
+int ppSendPkt(void* m);
 void ppRecycleRxPkt(void* m);
 int ppRegisterTxCallback(void* callback, int id);
 int ic_set_key(int unused, int algorithm, int keyIndex, const uint8_t* address, int hardwareIndex, const uint8_t* key, int keyLength);
@@ -1511,8 +1509,7 @@ using namespace WifiSecurity::Esp8266;
 
 extern "C" {
 
-// The SDK's own names for the filters, and the --wrap entry points, whose names the linker fixes.
-// NOLINTBEGIN(bugprone-reserved-identifier)
+// The SDK's own names for the filters.
 uint32_t sta_input(void* vifArg, void* m, int rssi, int nf) {
   if(m == nullptr) { return net80211_sta_input(vifArg, m, rssi, nf); }
   uint8_t* const frame = rxFrame(m);
@@ -1621,7 +1618,7 @@ uint32_t hostap_input(void* vifArg, void* m, int rssi, int nf) {
   return net80211_hostap_input(vifArg, m, rssi, nf);
 }
 
-int __wrap_ppTxPkt(void* m) {
+int ppTxPkt(void* m) {
   uint32_t* const descriptor = *reinterpret_cast<uint32_t**>(static_cast<uint8_t*>(m) + 4);
   uint8_t* const frame = reinterpret_cast<uint8_t*>(descriptor[1]);
   if((frame[0] & typeMask) != typeManagement) {
@@ -1629,7 +1626,7 @@ int __wrap_ppTxPkt(void* m) {
     if((softApCipher != nullptr) && ((frame[0] & typeMask) == typeData) && ((frame[1] & (flagFromDs | flagToDs)) == flagFromDs) && ((control[0] & txControlHardwareEncrypt) != 0U)) {
       encryptAccessPointData(m);
     }
-    return __real_ppTxPkt(m);
+    return ppSendPkt(m);
   }
   const bool own = takeOwnFrame(m);
   const size_t length = (descriptor[0] >> 12) & 0xfffU;
@@ -1674,12 +1671,10 @@ int __wrap_ppTxPkt(void* m) {
   }
   if(newLength != length) { setTxLength(m, length, newLength); }
   if(protectedHere) { sendWithoutHardwareKey(m); }
-  const int result = __real_ppTxPkt(m);
+  const int result = ppSendPkt(m);
   if(teardown) { endLink(); }
   return result;
 }
-
-// NOLINTEND(bugprone-reserved-identifier)
 
 // --- The station half of libwpa ------------------------------------------------------------
 // The SDK's libnet80211 calls these by name; defined here, they keep the linker from taking

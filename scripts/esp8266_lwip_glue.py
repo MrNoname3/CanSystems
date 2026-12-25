@@ -7,7 +7,11 @@ name understands; a call through the renamed name runs lwIP 2 on the wrong struc
 declared with asm("name") instead.
 """
 
-from esp8266_wraps import NM_LINE
+import re
+
+# nm -A prints a symbol as: the file (an archive's as archive:member), a colon, the value (blank
+# for an undefined one), the type letter and the name.
+NM_LINE = re.compile(r"^(.+?):(?:[0-9a-fA-F]+)?\s+([A-Za-z])\s+(\S+)$")
 
 LIBRARIES = ("wifiSecurity", "esp8266Main")
 RENAMED = "_LWIP2"
