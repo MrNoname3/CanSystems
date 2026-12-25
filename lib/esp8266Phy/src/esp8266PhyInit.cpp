@@ -37,8 +37,6 @@ void pm_set_sleep_cycles(uint32_t cycles);
 void pm_wakeup_opt(uint32_t cause, uint32_t mask);
 void pm_wait4wakeup(uint32_t mode);
 
-int chip_v6_unset_chanfreq();
-void chip_v6_set_sense();
 void rom_chip_v5_enable_cca();
 void rom_chip_v5_disable_cca();
 
@@ -88,7 +86,11 @@ namespace {
 
   bool registered;
 
-  const PhyOperations operations = { chip_v6_rf_init, chip_v6_set_chanfreq, chip_v6_set_chan, chip_v6_unset_chanfreq, rom_chip_v5_enable_cca, rom_chip_v5_disable_cca, chip_v6_initialize_bb, chip_v6_set_sense };
+  // The chip has nothing to do for these two of the table's operations.
+  int deleteChannel() { return 0; }
+  void setSense() {}
+
+  const PhyOperations operations = { chip_v6_rf_init, chip_v6_set_chanfreq, chip_v6_set_chan, deleteChannel, rom_chip_v5_enable_cca, rom_chip_v5_disable_cca, chip_v6_initialize_bb, setSense };
 
   void setRom(Rom function, void (*replacement)()) { g_phyFuns[static_cast<size_t>(function)] = replacement; }
   template<typename Function>

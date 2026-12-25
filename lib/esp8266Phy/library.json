@@ -1,6 +1,6 @@
 {
   "name": "esp8266Phy",
-  "description": "Objects of the ESP8266 NonOS SDK's libphy built from source: the PHY operations and the sleep and wake sequences.",
+  "description": "The ESP8266 NonOS SDK's libphy built from source: the radio's bring-up, channels, calibration, transmit power, and sleep and wake.",
   "build": {
     "libArchive": false
   }
