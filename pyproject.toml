@@ -35,7 +35,6 @@ select = [
 "scripts/check_avr_startup.py" = ["F821"]
 "scripts/check_bearssl_pin.py" = ["F821", "E402"]
 "scripts/check_esp8266_memory.py" = ["F821"]
-"scripts/check_esp8266_wraps.py" = ["F821", "E402"]
 "scripts/check_esp8266_lwip_glue.py" = ["F821", "E402"]
 "scripts/check_esp8266_sdk_args.py" = ["F821", "E402"]
 "scripts/compiledb_path.py" = ["F821"]
@@ -69,7 +68,6 @@ exclude = [
     "scripts/check_avr_startup.py",
     "scripts/check_bearssl_pin.py",
     "scripts/check_esp8266_memory.py",
-    "scripts/check_esp8266_wraps.py",
     "scripts/check_esp8266_lwip_glue.py",
     "scripts/check_esp8266_sdk_args.py",
     "scripts/compiledb_path.py",

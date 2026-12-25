@@ -153,8 +153,7 @@ merges: a WPA3 and a WPA2 network, an SA Query, and an AP restart. The steps are
 [Bench tools](#bench-tools). The native suite tests the stack's crypto against its own copy of
 BearSSL, pinned in `env:native_test` to the commit the core's BearSSL submodule records; an ESP8266
 build stops when the two differ (`scripts/check_bearssl_pin.py`), so a core bump that moves BearSSL
-moves that pin too. A file that defines a link-time wrap calls the SDK function through its
-`__real_` name: an ESP8266 build stops otherwise (`scripts/check_esp8266_wraps.py` says why).
+moves that pin too.
 The stack calls the lwIP glue the SDK calls, bound by symbol, never a name lwIP 2 renamed: an
 ESP8266 build stops otherwise (`scripts/esp8266_lwip_glue.py` says why).
 Each SDK prototype the stack declares passes every argument the SDK function reads: an ESP8266
