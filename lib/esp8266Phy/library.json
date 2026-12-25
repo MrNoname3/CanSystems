@@ -1,0 +1,7 @@
+{
+  "name": "esp8266Phy",
+  "description": "Objects of the ESP8266 NonOS SDK's libphy built from source: the PHY operations and the sleep and wake sequences.",
+  "build": {
+    "libArchive": false
+  }
+}
