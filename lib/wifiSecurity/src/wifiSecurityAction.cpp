@@ -14,6 +14,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "wifiSecurityNet80211Input.hpp"
+
 extern "C" {
 using SendAction = int (*)(uint8_t* vif, int category, int action, const void* argument);
 using RecvAction = int (*)(uint8_t* vif, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm);
@@ -138,8 +140,10 @@ int ieee80211_recv_action_unregister(int category, uint32_t action) {
 }
 
 // The category is the body's first byte, behind the cipher header when the frame is protected; a
-// vendor frame goes to its handler whatever its action byte.
+// vendor frame goes to its handler whatever its action byte. The handlers read their fixed fields
+// unchecked, so a frame too short for them stops here.
 int ieee80211_recv_action(uint8_t* vif, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm) {
+  if(efrm < frm || WifiSecurity::Net80211Input::dropAction(wh, static_cast<uint32_t>(efrm - frm), nullptr)) { return -1; }
   const uint8_t* const body = ((wh[1] & 0x40U) != 0U) ? frm + ccmp.header : frm;
   RecvAction handler = recvInvalid;
   if(body[0] == categoryVendor) {
