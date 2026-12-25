@@ -7,6 +7,8 @@
 #error "esp8266PhySleep replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266PhyApi.hpp"
 #include "esp8266PhyState.hpp"
 
 #include <pgmspace.h>
@@ -16,22 +18,7 @@
 extern "C" {
 #include <ets_sys.h>
 
-extern uint32_t adc_rand_noise;
-extern uint8_t sleep_mode_flag;
-extern uint8_t periodic_cal_flag;
-extern uint8_t bbpll_cal_flag;
-
-void ets_delay_us(uint32_t microseconds);
 void gpio_output_set(uint32_t set, uint32_t clear, uint32_t enable, uint32_t disable);
-int register_chipv6_phy(uint8_t* initData);
-void change_bbpll160();
-void sleep_set_rxpbus(uint32_t on);
-uint32_t get_adc_rand();
-void noise_check_loop(int a, int b);
-void periodic_cal();
-
-void pm_set_sleep_mode(uint32_t mode);
-void pm_wakeup_init(uint32_t mode, uint32_t again);
 }
 
 using namespace Esp8266Phy;

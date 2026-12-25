@@ -1,10 +1,9 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
-// The SDK's libmain spi_flash.o, in source: every global it defines is defined here, so the linker
-// never pulls that member in. Flash read, write and erase through the boot ROM with the cache off,
-// the status registers of the chips the SDK knows (GD25Q32C/Q128C, ISSI, MXIC), their write
-// protection cleared before a write, and the switch to QIO. All of it but the read hook's setter
-// runs with the cache off, so it is IRAM_ATTR, as in the SDK.
+// The SDK's libmain spi_flash.o, in source. Flash read, write and erase through the boot ROM with
+// the cache off, the status registers of the chips the SDK knows (GD25Q32C/Q128C, ISSI, MXIC),
+// their write protection cleared before a write, and the switch to QIO. All of it but the read
+// hook's setter runs with the cache off, so it is IRAM_ATTR, as in the SDK.
 #ifndef NONOSDK22x_190703
 #error "esp8266MainFlash replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif
@@ -13,11 +12,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266MainApi.hpp"
+#include "esp8266PpApi.hpp"
+
 extern "C" {
 #include <ets_sys.h>
 #include <spi_flash.h>
-
-extern uint8_t protect_flag;
 
 user_spi_flash_read flash_read;
 
@@ -32,12 +33,10 @@ void spi_flash_check_wr_protect();
 SpiFlashOpResult spi_flash_enable_qmode();
 uint32_t spi_flash_issi_enable_QIO_mode();
 uint32_t flash_gd25q32c_enable_QIO_mode();
+// The core has one that does nothing, and its takes precedence.
+// NOLINTNEXTLINE(readability-redundant-declaration): this one adds the attribute
 void user_spi_flash_dio_to_qio_pre_init() __attribute__((weak));
 
-void Cache_Read_Disable();
-void Cache_Read_Enable_New();
-void pp_soft_wdt_feed();
-bool spi_flash_erase_sector_check(uint16_t sector);
 SpiFlashOpResult Wait_SPI_Idle(SpiFlashChip* chip);
 SpiFlashOpResult SPI_read_status(SpiFlashChip* chip, uint32_t* status);
 SpiFlashOpResult SPI_write_status(SpiFlashChip* chip, uint32_t status);
@@ -47,8 +46,6 @@ SpiFlashOpResult SPIRead(uint32_t address, uint32_t* destination, uint32_t size)
 SpiFlashOpResult SPIWrite(uint32_t address, const uint32_t* source, uint32_t size);
 SpiFlashOpResult SPIEraseSector(uint32_t sector);
 }
-
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 
 namespace {
 

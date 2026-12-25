@@ -13,6 +13,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266MainApi.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PpApi.hpp"
 #include "esp8266PpTypes.hpp"
 
 extern "C" {
@@ -33,51 +37,17 @@ struct IfCtrl {
 uint8_t interface_mask;
 IfCtrl if_ctrl[2];
 
-extern uint8_t g_ic[];
-
-uint8_t bit_popcount(uint32_t value);
-int32_t rc_only_sta_trc();
-Trc* rc_enable_trc(uint32_t interface, const uint8_t* node, uint32_t index, uint32_t aid);
-void rc_disable_trc(uint32_t interface, const uint8_t* node, uint32_t index);
-void rc_disable_trc_by_interface(uint32_t interface);
-Trc* rc_get_trc(uint32_t interface, const uint8_t* node);
-void rcUpdatePhyMode(Trc* trc, uint32_t margin, uint32_t ht);
-void pm_open(int32_t interface);
-void pm_shutdown();
-void pm_force_scan_unlock();
-void wDevEnableRx();
-void wDevDisableRx();
-void wDev_SetMacAddress(uint32_t interface, const uint8_t* mac);
-void wDev_SetRxPolicy(uint32_t policy, uint32_t interface, const uint8_t* bssid);
-void wDev_Crypto_Disable(uint32_t interface);
-void wDev_Crypto_Conf(uint32_t interface, uint32_t algorithm);
-void wDev_Insert_KeyEntry(uint32_t algorithm, uint32_t interface, uint32_t keyIndex, const uint8_t* address, uint32_t entry, const uint8_t* key,
-                          uint8_t keyLength);
-int wDev_Get_KeyEntry(uint32_t entry, uint32_t interface, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint8_t e);
-void wDev_remove_KeyEntry(uint32_t entry);
-
-uint8_t* ic_get_addr(uint32_t interface);
 void ic_set_opmode(uint32_t interface, uint32_t opmode, uint32_t p2p);
 uint8_t ic_enable_interface(uint32_t interface, const uint8_t* mac, uint32_t opmode, uint32_t p2p);
 uint32_t ic_interface_enabled(uint32_t interface);
 uint8_t ic_disable_interface(uint32_t interface);
-uint8_t ic_is_pure_sta(uint32_t interface);
 uint8_t ic_get_ptk_alg(uint32_t interface);
 uint8_t ic_get_gtk_alg(uint32_t interface);
 void ic_set_ptk_alg(uint32_t interface, uint32_t algorithm);
 void ic_set_gtk_alg(uint32_t interface, uint32_t algorithm);
 uint8_t ic_interface_is_p2p(uint32_t interface);
-void ic_set_vif(uint32_t interface, uint32_t action, const uint8_t* mac, uint32_t opmode, uint32_t p2p);
-void ic_set_sta(uint32_t interface, uint32_t set, const uint8_t* node, uint32_t index, uint32_t aid, uint32_t phyMode, uint32_t a, uint32_t b);
-void ic_bss_info_update(uint32_t interface, const uint8_t* bssid, uint32_t state, uint32_t aid);
-int ic_set_key(uint32_t interface, uint32_t algorithm, uint32_t keyIndex, const uint8_t* address, uint32_t entry, const uint8_t* key,
-               uint8_t keyLength);
-int ic_get_key(uint32_t interface, uint32_t entry, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint8_t e);
-void ic_remove_key(uint32_t entry);
-int8_t ic_get_rssi(uint32_t interface, const uint8_t* node);
+int ic_get_key(uint8_t* interface, uint32_t* algorithm, uint32_t* keyIndex, uint8_t* address, uint32_t entry, uint8_t* key, uint8_t keyLength);
 }
-
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 
 namespace {
 
@@ -294,8 +264,8 @@ int ic_set_key(uint32_t interface, uint32_t algorithm, uint32_t keyIndex, const 
   return 0;
 }
 
-int ic_get_key(uint32_t interface, uint32_t entry, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint8_t e) {
-  return wDev_Get_KeyEntry(entry, interface, a, b, c, d, e);
+int ic_get_key(uint8_t* interface, uint32_t* algorithm, uint32_t* keyIndex, uint8_t* address, uint32_t entry, uint8_t* key, uint8_t keyLength) {
+  return wDev_Get_KeyEntry(algorithm, interface, keyIndex, address, entry, key, keyLength);
 }
 
 void ic_remove_key(uint32_t entry) { wDev_remove_KeyEntry(entry); }

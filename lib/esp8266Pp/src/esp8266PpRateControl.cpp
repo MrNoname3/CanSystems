@@ -14,13 +14,11 @@
 
 #include <c_types.h>
 
+#include "esp8266PpApi.hpp"
+
 extern "C" {
-uint32_t RC_SetBasicRate(uint32_t basicRates, uint32_t mode);
 uint8_t RC_GetAckRate(uint32_t rate);
 uint8_t RC_GetRtsRate(uint32_t rate);
-uint16_t RC_GetAckTime(uint32_t rate);
-uint16_t RC_GetCtsTime(uint32_t rate, uint32_t length, uint32_t extra);
-uint16_t RC_GetBlockAckTime(uint32_t rate);
 }
 
 namespace {

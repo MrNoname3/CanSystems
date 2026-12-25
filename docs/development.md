@@ -146,18 +146,16 @@ waits on the dashboard. Not automerged:
   gate and a bench test, a serial upload to an ESP8266 among them (the ESP8266 builds flash with
   that platform's esptool).
 
-The ESP8266 core is a manual git pin, and a bump of it needs one more check. `lib/wifiSecurity`
-reads the internals of the core's NonOS SDK build (NONOSDK22x_190703), and it refuses to compile
-under any other SDK. A core bump that keeps the SDK still wants the Wi-Fi bench run before it
-merges: a WPA3 and a WPA2 network, an SA Query, and an AP restart. The steps are under
-[Bench tools](#bench-tools). The native suite tests the stack's crypto against its own copy of
+The ESP8266 core is a manual git pin, and a bump of it needs one more check. The
+`lib/esp8266*` libraries that stand in for the NonOS SDK's archives fit the core's SDK build
+(NONOSDK22x_190703), and they refuse to compile under any other SDK. A core bump that keeps the SDK
+still wants the Wi-Fi bench run before it merges: a WPA3 and a WPA2 network, an SA Query, and an AP
+restart. The steps are under [Bench tools](#bench-tools). The native suite tests the stack's crypto against its own copy of
 BearSSL, pinned in `env:native_test` to the commit the core's BearSSL submodule records; an ESP8266
 build stops when the two differ (`scripts/check_bearssl_pin.py`), so a core bump that moves BearSSL
 moves that pin too.
 The stack calls the lwIP glue the SDK calls, bound by symbol, never a name lwIP 2 renamed: an
 ESP8266 build stops otherwise (`scripts/esp8266_lwip_glue.py` says why).
-Each SDK prototype the stack declares passes every argument the SDK function reads: an ESP8266
-build stops otherwise (`scripts/esp8266_sdk_args.py` says why).
 The ESP8266 images link no float printf or scanf, so a float conversion in a format string stops
 the build (`scripts/esp8266_float_io.py` says why).
 
@@ -176,7 +174,7 @@ PRs would land where they cannot be merged.
   sits between a device and a **plaintext** broker, prints every packet both ways, and loses,
   injects or cuts on command. `--help` carries the spec grammar.
 - **Wi-Fi security bench:** `pio run -e esp8266_wifi_bench -t upload`, then `pio device monitor`,
-  runs `lib/wifiSecurity` on its own and prints its status every 3 s: the AKM (8 SAE, 6 PSK-SHA256,
+  runs `lib/esp8266Wpa` on its own and prints its status every 3 s: the AKM (8 SAE, 6 PSK-SHA256,
   2 PSK), PMF, H2E, and what the frame filter dropped. It joins the device's configured network,
   or a test AP named at build time in `WIFI_BENCH_SSID` / `WIFI_BENCH_PASSWORD`; an address in
   `WIFI_BENCH_STATIC_IP` replaces DHCP, with the subnet's `.1` as gateway, and one in

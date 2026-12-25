@@ -13,44 +13,22 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266MainApi.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PpApi.hpp"
 #include "esp8266PpTypes.hpp"
 
 extern "C" {
 #include <ets_sys.h>
 
-extern uint8_t g_ic[];
-extern LmacConfMib lmacConfMib;
-
-uint8_t bit_popcount(uint32_t value);
-int ets_memcmp(const void* first, const void* second, size_t length);
-void ets_bzero(void* destination, size_t length);
-
 uint8_t phytype2mode(uint32_t phyType, uint32_t ht);
-int32_t rc_set_rate_limit_id(uint32_t mode, uint32_t interface, uint32_t fastest, uint32_t slowest);
-void rcUpdatePhyMode(Trc* trc, uint32_t margin, uint32_t ht);
-void rcAttach();
 Trc* rcGetTrc();
 void trc_onDisconnect();
 void trc_onScanStart(Trc* trc);
 void trc_onScanDone(Trc* trc);
-Trc* rc_enable_trc(uint32_t interface, const uint8_t* node, uint32_t index, uint32_t aid);
-uint8_t rc_get_mask();
-void rc_disable_trc(uint32_t interface, const uint8_t* node, uint32_t index);
-void rc_disable_trc_by_interface(uint32_t interface);
-Trc* rc_get_sta_trc(uint32_t interface);
-Trc* rc_get_trc(uint32_t interface, const uint8_t* node);
-Trc* rc_get_trc_by_index(uint32_t index);
-int32_t rc_only_sta_trc();
-void rcUpdateTxDone(Trc* trc, TxControl* control);
-void rcUpdateRxDone(Trc* trc, const uint8_t* rssi);
-void rcUpdateDataRxDone();
-void rcGetSched(Trc* trc, TxControl* control);
-void rcGetRate(Trc* trc, TxControl* control);
-uint32_t rcReachRetryLimit(const TxControl* control);
 uint32_t trc_NeedRTS(const EsfBuf* buffer);
 }
-
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 
 namespace {
 

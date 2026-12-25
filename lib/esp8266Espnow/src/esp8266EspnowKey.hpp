@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 /// @brief The CCMP key of a vendor action peer: the 184-byte block the send and receive paths of
-/// lib/wifiSecurity read, and its hardware key entry.
+/// lib/esp8266Net80211 read, and its hardware key entry.
 namespace Espnow::VendorKey {
 
   constexpr uint8_t keyLength = 16U;

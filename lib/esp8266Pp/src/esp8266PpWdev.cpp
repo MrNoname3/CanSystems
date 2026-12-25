@@ -12,6 +12,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PhyApi.hpp"
+#include "esp8266PpApi.hpp"
 #include "esp8266PpTypes.hpp"
 
 // wdev's state the other objects read: the descriptors the MAC may still fill, and those appended
@@ -43,77 +47,22 @@ static_assert(offsetof(WDevCtrl, lensHead) == 48U && offsetof(WDevCtrl, keys) ==
 extern "C" {
 #include <ets_sys.h>
 
-extern uint8_t g_ic[];
 extern const uint8_t ethbroadcast[];
-extern int16_t TestStaFreqCalValDev;
-extern uint8_t TestStaFreqCalValOK;
-extern EsfBuf* our_tx_eb;
 extern WDevCtrl wDevCtrl;
-extern uint32_t WdevTimOffSet;
 
-int ets_memcmp(const void* left, const void* right, size_t length);
 void lldesc_build_chain(DmaDescriptor* descriptors, uint32_t descriptorBytes, void* buffer, uint32_t bufferBytes, uint32_t blockSize, uint32_t owner, DmaDescriptor** head,
                         DmaDescriptor** tail);
 uint32_t roundup2(uint32_t value, uint32_t multiple);
-void ets_delay_us(uint32_t us);
-const uint8_t* chm_get_current_channel();
-int phy_get_bb_freqoffset();
-void* esf_rx_buf_alloc(uint32_t type);
-int pp_post2(uint32_t priority, uint32_t signal, uint32_t parameter);
-void PPWdtReset();
-void rcUpdateDataRxDone();
-void lmacRxDone(void* buffer);
-void lmacProcessRtsStart(uint32_t index);
-void lmacProcessTXStartData(uint32_t queue);
-void lmacProcessTxSuccess(uint32_t index, uint32_t rssi);
-void lmacProcessTxRtsError(uint32_t error, uint32_t index);
-void lmacProcessCtsTimeout(uint32_t index);
-void lmacProcessTxError(uint32_t error);
-void lmacProcessAckTimeout();
-void lmacProcessAllTxTimeout();
-void lmacProcessCollisions();
 
 void wDev_Option_Init();
 void wDev_Enable_Beacon_Tsf();
 void wDev_Disable_Beacon_Tsf();
-void wDev_Set_Beacon_Int(uint32_t interval);
-void wDev_Reset_TBTT();
-uint32_t wDev_Get_Next_TBTT();
-void wDev_Initialize();
 void wDevForceAck6M(int force);
-void wDev_SetMacAddress(uint32_t interface, const uint8_t* mac);
-void wDev_SetRxPolicy(uint32_t policy, uint32_t interface, const uint8_t* bssid);
-void wDev_EnableUcRx(uint32_t interface);
-void wDev_DisableUcRx(uint32_t interface);
 void wDev_SetBssid(uint32_t interface, const uint8_t* bssid);
 void wDev_ClearBssid(uint32_t interface);
-int wDev_Is_Mac_Key_Exist(const uint8_t* mac, uint32_t keyIndex);
-void wDev_Insert_KeyEntry(uint32_t algorithm, uint32_t interface, uint32_t keyIndex, const uint8_t* mac, uint32_t entry, const uint8_t* key, uint32_t keyLength);
-void wDev_remove_KeyEntry(uint32_t entry);
-void wDev_remove_KeyEntry_all_cnx(uint32_t interface);
-void wDev_Crypto_Conf(uint32_t interface, uint32_t algorithm);
-void wDev_Crypto_Disable(uint32_t interface);
-void wDevEnableRx();
-void wdev_go_sniffer();
 void wdev_set_sniffer_addr(const uint8_t* mac);
-void wdev_exit_sniffer();
-void wDev_MacTim1SetFunc(void (*callback)());
-void wDev_MacTim1Arm(uint32_t microseconds);
-void wDev_ProcessFiq(void* argument, void* frame);
-void wDev_EnableTransmit(uint32_t index, uint32_t aifs, uint32_t backoff);
 void wDev_DisableTransmit(uint32_t index);
-void Tx_Copy2Queue(uint32_t index);
-void wDev_ProcessCollision(uint32_t index);
-uint32_t wDev_GetTxqCollisions();
-void wDev_ClearTxqCollisions();
-void wDev_SetWaitingQueue(uint32_t queue);
-void wDev_ClearWaitingQueue(uint32_t queue);
-uint8_t wDev_SetFrameAckType(uint32_t frame, uint32_t type);
-void wDev_AppendRxBlocks(DmaDescriptor* first, DmaDescriptor* last, uint32_t count);
 void wDev_AppendRxAmpduLensBlocks(DmaDescriptor* first, DmaDescriptor* last, uint32_t count);
-int wDev_Get_KeyEntry(uint32_t* algorithm, uint8_t* interface, uint32_t* keyIndex, uint8_t* mac, uint32_t entry, uint8_t* key, uint32_t keyLength);
-void wDev_GetBAInfo(uint8_t* tid, uint16_t* sequence, uint32_t* low, uint32_t* high);
-void wDevDisableRx();
 }
 
 namespace {

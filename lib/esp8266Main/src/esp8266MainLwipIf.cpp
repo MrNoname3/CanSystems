@@ -1,10 +1,9 @@
 #ifdef ARDUINO_ARCH_ESP8266
 
-// The SDK's libmain eagle_lwip_if.c, in source: every global it defines is defined here, so the
-// linker never pulls that member in. It makes the lwIP netif of each interface (station 0, soft
-// AP 1), feeds received frames to it from one task per interface and sends its frames through
-// ieee80211_output_pbuf. The lwIP calls take the SDK's own netif and pbuf, so they go to the
-// core's lwIP 1.4 glue by their bare names (asm), never to the lwIP 2 names cc.h maps them to.
+// The SDK's libmain eagle_lwip_if.c, in source. It makes the lwIP netif of each interface (station
+// 0, soft AP 1), feeds received frames to it from one task per interface and sends its frames
+// through ieee80211_output_pbuf. The lwIP calls take the SDK's own netif and pbuf, so they go to
+// the core's lwIP 1.4 glue by their bare names (asm), never to the lwIP 2 names cc.h maps them to.
 #ifndef NONOSDK22x_190703
 #error "esp8266MainLwipIf replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif
@@ -13,24 +12,20 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266MainApi.hpp"
+#include "esp8266Net80211Api.hpp"
+#include "esp8266PpApi.hpp"
+
+using Esp8266Main::field;
+
 extern "C" {
 #include <ets_sys.h>
-
-extern uint8_t g_ic[];
-extern uint8_t dhcps_flag;
 
 char* wifi_station_hostname;
 uint8_t wifi_station_default_hostname = 1U;
 
-void* eagle_lwip_if_alloc(uint8_t* vif, const uint8_t* mac, const uint32_t* info);
-void eagle_lwip_if_free(uint8_t* vif);
-void* eagle_lwip_getif(uint32_t index);
-
-void ppRecycleRxPkt(void* m);
-int ieee80211_output_pbuf(void* netif, void* p);
-void wifi_station_set_default_hostname(const uint8_t* mac);
 int wifi_station_dhcpc_status();
-void wifi_station_dhcpc_event();
 void dhcps_start(const uint32_t* info);
 void dhcps_stop();
 }
@@ -42,10 +37,7 @@ int sdkEthernetInput(void* p, void* netif) asm("ethernet_input");
 void* sdkNetifAdd(void* netif, const uint32_t* address, const uint32_t* netmask, const uint32_t* gateway, void* state, NetifInit init, NetifInput input) asm("netif_add");
 void sdkNetifSetAddr(void* netif, const uint32_t* address, const uint32_t* netmask, const uint32_t* gateway) asm("netif_set_addr");
 void sdkNetifRemove(void* netif) asm("netif_remove");
-void* sdkPbufAlloc(int layer, uint16_t length, int type) asm("pbuf_alloc");
 int sdkPbufCopy(void* to, const void* from) asm("pbuf_copy");
-uint8_t sdkPbufFree(void* p) asm("pbuf_free");
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 
 namespace {
 
@@ -68,9 +60,6 @@ namespace {
 
   ETSEvent* stationQueue;
   ETSEvent* accessPointQueue;
-
-  template<typename T>
-  T& field(void* base, size_t offset) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(base) + offset); }
 
   bool isAccessPoint(uint8_t* vif) { return field<uint32_t>(vif, 0xc8) != 0U; }
 

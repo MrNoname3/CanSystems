@@ -13,61 +13,23 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266MainApi.hpp"
+#include "esp8266PhyApi.hpp"
+#include "esp8266PpApi.hpp"
+
 extern "C" {
 #include <ets_sys.h>
 #include <spi_flash.h>
 
-extern ETSTimer check_timeouts_timer;
-extern ETSTimer* timer_list;
-extern uint8_t timer2_ms_flag;
-extern uint32_t WdevTimOffSet;
-extern uint32_t rf_cal_sec;
-extern uint8_t phy_rx_gain_dc_flag;
-extern uint8_t* phy_rx_gain_dc_table;
-extern uint8_t pend_flag_periodic_cal;
-extern uint8_t pend_flag_noise_check;
-
 void ets_set_idle_cb(void (*callback)(void* argument), void* argument);
-void* pvPortZalloc(size_t size, const char* file, int line);
 uint8_t wifi_get_opmode();
-void reset_noise_timer(uint16_t interval);
-void pp_disable_noise_timer();
-void periodic_cal_top(int a);
-void noise_check_loop(int a, int b);
-void clockgate_watchdog(int enable);
-void pp_soft_wdt_restart();
-void pp_soft_wdt_stop();
-void ppProcessWaitQ();
-int ppCheckTxIdle(int interface);
-int pm_is_open();
-void pm_shutdown();
-void pm_wakeup_init(uint32_t mode, uint32_t again);
-uint8_t pm_goto_sleep(uint32_t mode);
-void pm_wait4wakeup(uint32_t mode);
-void pm_wakeup_opt(uint32_t options, uint32_t level);
-void pm_set_sleep_mode(uint32_t mode);
-void pm_set_sleep_cycles(uint32_t low, uint32_t high);
-uint32_t pm_rtc2usec(uint32_t ticks, uint32_t period);
-uint64_t pm_usec2rtc_64(uint64_t microseconds, uint32_t calibration);
-uint32_t pm_get_ck170_period();
-uint32_t pm_rtc_clock_cali_proc();
 
 void fpm_set_type_from_upper(uint8_t type);
 uint8_t fpm_get_slp_type();
-uint32_t fpm_rf_is_closed();
-uint32_t fpm_is_open();
-uint8_t fpm_allow_tx();
-void fpm_close();
-void fpm_open();
-void fpm_attach();
 void fpm_set_wakeup_cb(void (*callback)());
-void fpm_do_wakeup();
-int8_t fpm_do_sleep(uint32_t microseconds);
 void fpm_auto_sleep_set_in_null_mode(uint8_t enable);
-uint8_t get_fpm_auto_sleep_flag();
 }
-
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 
 namespace {
 
@@ -182,7 +144,7 @@ namespace {
   void wakeRadio() {
     readGainTable();
     phy_rx_gain_dc_flag = 0U;
-    phy_rx_gain_dc_table = fpm.gainTable + 256;
+    phy_rx_gain_dc_table = reinterpret_cast<uint32_t*>(fpm.gainTable + 256);
     if(sleepMode == typeLight) {
       if(fpm.sleepResult < 2U) {
         pm_wakeup_init(2U, 0U);
@@ -249,7 +211,7 @@ namespace {
   void enterLightSleep(uint32_t cycles) {
     uint32_t options = wakeTimer;
     if((fpm.flags & flagCycles) != 0U) {
-      pm_set_sleep_cycles(cycles, 0U);
+      pm_set_sleep_cycles(cycles);
       options |= wakeCycles;
     }
     pm_wakeup_opt(options, wakeLevel);

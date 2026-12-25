@@ -8,20 +8,22 @@
 
 #include <stdint.h>
 
+#include "esp8266PhyApi.hpp"
+
+struct PhyOperations {
+  void (*initRf)(int8_t channel, uint32_t argument);
+  int (*changeChannel)(uint32_t frequency, int calibrate, int unused);
+  void (*selectChannel)(int8_t channel);
+  int (*deleteChannel)();
+  void (*enableAgc)();
+  void (*disableAgc)();
+  void (*initBaseband)(uint32_t argument);
+  void (*setSense)();
+};
+
 namespace {
 
-  struct Operations {
-    void (*initRf)(int8_t channel, uint32_t argument);
-    int (*changeChannel)(uint32_t frequency, int calibrate, int unused);
-    void (*selectChannel)(int8_t channel);
-    int (*deleteChannel)();
-    void (*enableAgc)();
-    void (*disableAgc)();
-    void (*initBaseband)(uint32_t argument);
-    void (*setSense)();
-  };
-
-  const Operations* operations;
+  const PhyOperations* operations;
 
   constexpr uintptr_t macTime = 0x3ff20c00U;
 
@@ -35,13 +37,13 @@ void phy_init(int8_t channel, uint32_t argument) {
 }
 
 // Takes the table and brings the RF and the baseband up on channel 1.
-void register_phy_ops(const Operations* table) {
+void register_phy_ops(const PhyOperations* table) {
   operations = table;
   phy_init(1, 0U);
 }
 
 // Takes the table alone, for a PHY that is up already.
-void register_get_phy_addr(const Operations* table) { operations = table; }
+void register_get_phy_addr(const PhyOperations* table) { operations = table; }
 
 int phy_change_channel(uint32_t frequency, int calibrate, int unused) {
   (void)operations->changeChannel(frequency, calibrate, unused);

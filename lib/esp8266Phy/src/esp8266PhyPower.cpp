@@ -6,14 +6,12 @@
 #error "esp8266PhyPower replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif
 
+#include "esp8266PhyApi.hpp"
 #include "esp8266PhyChip.hpp"
 
 using namespace Esp8266Phy;
 
 extern "C" {
-void tx_pwctrl_background(int adjust, int debug);
-
-extern uint8_t tout_dis_txpwr_track;
 
 int8_t rfcal_bb_atten_init = 60;                  // the attenuation the next calibration starts from
 }

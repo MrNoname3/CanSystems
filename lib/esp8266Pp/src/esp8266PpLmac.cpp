@@ -14,41 +14,39 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "esp8266MainSdk.hpp"
+#include "esp8266PpApi.hpp"
 #include "esp8266PpTypes.hpp"
 
-namespace {
+// One access category: its frame, its contention parameters (cw, cwMin and cwMax are
+// exponents) and retry counts, the state of its TXOP and of its frame exchange, and the frames
+// it recycled and discarded.
+struct Ac {
+  EsfBuf* frame;
+  uint8_t index;
+  uint8_t aifs;
+  uint8_t cw;
+  uint8_t cwMin;
+  uint8_t cwMax;
+  uint8_t shortRetries;
+  uint8_t longRetries;
+  uint8_t txopActive;
+  uint8_t txopRoom;
+  uint8_t txopStarting;
+  uint8_t reserved[2];
+  uint8_t savedAckType;
+  uint8_t state;
+  uint8_t endReason;
+  uint8_t reserved2;
+  int16_t txopLeft;
+  int16_t txopNav;
+  uint16_t txopLimit;
+  uint8_t reserved3[2];
+  uint32_t recycled;
+  uint32_t discarded;
+};
 
-  // One access category: its frame, its contention parameters (cw, cwMin and cwMax are
-  // exponents) and retry counts, the state of its TXOP and of its frame exchange, and the frames
-  // it recycled and discarded.
-  struct Ac {
-    EsfBuf* frame;
-    uint8_t index;
-    uint8_t aifs;
-    uint8_t cw;
-    uint8_t cwMin;
-    uint8_t cwMax;
-    uint8_t shortRetries;
-    uint8_t longRetries;
-    uint8_t txopActive;
-    uint8_t txopRoom;
-    uint8_t txopStarting;
-    uint8_t reserved[2];
-    uint8_t savedAckType;
-    uint8_t state;
-    uint8_t endReason;
-    uint8_t reserved2;
-    int16_t txopLeft;
-    int16_t txopNav;
-    uint16_t txopLimit;
-    uint8_t reserved3[2];
-    uint32_t recycled;
-    uint32_t discarded;
-  };
-
-  static_assert(sizeof(Ac) == 36U && offsetof(Ac, state) == 17U && offsetof(Ac, txopLimit) == 24U, "the SDK's access category layout");
-
-}  // namespace
+static_assert(sizeof(Ac) == 36U && offsetof(Ac, state) == 17U && offsetof(Ac, txopLimit) == 24U, "the SDK's access category layout");
 
 extern "C" {
 #include <ets_sys.h>
@@ -56,62 +54,13 @@ extern "C" {
 LmacConfMib lmacConfMib;
 EsfBuf* our_tx_eb;
 
-void ets_delay_us(uint32_t us);
-
-uint32_t RC_SetBasicRate(uint32_t basicRates, uint32_t mode);
-void rcAttach();
-void rcUpdateTxDone(Trc* trc, TxControl* control);
-void rcGetRate(Trc* trc, TxControl* control);
-uint32_t rcReachRetryLimit(const TxControl* control);
-
-void pp_post(uint32_t signal);
-void ppEnqueueTxDone(EsfBuf* buffer);
-void ppEnqueueRxq(void* buffer);
-uint32_t ppCalTxop(uint32_t tid, uint32_t nav, uint32_t limit);
-EsfBuf* ppGetTxQFirstAvail_Locked(uint32_t tid);
-EsfBuf* ppFetchTxQFirstAvail(uint32_t tid);
-EsfBuf* ppDequeueTxQ(uint32_t tid);
-void ppRollBackTxQ(EsfBuf* buffer);
-void ppCalFrameTimes(EsfBuf* buffer);
-void ppRecordBarRRC(uint32_t tid, uint32_t tries);
-void ppTxqUpdateBitmap(uint32_t tid, uint32_t sequence, uint32_t low, uint32_t high, uint32_t tries);
-void Tx_Copy2Queue(uint32_t index);
-
-uint8_t wDev_SetFrameAckType(uint32_t frame, uint32_t type);
-void wDev_SetWaitingQueue(uint32_t queue);
-void wDev_ClearWaitingQueue(uint32_t queue);
-void wDev_EnableTransmit(uint32_t index, uint32_t aifs, uint32_t backoff);
-void wDev_GetBAInfo(uint8_t* tid, uint16_t* sequence, uint32_t* low, uint32_t* high);
-uint32_t wDev_GetTxqCollisions();
-void wDev_ProcessCollision(uint32_t index);
-void wDev_ClearTxqCollisions();
-
 void lmacInitAc(uint32_t index, uint32_t aifs, uint32_t cwMin, uint32_t cwMax, uint32_t txopLimit);
-void lmacInit();
 void lmacSetRetryLimit(uint32_t limit);
 uint32_t lmacIsActive();
-uint32_t lmacIsIdle(uint32_t index);
-Ac* GetAccess(uint32_t index);
 void lmacSetAcParam(uint32_t index, uint32_t aifs, uint32_t cwMin, uint32_t cwMax, uint32_t txopLimit);
-void lmacProcessTXStartData(uint32_t queue);
-void lmacProcessTxSuccess(uint32_t index, uint32_t rssi);
-void lmacDiscardAgedMSDU(Ac* ac, EsfBuf* buffer, uint32_t post);
 void lmacRecycleMPDU(Ac* ac, EsfBuf* buffer, uint32_t post);
-void lmacProcessTxTimeout();
-void lmacProcessAllTxTimeout();
-void lmacProcessCollisions();
 void lmacProcessCollision(uint32_t index);
-uint32_t lmacMSDUAged(const EsfBuf* buffer);
-void lmacProcessCtsTimeout(uint32_t index);
-void lmacProcessAckTimeout();
-void lmacProcessRtsStart(uint32_t index);
-void lmacProcessTxRtsError(uint32_t error, uint32_t index);
-void lmacProcessTxError(uint32_t error);
-void lmacTxFrame(EsfBuf* buffer, uint32_t index);
-void lmacRxDone(void* buffer);
 }
-
-int sdkPrintf(const char* format, ...) asm("os_printf_plus");
 
 namespace {
 
@@ -1022,7 +971,7 @@ void IRAM_ATTR lmacTxFrame(EsfBuf* buffer, uint32_t index) {
 }
 
 void IRAM_ATTR lmacRxDone(void* buffer) {
-  ppEnqueueRxq(buffer);
+  ppEnqueueRxq(static_cast<EsfBuf*>(buffer));
   pp_post(rxDoneSignal);
 }
 

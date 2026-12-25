@@ -6,6 +6,7 @@
 #error "esp8266PhyAdc replaces an object of NONOSDK22x_190703 and is not verified with this SDK"
 #endif
 
+#include "esp8266PhyApi.hpp"
 #include "esp8266PhyChip.hpp"
 
 #include <c_types.h>
@@ -14,7 +15,6 @@
 using namespace Esp8266Phy;
 
 extern "C" {
-void phy_adc_read_fast(uint16_t* values, uint16_t count, uint8_t divider);
 
 uint8_t tout_dis_txpwr_track;                     // the transmit power's tracking leaves the converter alone
 uint8_t sleep_mode_flag;                          // the RF sleeps

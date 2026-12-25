@@ -1,0 +1,7 @@
+{
+  "name": "esp8266Net80211",
+  "description": "The ESP8266 NonOS SDK's libnet80211 built from source: scanning, joining, the soft access point, and the frames in and out.",
+  "build": {
+    "libArchive": false
+  }
+}

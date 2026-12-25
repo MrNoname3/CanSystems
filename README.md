@@ -57,7 +57,7 @@ even the CAN devices' firmware — is updatable over the air through MQTT.
 | `project_esp8266_rad`      | ESP8266    | Geiger counter (CPM → µSv/h) + 433 MHz RF transceiver, ENC28J60 Ethernet |
 | `project_esp8266_thermo`   | ESP8266    | DS18B20 multi-probe thermometer (works with zero probes — handy as a test board) |
 | `project_esp32_can`        | ESP32      | CAN↔MQTT gateway for the alert nodes, LAN8720 Ethernet |
-| `esp8266_wifi_bench`       | ESP8266    | On-demand bench sketch for `lib/wifiSecurity`, the ESP8266 targets' WPA3-SAE / PMF station stack (not built by default) |
+| `esp8266_wifi_bench`       | ESP8266    | On-demand bench sketch for `lib/esp8266Wpa`, the ESP8266 targets' WPA3-SAE / PMF station stack (not built by default) |
 | `native_test`              | host       | Native unit-test suite (custom runner + shims) |
 
 The irrigation node is **CAN-only for now**: it publishes `MOISTURE_DATA` and
