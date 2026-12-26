@@ -702,17 +702,13 @@ int IRAM_ATTR os_printf_plus(const char* format, ...) {
   } else {
     uint16_t length = wordLength(static_cast<uint32_t>(ets_strlen(format)) & 0xffffU);
     alignas(4) char stackCopy[68];  // NOLINT(cppcoreguidelines-pro-type-member-init): filled below
-    char* copy = stackCopy;
-    const bool onHeap = system_get_free_heap_size() >= xPortWantedSizeAlign(length + 1U);
-    if(onHeap) {
-      copy = static_cast<char*>(pvPortMalloc(length + 1U, sourceFile, 111));
-    } else if(length > 64U) {
-      length = 64U;
-    }
+    char* const heapCopy = (system_get_free_heap_size() >= xPortWantedSizeAlign(length + 1U)) ? static_cast<char*>(pvPortMalloc(length + 1U, sourceFile, 111)) : nullptr;
+    char* const copy = (heapCopy != nullptr) ? heapCopy : stackCopy;
+    if(heapCopy == nullptr && length > 64U) { length = 64U; }
     ets_memcpy(copy, format, length);
     copy[length] = '\0';
     printed = ets_vprintf(ets_write_char, copy, arguments);
-    if(onHeap) { vPortFree(copy, sourceFile, 126); }
+    if(heapCopy != nullptr) { vPortFree(heapCopy, sourceFile, 126); }
   }
   va_end(arguments);
   return printed;
