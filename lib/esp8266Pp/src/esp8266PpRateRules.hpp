@@ -52,6 +52,19 @@ namespace Esp8266Pp::RateRules {
     return static_cast<int32_t>(success) < static_cast<int32_t>(threshold) - static_cast<int32_t>(margin);
   }
 
+  constexpr uint32_t initialProbeInterval = 500000U;
+  constexpr uint32_t longestProbeInterval = 4000000U;
+  constexpr uint32_t probeHold = 2000000U;
+
+  /// @brief The microseconds to wait before the next move up, after a move down: twice as long when a
+  /// move up did not last probeHold, the initial interval after any other.
+  /// @param raised whether the last move before was up.
+  /// @param held how long ago it was.
+  inline __attribute__((always_inline)) uint32_t intervalAfterLowering(uint32_t interval, bool raised, uint32_t held) {
+    if(!raised || held >= probeHold) { return initialProbeInterval; }
+    return interval * 2U < longestProbeInterval ? interval * 2U : longestProbeInterval;
+  }
+
   /// @brief The success average a schedule starts with, from its threshold and first measurement.
   inline __attribute__((always_inline)) uint8_t firstAverage(uint32_t threshold, uint32_t success) {
     const uint32_t start = ((threshold * 3U + 128U) >> 2U) & 0xffU;

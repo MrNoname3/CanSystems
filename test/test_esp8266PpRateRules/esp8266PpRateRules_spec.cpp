@@ -69,6 +69,20 @@ bool test_falls_short() {
   END_IT
 }
 
+bool test_interval_after_lowering() {
+  IT("waits longer after each move up that does not last, up to a bound, and starts over after one that did");
+  uint32_t interval = Rate::initialProbeInterval;
+  interval = Rate::intervalAfterLowering(interval, true, 100000U);
+  IS_EQUAL(interval, 2U * Rate::initialProbeInterval);
+  interval = Rate::intervalAfterLowering(interval, true, Rate::probeHold - 1U);
+  IS_EQUAL(interval, 4U * Rate::initialProbeInterval);
+  for(int i = 0; i < 5; i++) { interval = Rate::intervalAfterLowering(interval, true, 100000U); }
+  IS_EQUAL(interval, Rate::longestProbeInterval);
+  IS_EQUAL(Rate::intervalAfterLowering(interval, true, Rate::probeHold), Rate::initialProbeInterval);
+  IS_EQUAL(Rate::intervalAfterLowering(interval, false, 100000U), Rate::initialProbeInterval);
+  END_IT
+}
+
 bool test_first_average() {
   IT("starts the average at the threshold's share, or halfway to a better measurement");
   IS_EQUAL(static_cast<int>(Rate::firstAverage(0x40U, 0U)), 80);
@@ -101,6 +115,7 @@ int main() {
   test_margin();
   test_raise();
   test_falls_short();
+  test_interval_after_lowering();
   test_first_average();
   test_start_index();
   FINISH

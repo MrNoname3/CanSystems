@@ -27,7 +27,7 @@ struct RateSched {
   uint8_t failTries;
   uint8_t threshold;
   uint8_t index;
-  uint8_t probing;
+  uint8_t reserved;
 };
 
 // The control block of a frame buffer: the frame's flags; in info the tries spent (bits 4..7), the
@@ -75,8 +75,8 @@ struct EsfBuf {
 // The rate control state of one peer. phyType is 0 for an 11b peer and 1 for any other. RSSI
 // values are 127 until the first sample. The three bounds are places in table, 0 the fastest:
 // fastestIndex the fastest a raise may reach, slowestIndex the slowest a lowering may reach,
-// slowestStrongIndex the slowest while the peer is heard strongly. settling is set from the peer's
-// start until a place carries its frames.
+// slowestStrongIndex the slowest while the peer is heard strongly. settling is set from the
+// peer's start, and from every move up, until a place carries its frames.
 struct Trc {
   int8_t txRssi;
   int8_t txRssiAvg;
