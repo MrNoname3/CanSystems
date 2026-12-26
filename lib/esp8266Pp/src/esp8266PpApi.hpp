@@ -55,7 +55,7 @@ uint8_t get_fpm_auto_sleep_flag();
 uint8_t* ic_get_addr(uint32_t interface);
 uint8_t ic_is_pure_sta(uint32_t interface);
 void ic_set_vif(uint32_t interface, uint32_t action, const uint8_t* mac, uint32_t opmode, uint32_t p2p);
-void ic_set_sta(uint32_t interface, uint32_t set, const uint8_t* node, uint32_t index, uint32_t aid, uint32_t phyMode, uint32_t a, uint32_t b);
+void ic_set_sta(uint32_t interface, uint32_t set, const uint8_t* node, uint32_t index, uint32_t aid, uint32_t phyMode, uint32_t signal, uint32_t b);
 int ic_set_key(uint32_t interface, uint32_t algorithm, uint32_t keyIndex, const uint8_t* address, uint32_t entry, const uint8_t* key, uint8_t keyLength);
 void ic_bss_info_update(uint32_t interface, const uint8_t* bssid, uint32_t state, uint32_t aid);
 void ic_remove_key(uint32_t entry);

@@ -41,6 +41,13 @@ namespace Esp8266Net80211::CnxRules {
   /// @param average whether the reading is averaged in or taken as it is.
   void updateRssi(int8_t& smoothed, int8_t& trend, int rssi, bool average);
 
+  /// @brief The noise floor signal strengths are counted from, in dBm.
+  constexpr int noiseFloor = -96;
+
+  /// @brief A signal in dBm as the dB over the noise floor that rate control starts a peer from, 0
+  ///        for one at or below it.
+  constexpr uint32_t signalOverNoise(int dbm) { return dbm > noiseFloor ? static_cast<uint32_t>(dbm - noiseFloor) : 0U; }
+
   /// @brief Modes of nextStateMetric() and nextAge().
   constexpr int metricSet = 0;
   constexpr int metricAdd = 1;

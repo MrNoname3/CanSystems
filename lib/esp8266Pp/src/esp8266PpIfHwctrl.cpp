@@ -189,9 +189,10 @@ void ic_set_vif(uint32_t interface, uint32_t action, const uint8_t* mac, uint32_
   }
 }
 
-// A station joining (set) or leaving an interface: its rate control state, and for a station link
-// power save after a delay. The soft AP counts its stations.
-void ic_set_sta(uint32_t interface, uint32_t set, const uint8_t* node, uint32_t index, uint32_t aid, uint32_t phyMode, uint32_t /*a*/,
+// A station joining (set) or leaving an interface: its rate control state, which starts at a rate for
+// signal, the dB over noise it is heard at (0 when unknown: the slowest), and for a station link power
+// save after a delay. The soft AP counts its stations.
+void ic_set_sta(uint32_t interface, uint32_t set, const uint8_t* node, uint32_t index, uint32_t aid, uint32_t phyMode, uint32_t signal,
                 uint32_t /*b*/) {
   if(set != 0U) {
     Trc* const trc = rc_enable_trc(interface, node, index, aid);
@@ -200,7 +201,7 @@ void ic_set_sta(uint32_t interface, uint32_t set, const uint8_t* node, uint32_t 
       const uint32_t p2p = ic_interface_is_p2p(interface);
       trc->phyType = phyMode;
       ets_intr_lock();
-      rcUpdatePhyMode(trc, 0U, p2p);
+      rcUpdatePhyMode(trc, signal, p2p);
       ets_intr_unlock();
     }
   } else {

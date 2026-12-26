@@ -219,8 +219,7 @@ namespace {
     if(Rate::clearsRaise(trc->successAvg, current->threshold, marginOf(trc)) && trc->probeInterval < sinceRaise) {
       raise(trc);
     } else if((current->probing & 1U) != 0U || (updates & 3U) == 0U) {
-      const int32_t needed = static_cast<int32_t>(current->threshold) - static_cast<int32_t>(marginOf(trc));
-      if(static_cast<int32_t>(trc->successAvg) < needed) {
+      if(Rate::fallsShort(trc->successAvg, current->threshold, marginOf(trc))) {
         if((current->probing & 1U) != 0U && trc->probeInterval <= longestProbeInterval) { trc->probeInterval <<= 1U; }
         if(Rate::since(now, trc->loweredAt) > lowerHoldoff) { rcLowerSched(trc, 1U); }
       } else if((current->probing & 1U) != 0U) {
@@ -231,7 +230,9 @@ namespace {
   }
 
   // Every 100 frames or 100 ms: the success share since the last update, then a step up, a step
-  // down or none, and the schedule kept inside the interface's limits.
+  // down or none, and the schedule kept inside the interface's limits. The start is a guess from how
+  // the peer is heard, which does not tell how it hears: until a place carries the frames, every
+  // update that falls short steps down.
   void IRAM_ATTR rcUpdateRate(Trc* trc) {
     const uint32_t now = macClock();
     const uint32_t elapsed = Rate::since(now, trc->updatedAt);
@@ -240,7 +241,10 @@ namespace {
     ++updates;
     const uint32_t success = static_cast<uint8_t>((trc->frames << 7U) / trc->attempts);
     trc->success = static_cast<uint8_t>(success);
-    if(trc->successAvg == 0U) {
+    if(trc->settling != 0U && !Rate::fallsShort(success, trc->current->threshold, marginOf(trc))) { trc->settling = 0U; }
+    if(trc->settling != 0U) {
+      rcLowerSched(trc, 1U);
+    } else if(trc->successAvg == 0U) {
       trc->successAvg = Rate::firstAverage(trc->current->threshold, success);
     } else {
       trc->successAvg = static_cast<uint8_t>((success + trc->successAvg) >> 1U);
@@ -284,6 +288,7 @@ int32_t rc_set_rate_limit_id(uint32_t mode, uint32_t interface, uint32_t fastest
 // Picks the peer's table for its PHY type, ht and RSSI margin, and starts it over.
 void rcUpdatePhyMode(Trc* trc, uint32_t margin, uint32_t ht) {
   trc->margin = static_cast<uint8_t>(margin);
+  trc->settling = 1U;
   RateSched* fallback = &cckScheds[cckLowest];
   if(trc->phyType == phyOfdm) {
     trc->fastestIndex = 0U;

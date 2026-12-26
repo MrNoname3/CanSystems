@@ -455,7 +455,7 @@ namespace {
     // Every beacon offers WMM, so a station that answers with its WMM element gets QoS data.
     field<uint32_t>(node, 8) = (elements.wmm != nullptr) ? (field<uint32_t>(node, 8) | nodeQos) : (field<uint32_t>(node, 8) & ~nodeQos);
     const size_t securityLength = (elements.security != nullptr) ? elements.security[1] + 2U : 0U;
-    Esp8266Net80211::Cnx::joinStation(vif, node, response, elements.security, securityLength);
+    Esp8266Net80211::Cnx::joinStation(vif, node, response, elements.security, securityLength, rssi - 0x60);
   }
 
   void receiveProbe(uint8_t* vif, const uint8_t* wh, const uint8_t* end, int rssi) {

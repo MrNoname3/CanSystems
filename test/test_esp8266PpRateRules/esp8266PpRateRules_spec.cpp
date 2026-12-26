@@ -58,6 +58,17 @@ bool test_raise() {
   END_IT
 }
 
+bool test_falls_short() {
+  IT("lets a schedule stay from its threshold up, and lower by the margin");
+  IS_TRUE(Rate::fallsShort(0x71U, 0x72U, 0U));
+  IS_FALSE(Rate::fallsShort(0x72U, 0x72U, 0U));
+  IS_TRUE(Rate::fallsShort(0x61U, 0x72U, 16U));
+  IS_FALSE(Rate::fallsShort(0x62U, 0x72U, 16U));
+  IS_FALSE(Rate::fallsShort(0U, 0U, 0U));                     // the slowest place has no threshold
+  IS_FALSE(Rate::fallsShort(0U, 8U, 16U));                    // a margin past the threshold
+  END_IT
+}
+
 bool test_first_average() {
   IT("starts the average at the threshold's share, or halfway to a better measurement");
   IS_EQUAL(static_cast<int>(Rate::firstAverage(0x40U, 0U)), 80);
@@ -89,6 +100,7 @@ int main() {
   test_smoothed();
   test_margin();
   test_raise();
+  test_falls_short();
   test_first_average();
   test_start_index();
   FINISH
