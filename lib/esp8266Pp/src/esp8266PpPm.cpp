@@ -18,6 +18,7 @@
 #include "esp8266Net80211Api.hpp"
 #include "esp8266PhyApi.hpp"
 #include "esp8266PpApi.hpp"
+#include "esp8266PpFrameRules.hpp"
 #include "esp8266WpaApi.hpp"
 #include "esp8266PpTypes.hpp"
 
@@ -193,7 +194,6 @@ namespace {
   constexpr int wakeNullCallback = Esp8266Pp::txCallbackWakeNull;
   constexpr uint8_t typeNullData = 0x48U;
   constexpr uint8_t fcPowerManagement = 0x10U;
-  constexpr uint8_t timElement = 5U;
   constexpr uint8_t pmTaskPriority = 20U;
 
   // The RTC counter, the RTC wake cause and GPIO cause, the MAC clock, the CPU clock and FRC2's
@@ -790,16 +790,6 @@ namespace {
     }
   }
 
-  // The beacon's TIM element, nullptr without one; false when an element runs past the end.
-  bool findTim(const uint8_t* body, const uint8_t* end, const uint8_t*& tim) {
-    tim = nullptr;
-    for(const uint8_t* element = body + 12; end - element >= 2; element += element[1] + 2) {
-      if(end - element < element[1] + 2) { return false; }
-      if(element[0] == timElement) { tim = element; }
-    }
-    return true;
-  }
-
   // Whether the TIM announces group frames or frames for the station's AID; the latter is noted
   // when it comes between arming the idle callback and the wake null frame.
   bool timBuffered(const uint8_t* tim) {
@@ -1059,13 +1049,10 @@ void pm_open(int32_t interface) {
 // wait for the station, which decides whether to sleep or stay awake.
 // cppcheck-suppress constParameterPointer ; the SDK's prototype
 void pm_onBcnRx(EsfBuf* buffer, const uint8_t* body, const uint8_t* end) {
-  if(end - body < 12) { return; }
-  uint16_t beaconInterval = 0U;
-  memcpy(&beaconInterval, body + 8, sizeof(beaconInterval));
-  pmc.interval = static_cast<uint32_t>(beaconInterval) << 10U;
-  if(pmc.interval == 0U) { halt(982U); }
-  const uint8_t* tim = nullptr;
-  if(!findTim(body, end, tim)) { return; }
+  Esp8266Pp::FrameRules::Beacon beacon{};
+  if(!Esp8266Pp::FrameRules::parseBeacon(body, end, beacon)) { return; }
+  pmc.interval = beacon.interval;
+  const uint8_t* const tim = beacon.tim;
   if(tim == nullptr) {
     sdkPrintf(noTimText);
     return;
