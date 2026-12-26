@@ -60,6 +60,9 @@ namespace {
 
   alignas(4) const char sourceFile[] PROGMEM = "esf_buf.c";
 
+  constexpr int heapFreeLines[4] = { 0x1d1, 0x1d3, 0x1d4, 0x1d5 };
+  constexpr int alternateFreeLines[4] = { 0x1e6, 0x1e8, 0x1e9, 0x1ea };
+
   EsfBuf* txFree;
   EsfBuf* smallFree;
   EsfBuf* bareFree;
@@ -89,9 +92,17 @@ namespace {
     ets_intr_unlock();
   }
 
-  // A buffer with its descriptor, control block and payload of length bytes from the heap; the
-  // lines name the SDK's own allocation sites for the heap's diagnostics.
-  EsfBuf* allocHeap(uint32_t length, uint32_t bit, bool zeroControl, const int (&lines)[4]) {
+  void freeHeap(EsfBuf* buffer, const int (&lines)[4]) {
+    vPortFree(buffer->first, sourceFile, lines[0]);
+    vPortFree(buffer->control, sourceFile, lines[1]);
+    vPortFree(buffer->data, sourceFile, lines[2]);
+    vPortFree(buffer, sourceFile, lines[3]);
+  }
+
+  // A buffer with its descriptor, control block and payload of length bytes from the heap, or
+  // nullptr when any of them does not fit; the lines name the SDK's own allocation and release
+  // sites for the heap's diagnostics.
+  EsfBuf* allocHeap(uint32_t length, uint32_t bit, const int (&lines)[4], const int (&freeLines)[4]) {
     EsfBuf* const buffer = static_cast<EsfBuf*>(pvPortMalloc(sizeof(EsfBuf), sourceFile, lines[0]));
     if(buffer == nullptr) { return nullptr; }
     DmaDescriptor* const descriptor = static_cast<DmaDescriptor*>(pvPortMalloc(sizeof(DmaDescriptor), sourceFile, lines[1]));
@@ -99,19 +110,15 @@ namespace {
     buffer->last = descriptor;
     buffer->descriptors = 1U;
     const size_t controlLength = controlWords * sizeof(uint32_t);
-    buffer->control = static_cast<uint32_t*>(zeroControl ? pvPortZalloc(controlLength, sourceFile, lines[2]) : pvPortMalloc(controlLength, sourceFile, lines[2]));
-    ets_memset(buffer->control, 0, controlLength);
-    buffer->control[0] |= bit;
+    buffer->control = static_cast<uint32_t*>(pvPortZalloc(controlLength, sourceFile, lines[2]));
     buffer->data = static_cast<uint8_t*>(pvPortMalloc(length, sourceFile, lines[3]));
+    if(descriptor == nullptr || buffer->control == nullptr || buffer->data == nullptr) {
+      freeHeap(buffer, freeLines);
+      return nullptr;
+    }
+    buffer->control[0] = bit;
     descriptor->buffer = buffer->data;
     return buffer;
-  }
-
-  void freeHeap(EsfBuf* buffer, const int (&lines)[4]) {
-    vPortFree(buffer->first, sourceFile, lines[0]);
-    vPortFree(buffer->control, sourceFile, lines[1]);
-    vPortFree(buffer->data, sourceFile, lines[2]);
-    vPortFree(buffer, sourceFile, lines[3]);
   }
 
   // A pooled buffer for pbuf, pointing its descriptor at the pbuf's payload. A pbuf whose flag at
@@ -140,7 +147,7 @@ void* esf_buf_alloc(void* pbuf, uint32_t type, uint32_t length) {
   if(type == typeTx && pbuf != nullptr) { return allocTx(static_cast<uint8_t*>(pbuf)); }
   switch(type) {
     case typeHeap:
-      return allocHeap(length, controlHeap, true, heapLines);
+      return allocHeap(length, controlHeap, heapLines, heapFreeLines);
     case typeSmall: {
       EsfBuf* const buffer = take(smallFree);
       if(buffer == nullptr) { return nullptr; }
@@ -150,7 +157,7 @@ void* esf_buf_alloc(void* pbuf, uint32_t type, uint32_t length) {
       return buffer;
     }
     case typeHeapAlternate:
-      return allocHeap(length, controlHeapAlternate, false, alternateLines);
+      return allocHeap(length, controlHeapAlternate, alternateLines, alternateFreeLines);
     case typeBare: {
       EsfBuf* const buffer = take(bareFree);
       if(buffer == nullptr) { return nullptr; }
@@ -163,8 +170,6 @@ void* esf_buf_alloc(void* pbuf, uint32_t type, uint32_t length) {
 }
 
 void esf_buf_recycle(void* buffer, uint32_t type) {
-  static const int heapLines[4] = { 0x1d1, 0x1d3, 0x1d4, 0x1d5 };
-  static const int alternateLines[4] = { 0x1e6, 0x1e8, 0x1e9, 0x1ea };
   EsfBuf* const frame = static_cast<EsfBuf*>(buffer);
   switch(type) {
     case typeTx:
@@ -172,13 +177,13 @@ void esf_buf_recycle(void* buffer, uint32_t type) {
       put(txFree, frame, controlWords * sizeof(uint32_t));
       break;
     case typeHeap:
-      freeHeap(frame, heapLines);
+      freeHeap(frame, heapFreeLines);
       break;
     case typeSmall:
       put(smallFree, frame, controlWords * sizeof(uint32_t));
       break;
     case typeHeapAlternate:
-      freeHeap(frame, alternateLines);
+      freeHeap(frame, alternateFreeLines);
       break;
     case typeBare:
       put(bareFree, frame, controlWords * sizeof(uint32_t));
