@@ -8,7 +8,7 @@
 namespace Esp8266Pp::FrameRules {
 
   /// @brief The 802.11 header's length: 30 with four addresses, 2 more for QoS data.
-  inline uint32_t headerLength(const uint8_t* frame) {
+  inline uint32_t headerLengthOf(const uint8_t* frame) {
     uint32_t length = (frame[1] & 3U) == 3U ? 30U : 24U;
     if((frame[0] & 0x8cU) == 0x88U) { length += 2U; }
     return length;
@@ -16,8 +16,8 @@ namespace Esp8266Pp::FrameRules {
 
   /// @brief The body length of a frame of received bytes, FCS included; 0 for one too short to
   /// have a body.
-  inline uint32_t bodyLength(const uint8_t* frame, uint32_t received) {
-    const uint32_t overhead = headerLength(frame) + 4U;
+  inline uint32_t bodyLengthOf(const uint8_t* frame, uint32_t received) {
+    const uint32_t overhead = headerLengthOf(frame) + 4U;
     return received > overhead ? received - overhead : 0U;
   }
 

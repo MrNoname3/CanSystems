@@ -682,7 +682,7 @@ namespace {
       }
     } else if(type == 0U) {
       const uint8_t* const body = frame + 24;
-      const uint8_t* const end = body + Esp8266Pp::FrameRules::bodyLength(frame, rxLength(rxHeader));
+      const uint8_t* const end = body + Esp8266Pp::FrameRules::bodyLengthOf(frame, rxLength(rxHeader));
       if(subtype == 128U) {
         if((g_ic[0x180 + 95] & 1U) != 0U && calibrateFrequency(buffer, rxHeader, frame, body, end, 128U) == 1U) {
           ppRecycleRxPkt(buffer);
@@ -698,7 +698,7 @@ namespace {
     buffer->trc = rc_get_trc(interface, frame + 10);
     rcUpdateRxDone(buffer->trc, rxHeader);
     rxHeader[0] = static_cast<uint8_t>(rxHeader[0] + 3U);
-    if(ic_is_pure_sta(interface) != 0U && type == 0U && (subtype == 16U || subtype == 48U) && Esp8266Pp::FrameRules::bodyLength(frame, rxLength(rxHeader)) >= associationFixedBytes && pm_assoc_parse(frame + 24) != 0) { pm_set_addr(interface, frame + 10); }
+    if(ic_is_pure_sta(interface) != 0U && type == 0U && (subtype == 16U || subtype == 48U) && Esp8266Pp::FrameRules::bodyLengthOf(frame, rxLength(rxHeader)) >= associationFixedBytes && pm_assoc_parse(frame + 24) != 0) { pm_set_addr(interface, frame + 10); }
     return 0U;
   }
 

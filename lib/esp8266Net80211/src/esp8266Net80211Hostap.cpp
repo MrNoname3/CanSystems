@@ -888,8 +888,8 @@ uint32_t net80211_hostap_input(uint8_t* vif, void* m, int rssi, int nf) {
   }
   const uint8_t* bssid = wh + 4;
   if(type != typeControl) {
-    if(!Input::bodyLength(wh, length, bodyLengthOf(m))) { return finish(); }
-    headerLengthOf(m) = static_cast<uint16_t>(Input::headerLength(wh));
+    if(!Input::bodyLengthOf(wh, length, bodyLengthOf(m))) { return finish(); }
+    headerLengthOf(m) = static_cast<uint16_t>(Input::headerLengthOf(wh));
     if((wh[1] & 3U) == 0U) { bssid = wh + 16; }
   }
   bool known = false;

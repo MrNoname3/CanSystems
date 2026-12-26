@@ -546,9 +546,9 @@ uint32_t net80211_sta_input(uint8_t* vif, void* m, int rssi, int nf) {
     return type;
   }
   vif[0xc0] = static_cast<uint8_t>(nf);
-  const uint32_t header = Input::headerLength(wh);
+  const uint32_t header = Input::headerLengthOf(wh);
   uint16_t body = 0U;
-  if(!Input::bodyLength(wh, length, body) || isDuplicate(vif, wh, length)) {
+  if(!Input::bodyLengthOf(wh, length, body) || isDuplicate(vif, wh, length)) {
     ppRecycleRxPkt(m);
     return type;
   }

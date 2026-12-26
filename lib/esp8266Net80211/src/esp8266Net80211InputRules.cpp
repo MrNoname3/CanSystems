@@ -229,14 +229,14 @@ namespace Esp8266Net80211::InputRules {
     return true;
   }
 
-  uint32_t headerLength(const uint8_t* wh) {
+  uint32_t headerLengthOf(const uint8_t* wh) {
     uint32_t length = ((wh[1] & 3U) == 3U) ? 30U : shortHeader;
     if((wh[0] & 0x8cU) == 0x88U) { length += 2U; }
     return length;
   }
 
-  bool bodyLength(const uint8_t* wh, uint32_t received, uint16_t& length) {
-    const uint32_t overhead = headerLength(wh) + fcsLength;
+  bool bodyLengthOf(const uint8_t* wh, uint32_t received, uint16_t& length) {
+    const uint32_t overhead = headerLengthOf(wh) + fcsLength;
     if(received < overhead) { return false; }
     length = static_cast<uint16_t>(received - overhead);
     return true;

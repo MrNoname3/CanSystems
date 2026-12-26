@@ -36,15 +36,15 @@ bool test_body_length() {
   IT("gives a frame's body length, and 0 for one too short to have a body");
   Bytes frame(32, 0);
   frame[0] = 0x80;
-  IS_EQUAL(Frame::bodyLength(frame.data(), 100U), 72U);
-  IS_EQUAL(Frame::bodyLength(frame.data(), 28U), 0U);
-  IS_EQUAL(Frame::bodyLength(frame.data(), 27U), 0U);
-  IS_EQUAL(Frame::bodyLength(frame.data(), 0U), 0U);
+  IS_EQUAL(Frame::bodyLengthOf(frame.data(), 100U), 72U);
+  IS_EQUAL(Frame::bodyLengthOf(frame.data(), 28U), 0U);
+  IS_EQUAL(Frame::bodyLengthOf(frame.data(), 27U), 0U);
+  IS_EQUAL(Frame::bodyLengthOf(frame.data(), 0U), 0U);
   frame[0] = 0x88;
-  IS_EQUAL(Frame::headerLength(frame.data()), 26U);
+  IS_EQUAL(Frame::headerLengthOf(frame.data()), 26U);
   frame[1] = 0x03;
-  IS_EQUAL(Frame::headerLength(frame.data()), 32U);
-  IS_EQUAL(Frame::bodyLength(frame.data(), 36U), 0U);
+  IS_EQUAL(Frame::headerLengthOf(frame.data()), 32U);
+  IS_EQUAL(Frame::bodyLengthOf(frame.data(), 36U), 0U);
   END_IT
 }
 
