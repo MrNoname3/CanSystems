@@ -168,7 +168,7 @@ void ieee80211_avs_clear_key_idx(int index) {
 }
 
 uint8_t* get_iav_key(const uint8_t* address, uint32_t index) {
-  if(address == nullptr || index >= 2U) { return nullptr; }
+  if(address == nullptr || index >= 2U || getKey[index] == nullptr) { return nullptr; }
   return getKey[index](address);
 }
 
