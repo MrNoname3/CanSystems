@@ -415,7 +415,11 @@ namespace {
     if(static_cast<uint32_t>(config->authmode) >= AUTH_WPA_PSK) {
       const int length = ets_strlen(password);
       if(length < 8) { return false; }
-      if(length >= 64 && hexstr2bin(password, params + kApPsk, 32U) == -1) { return false; }
+      if(length >= 64) {
+        uint8_t psk[32];  // NOLINT(cppcoreguidelines-pro-type-member-init): filled by hexstr2bin
+        if(hexstr2bin(password, psk, sizeof(psk)) == -1) { return false; }
+        ets_memcpy(params + kApPsk, psk, sizeof(psk));
+      }
     }
     storeAccessPointSsid(params, config);
     ets_memcpy(params + kApPassword, config->password, 64U);
@@ -1155,7 +1159,7 @@ sleep_type_t wifi_get_sleep_type() { return static_cast<sleep_type_t>(pm_get_sle
 uint8_t wifi_get_channel() { return chm_get_current_channel()[6]; }
 
 bool wifi_set_channel(uint8_t channel) {
-  if(channel > ieee80211_regdomain_max_chan()) { return false; }
+  if(channel == 0U || channel > ieee80211_regdomain_max_chan()) { return false; }
   setChannel(&g_ic[gChannels + (channel * 12U)]);
   return true;
 }
