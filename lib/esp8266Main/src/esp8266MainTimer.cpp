@@ -14,6 +14,7 @@
 
 #include "esp8266MainSdk.hpp"
 #include "esp8266MainApi.hpp"
+#include "esp8266MainTimerRules.hpp"
 
 extern "C" {
 #include <ets_sys.h>
@@ -29,6 +30,8 @@ void ets_timer_handler_isr();
 
 namespace {
 
+  namespace Rules = Esp8266Main::TimerRules;
+
   // FRC2 counts at 5 MHz, or 312.5 kHz when timer2_ms_flag is set; the MAC's clock counts in
   // microseconds.
   volatile uint32_t* const frc2Load = reinterpret_cast<volatile uint32_t*>(0x60000620U);
@@ -43,9 +46,6 @@ namespace {
   constexpr uint32_t frc2Enable = 0x88U;
   constexpr uint8_t timerTaskPriority = 31U;
   constexpr uint32_t catchUpLimitUs = 15000U;
-  constexpr uint32_t maxMs = 428496U;
-  constexpr uint32_t maxUs = 428496729U;
-  constexpr uint32_t maxMsSlow = 6870947U;
   ETSTimer* const unarmed = reinterpret_cast<ETSTimer*>(UINTPTR_MAX);
 
   ETSEvent timerQueue[4];
@@ -70,46 +70,31 @@ namespace {
   const char assertText[] = "%s %u\n";
   const char assertFile[] = "tim";
 
-  // Inlined, so the IRAM callers never reach into flash for it.
-  inline __attribute__((always_inline)) bool due(uint32_t expire, uint32_t now) { return static_cast<int32_t>(expire - now) < 1; }
-
   // FRC2 ticks (5 per microsecond) of a time in ms or us; false, reported, when it is out of range.
   inline __attribute__((always_inline)) bool fastTicks(uint32_t value, bool milliseconds, uint32_t& ticks) {
     if(milliseconds) {
-      if(value > maxMs) {
+      if(value > Rules::maxMs) {
         sdkPrintf(tooLongMsText);
         return false;
       }
       value *= 1000U;
-    } else if(value > maxUs) {
+    } else if(value > Rules::maxUs) {
       sdkPrintf(tooLongUsText);
       return false;
     }
     if(dbg_timer_flag != 0U) { sdkPrintf(time0Text, value); }
-    if(value == 0U) {
-      ticks = 0U;
-    } else if(value <= 0x35aU) {
-      ticks = value * 5000000U / 1000000U;
-    } else {
-      ticks = (value >> 2U) * 20U + (value & 3U) * 5U;
-    }
+    ticks = Rules::ticksOfUs(value);
     return true;
   }
 
   // FRC2 ticks (312.5 per millisecond) of a time in ms; false, reported, when it is out of range.
   inline __attribute__((always_inline)) bool slowTicks(uint32_t value, uint32_t& ticks) {
-    if(value > maxMsSlow) {
+    if(value > Rules::maxMsSlow) {
       sdkPrintf(tooLongSlowText);
       return false;
     }
     if(dbg_timer_flag != 0U) { sdkPrintf(time1Text, value); }
-    if(value == 0U) {
-      ticks = 0U;
-    } else if(value > 0x35afU) {
-      ticks = (value & 3U) * 0x138U + (value >> 2U) * 0x4e2U;
-    } else {
-      ticks = value * 312500U / 1000U;
-    }
+    ticks = Rules::slowTicksOfMs(value);
     if(dbg_timer_flag != 0U) { sdkPrintf(time2Text, ticks); }
     return true;
   }
@@ -117,7 +102,7 @@ namespace {
   // An alarm already due is set 80 ticks ahead instead, so the compare is not missed.
   void IRAM_ATTR ets_rtc_timer_arm(uint32_t expire) {
     if(dbg_timer_flag != 0U) { sdkPrintf(time8Text, expire); }
-    if(due(expire, *frc2Count)) {
+    if(Rules::due(expire, *frc2Count)) {
       expire = *frc2Count + 80U;
       if(dbg_timer_flag != 0U) { sdkPrintf(time9Text, expire); }
     }
@@ -129,9 +114,9 @@ namespace {
     const uint32_t now = *frc2Count;
     const uint32_t margin = (timer2_ms_flag != 0U) ? 80U : 0x500U;
     if(dbg_timer_flag != 0U) { sdkPrintf(time7Text, expire); }
-    if(!due(expire, now + margin)) {
+    if(!Rules::due(expire, now + margin)) {
       ets_rtc_timer_arm(expire);
-    } else if(!due(expire, now)) {
+    } else if(!Rules::due(expire, now)) {
       ets_rtc_timer_arm(expire + margin + 64U);
     } else {
       ets_rtc_timer_arm(now + margin);
@@ -144,7 +129,7 @@ namespace {
     ETSTimer* current = timer_list;
     while(current != nullptr) {
       if(dbg_timer_flag != 0U) { sdkPrintf(time5xText, expire, current->timer_expire); }
-      if(due(expire, current->timer_expire)) { break; }
+      if(Rules::due(expire, current->timer_expire)) { break; }
       previous = current;
       current = current->timer_next;
     }
@@ -242,7 +227,7 @@ void ets_timer_handler_isr() {
   const uint32_t started = *macClock;
   for(ETSTimer* timer = timer_list; timer != nullptr; timer = timer_list) {
     ETSTimerFunc* const fn = timer->timer_func;
-    if(!due(timer->timer_expire, now)) {
+    if(!Rules::due(timer->timer_expire, now)) {
       ets_timer_intr_set(timer->timer_expire);
       break;
     }
