@@ -833,7 +833,8 @@ void mgd_probe_send_timeout(void* /*arg*/) {
 }
 
 void cnx_sta_associated(uint8_t* vif, uint8_t* node, bool /*reassociated*/) {
-  ic_set_sta(0, 1, node, 0, field<uint16_t>(node, 0x1a) & 0xfffU, ieee80211_phy_type_get(), 0, 0);
+  // The node is the candidate, which holds the smoothed strength of the access point's beacons.
+  ic_set_sta(0, 1, node, 0, field<uint16_t>(node, 0x1a) & 0xfffU, ieee80211_phy_type_get(), Cnx::signalOverNoise(static_cast<int8_t>(node[0x6e])), 0);
   pm_keep_active_enable();
   channelHint() = channelOf(node)[6] | channelHintValid;
   ets_timer_disarm(beaconTimer(vif));
@@ -935,7 +936,7 @@ bool wifi_softap_toomany_deny() {
   return false;
 }
 
-void Esp8266Net80211::Cnx::joinStation(uint8_t* vif, uint8_t* node, int subtype, const uint8_t* element, size_t length) {
+void Esp8266Net80211::Cnx::joinStation(uint8_t* vif, uint8_t* node, int subtype, const uint8_t* element, size_t length, int dbm) {
   auto refuse = [vif, node, subtype]() -> void {
     (void)ieee80211_send_mgmt(vif, subtype, statusUnspecified);
     cnx_node_leave(vif, node);
@@ -962,7 +963,7 @@ void Esp8266Net80211::Cnx::joinStation(uint8_t* vif, uint8_t* node, int subtype,
     field<uint16_t>(node, 0x1a) = static_cast<uint16_t>(aid | aidFlags);
     aids |= static_cast<uint32_t>(1U) << aid;
     softApAids() = static_cast<uint16_t>(aids);
-    ic_set_sta(1, 1, node, aid, aid, ieee80211_phy_type_get(), 0, 0);
+    ic_set_sta(1, 1, node, aid, aid, ieee80211_phy_type_get(), Esp8266Net80211::CnxRules::signalOverNoise(dbm), 0);
   }
   sdkPrintf(joinText, node[0], node[1], node[2], node[3], node[4], node[5], field<uint16_t>(node, 0x1a) & aidMask);
   if(event_cb != nullptr) {
@@ -1011,7 +1012,7 @@ void Esp8266Net80211::Cnx::joinStation(uint8_t* vif, uint8_t* node, int subtype,
   node[0x18] = 1U;                                // EAPOL only until the 4-way handshake
 }
 
-void cnx_node_join(uint8_t* vif, uint8_t* node, int subtype) { Esp8266Net80211::Cnx::joinStation(vif, node, subtype, node + 0x25, node[0x24]); }
+void cnx_node_join(uint8_t* vif, uint8_t* node, int subtype) { Esp8266Net80211::Cnx::joinStation(vif, node, subtype, node + 0x25, node[0x24], Cnx::noiseFloor); }
 
 void cnx_process_tim(uint8_t* /*candidate*/) {}
 

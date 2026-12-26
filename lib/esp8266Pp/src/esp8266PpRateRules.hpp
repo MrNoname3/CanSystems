@@ -46,6 +46,12 @@ namespace Esp8266Pp::RateRules {
     return 110U - margin < average && threshold - margin + 2U < average;
   }
 
+  /// @brief Whether a success share (of 128) is less than a schedule with this threshold needs to
+  /// stay.
+  inline __attribute__((always_inline)) bool fallsShort(uint32_t success, uint32_t threshold, uint32_t margin) {
+    return static_cast<int32_t>(success) < static_cast<int32_t>(threshold) - static_cast<int32_t>(margin);
+  }
+
   /// @brief The success average a schedule starts with, from its threshold and first measurement.
   inline __attribute__((always_inline)) uint8_t firstAverage(uint32_t threshold, uint32_t success) {
     const uint32_t start = ((threshold * 3U + 128U) >> 2U) & 0xffU;

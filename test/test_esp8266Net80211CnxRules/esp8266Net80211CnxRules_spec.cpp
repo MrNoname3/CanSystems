@@ -93,6 +93,16 @@ bool test_rssi() {
   END_IT
 }
 
+bool test_signal_over_noise() {
+  IT("counts a signal from the noise floor, never below it");
+  IS_EQUAL(Cnx::signalOverNoise(-46), 50U);
+  IS_EQUAL(Cnx::signalOverNoise(-95), 1U);
+  IS_EQUAL(Cnx::signalOverNoise(-96), 0U);
+  IS_EQUAL(Cnx::signalOverNoise(-128), 0U);
+  IS_EQUAL(Cnx::signalOverNoise(0), 96U);
+  END_IT
+}
+
 bool test_state_metric() {
   IT("keeps the state metric in 0..10, the current candidate's in 0..15");
   IS_EQUAL(Cnx::nextStateMetric(5, 12, Cnx::metricSet, false), 10);
@@ -122,6 +132,7 @@ int main() {
   test_evict();
   test_insert_position();
   test_rssi();
+  test_signal_over_noise();
   test_state_metric();
   test_element_length();
   FINISH

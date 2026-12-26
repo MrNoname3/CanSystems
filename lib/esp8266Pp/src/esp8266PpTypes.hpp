@@ -75,7 +75,8 @@ struct EsfBuf {
 // The rate control state of one peer. phyType is 0 for an 11b peer and 1 for any other. RSSI
 // values are 127 until the first sample. The three bounds are places in table, 0 the fastest:
 // fastestIndex the fastest a raise may reach, slowestIndex the slowest a lowering may reach,
-// slowestStrongIndex the slowest while the peer is heard strongly.
+// slowestStrongIndex the slowest while the peer is heard strongly. settling is set from the peer's
+// start until a place carries its frames.
 struct Trc {
   int8_t txRssi;
   int8_t txRssiAvg;
@@ -90,7 +91,8 @@ struct Trc {
   uint8_t margin;
   uint8_t success;
   uint8_t successAvg;
-  uint8_t reserved2[2];
+  uint8_t settling;
+  uint8_t reserved2;
   uint8_t node[6];
   uint16_t aid;
   uint8_t reserved3[2];
