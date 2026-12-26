@@ -48,12 +48,6 @@ namespace Esp8266Net80211::HostapRules {
 
   } // namespace
 
-  size_t headerSize(uint8_t frameControl0, uint8_t frameControl1) {
-    size_t size = ((frameControl1 & 0x03U) == 0x03U) ? 30U : 24U;
-    if((frameControl0 & 0x8cU) == 0x88U) { size += 2U; }
-    return size;
-  }
-
   bool parseAssociation(const uint8_t* elements, size_t length, Elements& out, VendorVisitor vendor, void* context) {
     return walk(elements, length, [&out, vendor, context](const uint8_t* element) -> void {
       switch(element[0]) {
@@ -106,11 +100,6 @@ namespace Esp8266Net80211::HostapRules {
   }
 
   bool probeAcceptable(const Elements& elements) { return ratesFit(elements) && elements.ssid != nullptr && elements.ssid[1] <= ssidMax; }
-
-  uint8_t sequenceRecord(const uint8_t* frame) {
-    if((frame[0] & 0x8cU) != 0x88U) { return 16U; }
-    return frame[((frame[1] & 0x03U) == 0x03U) ? 30U : 24U] & 0x0fU;
-  }
 
   bool repeats(bool retry, uint16_t sequence, uint16_t last) { return retry && static_cast<int>(sequence) - static_cast<int>(last) < 1; }
 

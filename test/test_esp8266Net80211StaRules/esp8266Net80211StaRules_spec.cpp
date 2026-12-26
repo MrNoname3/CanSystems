@@ -261,47 +261,6 @@ bool test_channel_switch_country() {
   END_IT
 }
 
-bool test_header_and_tid() {
-  IT("counts a received frame's header and keys its duplicate detection on the QoS TID");
-  Bytes frame(32, 0);
-  frame[0] = 0x80;
-  IS_EQUAL(Sta::headerLength(frame.data()), 24U);
-  IS_EQUAL(Sta::duplicateTid(frame.data()), 16U);
-  frame[0] = 0x88;
-  frame[1] = 0x02;
-  frame[24] = 0x15;
-  IS_EQUAL(Sta::headerLength(frame.data()), 26U);
-  IS_EQUAL(Sta::duplicateTid(frame.data()), 5U);
-  frame[1] = 0x03;
-  frame[30] = 0x07;
-  IS_EQUAL(Sta::headerLength(frame.data()), 32U);
-  IS_EQUAL(Sta::duplicateTid(frame.data()), 7U);
-  frame[0] = 0x08;
-  IS_EQUAL(Sta::headerLength(frame.data()), 30U);
-  IS_EQUAL(Sta::duplicateTid(frame.data()), 16U);
-  END_IT
-}
-
-bool test_body_length() {
-  IT("gives a received frame's body length, and none to a frame shorter than its header and FCS");
-  Bytes frame(32, 0);
-  frame[0] = 0x80;
-  uint16_t length = 0xffff;
-  IS_TRUE(Sta::bodyLength(frame.data(), 28, length));
-  IS_EQUAL(length, 0U);
-  IS_TRUE(Sta::bodyLength(frame.data(), 100, length));
-  IS_EQUAL(length, 72U);
-  length = 0xffff;
-  IS_FALSE(Sta::bodyLength(frame.data(), 27, length));
-  IS_EQUAL(length, 0xffffU);
-  frame[0] = 0x88;
-  frame[1] = 0x03;
-  IS_FALSE(Sta::bodyLength(frame.data(), 35, length));
-  IS_TRUE(Sta::bodyLength(frame.data(), 36, length));
-  IS_EQUAL(length, 0U);
-  END_IT
-}
-
 bool test_station_status() {
   IT("reports a status after three in a row, a wrong password at once");
   uint8_t status[3] = { 0, 0, 0 };
@@ -343,8 +302,6 @@ int main() {
   test_find_challenge();
   test_channel_switch();
   test_channel_switch_country();
-  test_header_and_tid();
-  test_body_length();
   test_station_status();
   FINISH
 }

@@ -461,7 +461,7 @@ namespace {
       if(tooShort) { return true; }
     }
     const uint16_t sequence = static_cast<uint16_t>(wh[22] | (static_cast<uint32_t>(wh[23]) << 8U));
-    uint16_t& last = field<uint16_t>(vif, 0x60 + 2U * Sta::duplicateTid(wh));
+    uint16_t& last = field<uint16_t>(vif, 0x60 + 2U * Input::sequenceRecord(wh));
     if((wh[1] & 8U) != 0U && last == sequence) { return true; }
     last = sequence;
     return false;
@@ -546,9 +546,9 @@ uint32_t net80211_sta_input(uint8_t* vif, void* m, int rssi, int nf) {
     return type;
   }
   vif[0xc0] = static_cast<uint8_t>(nf);
-  const uint32_t header = Sta::headerLength(wh);
+  const uint32_t header = Input::headerLength(wh);
   uint16_t body = 0U;
-  if(!Sta::bodyLength(wh, length, body) || isDuplicate(vif, wh, length)) {
+  if(!Input::bodyLength(wh, length, body) || isDuplicate(vif, wh, length)) {
     ppRecycleRxPkt(m);
     return type;
   }

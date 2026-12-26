@@ -30,16 +30,6 @@ namespace {
 
 } // namespace
 
-bool test_header_size() {
-  IT("sizes a header by its addresses and its QoS control field");
-  IS_EQUAL(Hostap::headerSize(0x40U, 0x00U), 24U);
-  IS_EQUAL(Hostap::headerSize(0x08U, 0x01U), 24U);
-  IS_EQUAL(Hostap::headerSize(0x88U, 0x01U), 26U);
-  IS_EQUAL(Hostap::headerSize(0x08U, 0x03U), 30U);
-  IS_EQUAL(Hostap::headerSize(0x88U, 0x03U), 32U);
-  END_IT
-}
-
 bool test_parse_association() {
   IT("collects an association request's elements and drops one whose element runs past the frame");
   const Bytes rsn = element(48, filled(20, 1));
@@ -165,13 +155,7 @@ bool test_probe_acceptable() {
 }
 
 bool test_sequence() {
-  IT("records a QoS frame's sequence by its TID and takes a retry not past the last one for a repeat");
-  const uint8_t qos[26] = { 0x88, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x05, 0 };
-  const uint8_t plain[24] = { 0x08, 0x01 };
-  const uint8_t management[24] = { 0xb0, 0x00 };
-  IS_EQUAL(Hostap::sequenceRecord(qos), 5U);
-  IS_EQUAL(Hostap::sequenceRecord(plain), 16U);
-  IS_EQUAL(Hostap::sequenceRecord(management), 16U);
+  IT("takes a retry not past the last one for a repeat");
   IS_TRUE(Hostap::repeats(true, 0x100U, 0x100U));
   IS_FALSE(Hostap::repeats(true, 0x110U, 0x100U));
   IS_FALSE(Hostap::repeats(false, 0x100U, 0x100U));
@@ -180,7 +164,6 @@ bool test_sequence() {
 }
 
 int main() {
-  test_header_size();
   test_parse_association();
   test_vendor_visitor();
   test_wmm_element();

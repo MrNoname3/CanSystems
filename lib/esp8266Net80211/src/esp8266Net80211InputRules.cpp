@@ -26,7 +26,8 @@ namespace Esp8266Net80211::InputRules {
     constexpr uint32_t ouiBroadcom = 0x00904c00U;
 
     constexpr uint32_t fixedFields = 12U;         // timestamp, beacon interval, capability
-    constexpr uint32_t headerLength = 24U;
+    constexpr uint32_t shortHeader = 24U;         // three addresses, no QoS control
+    constexpr uint32_t fcsLength = 4U;
     constexpr uint32_t rates11b = 0x00400814U;    // bits 2, 4, 11, 22: 1, 2, 5.5, 11 Mbit/s
     constexpr uint32_t ccmpHeaderLength = 8U;
     constexpr uint8_t categoryBlockAck = 3U;
@@ -174,16 +175,16 @@ namespace Esp8266Net80211::InputRules {
   }  // namespace
 
   uint32_t parseBeacon(const uint8_t* wh, uint32_t bodyLength, const BeaconContext& context, Beacon& out) {
-    const uint8_t* const end = wh + headerLength + bodyLength;
+    const uint8_t* const end = wh + shortHeader + bodyLength;
     out.transmitter = wh + 10;
     if(bodyLength < fixedFields) { return badElementLength; }
     memset(&out, 0, sizeof(out));
-    out.timestamp = wh + headerLength;
+    out.timestamp = wh + shortHeader;
     out.interval = le16(wh + 32);
     out.capability = le16(wh + 34);
     out.channel = context.channel;
     out.receivedOn = context.channel;
-    out.elements = wh + headerLength + fixedFields;
+    out.elements = wh + shortHeader + fixedFields;
     out.elementsLength = static_cast<int32_t>(bodyLength - fixedFields);
     bool ssidSeen = false;
     for(const uint8_t* ie = out.elements; end - ie >= 2; ie += ie[1] + 2) {
@@ -228,10 +229,28 @@ namespace Esp8266Net80211::InputRules {
     return true;
   }
 
+  uint32_t headerLength(const uint8_t* wh) {
+    uint32_t length = ((wh[1] & 3U) == 3U) ? 30U : shortHeader;
+    if((wh[0] & 0x8cU) == 0x88U) { length += 2U; }
+    return length;
+  }
+
+  bool bodyLength(const uint8_t* wh, uint32_t received, uint16_t& length) {
+    const uint32_t overhead = headerLength(wh) + fcsLength;
+    if(received < overhead) { return false; }
+    length = static_cast<uint16_t>(received - overhead);
+    return true;
+  }
+
+  uint32_t sequenceRecord(const uint8_t* wh) {
+    if((wh[0] & 0x8cU) != 0x88U) { return 16U; }
+    return static_cast<uint32_t>(((wh[1] & 3U) == 3U) ? wh[30] : wh[24]) & 0x0fU;
+  }
+
   bool dropAction(const uint8_t* wh, uint32_t length, const uint8_t* bss) {
     const uint32_t cipherHeader = ((wh[1] & 0x40U) != 0U) ? ccmpHeaderLength : 0U;
     if(length < cipherHeader + 2U) { return true; }
-    const uint8_t* const action = wh + headerLength + cipherHeader;
+    const uint8_t* const action = wh + shortHeader + cipherHeader;
     if(action[0] == categoryVendor) { return false; }
     if(bss != nullptr && memcmp(wh + 10, bss, 6) != 0) { return true; }
     if(action[0] == categoryBlockAck) {
@@ -243,7 +262,6 @@ namespace Esp8266Net80211::InputRules {
   }
 
   bool holdsWholeFrame(const uint8_t* wh, uint32_t length, uint32_t headerLength, uint16_t bodyLength) {
-    constexpr uint32_t fcsLength = 4U;
     constexpr uint32_t llcLength = 8U;
     constexpr uint32_t shortest = 14U;
     if(length < headerLength + shortest) { return false; }

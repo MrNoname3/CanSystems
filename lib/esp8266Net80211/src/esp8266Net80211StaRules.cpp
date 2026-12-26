@@ -20,7 +20,6 @@ namespace Esp8266Net80211::StaRules {
     constexpr uint32_t assocFixedEnd = 30U;       // header, capability, status, AID
     constexpr uint32_t wmeMinLength = 24U;
     constexpr uint32_t accessCategories = 4U;
-    constexpr uint32_t fcsLength = 4U;
 
     // The fields ht_updateparams() and the rate setup read: as far as the A-MPDU parameters of the
     // HT capabilities and the basic MCS set of the HT operation, behind 4 more bytes in a vendor
@@ -109,24 +108,6 @@ namespace Esp8266Net80211::StaRules {
     channel = ie[3];
     count = ie[4];
     return true;
-  }
-
-  uint32_t headerLength(const uint8_t* wh) {
-    uint32_t length = ((wh[1] & 3U) == 3U) ? 30U : 24U;
-    if((wh[0] & 0x8cU) == 0x88U) { length += 2U; }
-    return length;
-  }
-
-  bool bodyLength(const uint8_t* wh, uint32_t received, uint16_t& length) {
-    const uint32_t header = headerLength(wh);
-    if(received < header + fcsLength) { return false; }
-    length = static_cast<uint16_t>(received - header - fcsLength);
-    return true;
-  }
-
-  uint32_t duplicateTid(const uint8_t* wh) {
-    if((wh[0] & 0x8cU) != 0x88U) { return 16U; }
-    return static_cast<uint32_t>(((wh[1] & 3U) == 3U) ? wh[30] : wh[24]) & 0x0fU;
   }
 
   void setStatus(uint8_t* status, uint8_t value) {
