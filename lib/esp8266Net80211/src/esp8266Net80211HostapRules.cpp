@@ -101,6 +101,6 @@ namespace Esp8266Net80211::HostapRules {
 
   bool probeAcceptable(const Elements& elements) { return ratesFit(elements) && elements.ssid != nullptr && elements.ssid[1] <= ssidMax; }
 
-  bool repeats(bool retry, uint16_t sequence, uint16_t last) { return retry && static_cast<int>(sequence) - static_cast<int>(last) < 1; }
+  bool repeats(bool retry, uint16_t sequence, uint16_t last) { return retry && sequence == last; }
 
 } // namespace Esp8266Net80211::HostapRules

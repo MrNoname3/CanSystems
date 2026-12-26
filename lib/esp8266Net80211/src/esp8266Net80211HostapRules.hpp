@@ -50,8 +50,8 @@ namespace Esp8266Net80211::HostapRules {
   ///        otherwise none.
   size_t keptElementLength(const uint8_t* security);
 
-  /// @brief Whether a retried frame repeats one already taken: its sequence control is not past
-  ///        the last one recorded, compared as the SDK does, without wrapping.
+  /// @brief Whether a retried frame repeats the one taken last: they carry the same sequence
+  ///        control.
   bool repeats(bool retry, uint16_t sequence, uint16_t last);
 
 } // namespace Esp8266Net80211::HostapRules

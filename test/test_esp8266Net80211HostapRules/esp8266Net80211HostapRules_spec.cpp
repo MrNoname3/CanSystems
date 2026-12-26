@@ -155,11 +155,12 @@ bool test_probe_acceptable() {
 }
 
 bool test_sequence() {
-  IT("takes a retry not past the last one for a repeat");
+  IT("takes a retry for a repeat only with the last sequence control");
   IS_TRUE(Hostap::repeats(true, 0x100U, 0x100U));
   IS_FALSE(Hostap::repeats(true, 0x110U, 0x100U));
   IS_FALSE(Hostap::repeats(false, 0x100U, 0x100U));
-  IS_TRUE(Hostap::repeats(true, 0x000U, 0xfff0U));
+  IS_FALSE(Hostap::repeats(true, 0x000U, 0xfff0U));
+  IS_FALSE(Hostap::repeats(true, 0x0f0U, 0x100U));
   END_IT
 }
 
