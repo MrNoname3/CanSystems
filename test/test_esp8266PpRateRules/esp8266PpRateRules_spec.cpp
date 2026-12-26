@@ -1,0 +1,94 @@
+#include "BDDTest.h"
+#include "esp8266PpRateRules.hpp"
+
+namespace Rate = Esp8266Pp::RateRules;
+
+bool test_since_wraps() {
+  IT("measures time, one tick short once the clock has wrapped");
+  IS_EQUAL(Rate::since(150U, 100U), 50U);
+  IS_EQUAL(Rate::since(20U, 0xfffffff0U), 35U);
+  IS_EQUAL(Rate::since(7U, 7U), 0U);
+  END_IT
+}
+
+bool test_smoothed() {
+  IT("starts the RSSI average at the first sample and folds later ones in by a quarter");
+  IS_EQUAL(static_cast<int>(Rate::smoothed(Rate::noRssi, 40)), 40);
+  IS_EQUAL(static_cast<int>(Rate::smoothed(40, 20)), 35);
+  IS_EQUAL(static_cast<int>(Rate::smoothed(-40, -20)), -35);
+  int8_t average = 10;
+  for(int i = 0; i < 40; i++) { average = Rate::smoothed(average, 60); }
+  IS_TRUE(average > 55 && average <= 60);
+  END_IT
+}
+
+bool test_margin() {
+  IT("gives a rate no margin at its floor, a growing one above, and never more than 32");
+  for(uint32_t rate = 0U; rate < 32U; rate++) {
+    const uint32_t floor = Rate::marginFloor[rate];
+    if(floor == 0xffU) { continue; }
+    IS_EQUAL(Rate::rssiMargin(floor, rate), 0U);
+    IS_EQUAL(Rate::rssiMargin(floor + 2U, rate), 3U);
+    uint32_t last = 0U;
+    for(uint32_t rssi = 0U; rssi < 120U; rssi++) {
+      const uint32_t margin = Rate::rssiMargin(rssi, rate);
+      IS_TRUE(margin >= last && margin <= 32U);
+      last = margin;
+    }
+    IS_EQUAL(last, 32U);
+  }
+  IS_EQUAL(Rate::rssiMargin(0xffU, 11U), 0U);                 // no sample
+  IS_EQUAL(Rate::rssiMargin(20U, 0U), 20U);                   // 1 Mbit/s has no floor
+  IS_EQUAL(Rate::rssiMargin(200U, 40U), 32U);
+  END_IT
+}
+
+bool test_raise() {
+  IT("asks a success average above the threshold's bar to move up, less with a margin");
+  IS_FALSE(Rate::clearsRaise(90U, 0U, 0U));
+  IS_TRUE(Rate::clearsRaise(91U, 0U, 0U));
+  IS_TRUE(Rate::clearsRaise(75U, 0U, 16U));
+  IS_FALSE(Rate::clearsRaise(100U, 0x40U, 0U));
+  IS_TRUE(Rate::clearsRaise(101U, 0x40U, 0U));
+  IS_FALSE(Rate::clearsRaise(110U, 0x65U, 0U));
+  IS_TRUE(Rate::clearsRaise(111U, 0x65U, 0U));
+  IS_FALSE(Rate::clearsRaise(116U, 0x72U, 0U));               // the threshold itself is higher here
+  IS_TRUE(Rate::clearsRaise(117U, 0x72U, 0U));
+  END_IT
+}
+
+bool test_first_average() {
+  IT("starts the average at the threshold's share, or halfway to a better measurement");
+  IS_EQUAL(static_cast<int>(Rate::firstAverage(0x40U, 0U)), 80);
+  IS_EQUAL(static_cast<int>(Rate::firstAverage(0x40U, 128U)), 104);
+  IS_EQUAL(static_cast<int>(Rate::firstAverage(0U, 128U)), 80);
+  IS_EQUAL(static_cast<int>(Rate::firstAverage(0x72U, 128U)), 122);
+  END_IT
+}
+
+bool test_start_index() {
+  IT("starts a weaker peer slower, inside its table");
+  for(uint32_t ht = 0U; ht < 2U; ht++) {
+    uint32_t last = 11U;
+    for(uint32_t margin = 0U; margin < 60U; margin++) {
+      const uint32_t index = Rate::startIndex(margin, ht);
+      IS_TRUE(index <= last && index <= (ht != 0U ? 7U : 10U));
+      last = index;
+    }
+    IS_EQUAL(last, 0U);
+  }
+  IS_EQUAL(Rate::startIndex(11U, 0U), 10U);
+  IS_EQUAL(Rate::startIndex(11U, 1U), 7U);
+  END_IT
+}
+
+int main() {
+  SUITE("RateRules");
+  test_since_wraps();
+  test_smoothed();
+  test_margin();
+  test_raise();
+  test_first_average();
+  test_start_index();
+  FINISH
+}
