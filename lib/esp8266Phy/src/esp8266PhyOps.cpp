@@ -10,17 +10,6 @@
 
 #include "esp8266PhyApi.hpp"
 
-struct PhyOperations {
-  void (*initRf)(int8_t channel, uint32_t argument);
-  int (*changeChannel)(uint32_t frequency, int calibrate, int unused);
-  void (*selectChannel)(int8_t channel);
-  int (*deleteChannel)();
-  void (*enableAgc)();
-  void (*disableAgc)();
-  void (*initBaseband)(uint32_t argument);
-  void (*setSense)();
-};
-
 namespace {
 
   const PhyOperations* operations;
@@ -33,7 +22,7 @@ extern "C" {
 
 void phy_init(int8_t channel, uint32_t argument) {
   operations->initRf(channel, argument);
-  operations->initBaseband(argument);
+  (void)operations->initBaseband();
 }
 
 // Takes the table and brings the RF and the baseband up on channel 1.
@@ -54,9 +43,9 @@ uint32_t phy_get_mactime() { return *reinterpret_cast<volatile uint32_t*>(macTim
 
 void rf_init(int8_t channel, uint32_t argument) { operations->initRf(channel, argument); }
 
-void bb_init(uint32_t argument) { operations->initBaseband(argument); }
+void bb_init(uint32_t /*argument*/) { (void)operations->initBaseband(); }
 
-void phy_initialize_bb(uint32_t argument) { operations->initBaseband(argument); }
+void phy_initialize_bb(uint32_t /*argument*/) { (void)operations->initBaseband(); }
 
 void RFChannelSel(int8_t channel) { operations->selectChannel(channel); }
 

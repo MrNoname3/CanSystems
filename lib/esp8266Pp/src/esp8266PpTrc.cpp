@@ -17,6 +17,7 @@
 #include "esp8266MainApi.hpp"
 #include "esp8266Net80211Api.hpp"
 #include "esp8266PpApi.hpp"
+#include "esp8266PpRateRules.hpp"
 #include "esp8266PpTypes.hpp"
 
 extern "C" {
@@ -32,11 +33,12 @@ uint32_t trc_NeedRTS(const EsfBuf* buffer);
 
 namespace {
 
+  namespace Rate = Esp8266Pp::RateRules;
+
   constexpr size_t peers = 9U;
   constexpr size_t modes = 5U;
   constexpr size_t interfaces = 2U;
   constexpr uint32_t nodeLength = 6U;
-  constexpr int8_t noRssi = 127;
   constexpr uint32_t phyCck = 0U;
   constexpr uint32_t phyOfdm = 1U;
   constexpr uint32_t initialProbeInterval = 500000U;
@@ -122,11 +124,6 @@ namespace {
     {{{5U, 2U}, {0U, 2U}, {0U, 2U}, {0U, 5U}}, 11U, 0x39U, 0U, 0U},
     {{{0U, 2U}, {0U, 2U}, {0U, 2U}, {0U, 5U}}, 11U, 0x00U, 0U, 0U},
   };
-  // The RSSI a rate needs before its margin counts; 0xff for the rates without one.
-  const uint8_t marginFloor[32] = {
-    0xffU, 10U, 11U, 14U, 0xffU, 10U, 11U, 14U, 26U, 16U, 11U, 8U, 29U, 21U, 13U, 9U,
-    8U, 11U, 13U, 16U, 21U, 26U, 29U, 33U, 8U, 11U, 13U, 16U, 21U, 26U, 29U, 33U,
-  };
   // clang-format on
 
   constexpr size_t ofdmFallback = 7U;
@@ -141,18 +138,8 @@ namespace {
 
   inline __attribute__((always_inline)) uint32_t triesOf(const TxControl* control) { return (control->info >> 4U) & 0xfU; }
 
-  inline __attribute__((always_inline)) uint32_t since(uint32_t now, uint32_t then) { return now < then ? now - then - 1U : now - then; }
-
   inline __attribute__((always_inline)) const Limit& limitOf(const Trc* trc) {
     return rateLimits[phytype2mode(trc->phyType & 0xffU, trc->ht)][trc->interface];
-  }
-
-  // The average of an RSSI sample with the previous one, folded a quarter into the running
-  // average; the first sample of either starts it.
-  inline __attribute__((always_inline)) int8_t smoothed(int8_t average, int8_t sample) {
-    if(average == noRssi) { return sample; }
-    const int32_t sum = (static_cast<int32_t>(sample) + (3 * static_cast<int32_t>(average))) * 4;
-    return static_cast<int8_t>(sum / 16);
   }
 
   uint8_t IRAM_ATTR rc11GRate2SchedIdx(uint32_t rate) {
@@ -201,28 +188,8 @@ namespace {
     if(trc->retryRun > retryRunLimit) { rcLowerSched(trc, 1U); }
   }
 
-  // Half the RSSI above the rate's floor, scaled by three, at most 32.
-  uint32_t IRAM_ATTR rssi_margin(uint32_t rssi, uint32_t rate) {
-    uint32_t margin = rssi;
-    if(rate < 32U && marginFloor[rate] != 0xffU) {
-      const uint32_t floor = marginFloor[rate];
-      margin = (rssi <= floor || rssi == 0xffU) ? 0U : (((rssi - floor) >> 1U) * 3U) & 0xffU;
-    }
-    return margin > 32U ? 32U : margin;
-  }
-
   inline __attribute__((always_inline)) uint32_t marginOf(const Trc* trc) {
-    return (rssi_margin(static_cast<uint8_t>(trc->txRssiAvg), trc->current->steps[0].rate) >> 1U) & 0xffU;
-  }
-
-  // Whether the averaged success clears what the current schedule needs to move up.
-  bool IRAM_ATTR canRaise(const Trc* trc) {
-    const uint32_t average = trc->successAvg;
-    const uint32_t margin = marginOf(trc);
-    const uint32_t threshold = trc->current->threshold;
-    if(threshold == 0U) { return 90U - margin < average; }
-    if(threshold <= 64U) { return 100U - margin < average; }
-    return 110U - margin < average && threshold - margin + 2U < average;
+    return (Rate::rssiMargin(static_cast<uint8_t>(trc->txRssiAvg), trc->current->steps[0].rate) >> 1U) & 0xffU;
   }
 
   void IRAM_ATTR raise(Trc* trc) {
@@ -247,15 +214,15 @@ namespace {
   // A step up once the probe interval passed, else, while probing or every fourth update, a step
   // down when the success average falls short of the schedule's threshold.
   inline __attribute__((always_inline)) void step(Trc* trc, uint32_t now) {
-    const uint32_t sinceRaise = since(now, trc->raisedAt);
+    const uint32_t sinceRaise = Rate::since(now, trc->raisedAt);
     RateSched* const current = trc->current;
-    if(canRaise(trc) && trc->probeInterval < sinceRaise) {
+    if(Rate::clearsRaise(trc->successAvg, current->threshold, marginOf(trc)) && trc->probeInterval < sinceRaise) {
       raise(trc);
     } else if((current->probing & 1U) != 0U || (updates & 3U) == 0U) {
       const int32_t needed = static_cast<int32_t>(current->threshold) - static_cast<int32_t>(marginOf(trc));
       if(static_cast<int32_t>(trc->successAvg) < needed) {
         if((current->probing & 1U) != 0U && trc->probeInterval <= longestProbeInterval) { trc->probeInterval <<= 1U; }
-        if(since(now, trc->loweredAt) > lowerHoldoff) { rcLowerSched(trc, 1U); }
+        if(Rate::since(now, trc->loweredAt) > lowerHoldoff) { rcLowerSched(trc, 1U); }
       } else if((current->probing & 1U) != 0U) {
         current->probing &= 0xfeU;
         trc->probeInterval = initialProbeInterval;
@@ -267,15 +234,14 @@ namespace {
   // down or none, and the schedule kept inside the interface's limits.
   void IRAM_ATTR rcUpdateRate(Trc* trc) {
     const uint32_t now = macClock();
-    const uint32_t elapsed = since(now, trc->updatedAt);
+    const uint32_t elapsed = Rate::since(now, trc->updatedAt);
     if(trc->attempts == 0U || (trc->done < updateFrames && elapsed < updatePeriod)) { return; }
     trc->updatedAt = now;
     ++updates;
     const uint32_t success = static_cast<uint8_t>((trc->frames << 7U) / trc->attempts);
     trc->success = static_cast<uint8_t>(success);
     if(trc->successAvg == 0U) {
-      const uint32_t start = ((trc->current->threshold * 3U + 128U) >> 2U) & 0xffU;
-      trc->successAvg = static_cast<uint8_t>(start < success ? (success + start) >> 1U : start);
+      trc->successAvg = Rate::firstAverage(trc->current->threshold, success);
     } else {
       trc->successAvg = static_cast<uint8_t>((success + trc->successAvg) >> 1U);
       step(trc, now);
@@ -288,23 +254,6 @@ namespace {
 
   void indexTable(RateSched* table, size_t count) {
     for(size_t i = 0U; i < count; ++i) { table[i].index = static_cast<uint8_t>(i); }
-  }
-
-  // The place a new peer starts at: further down the table the weaker its margin.
-  uint32_t startIndex(uint32_t margin, uint32_t ht) {
-    const int32_t signedMargin = static_cast<int32_t>(margin);
-    uint32_t index = 0U;
-    if(signedMargin < 12) {
-      index = 10U;
-    } else if(signedMargin <= 16) {
-      index = 5U;
-    } else if(signedMargin <= 21) {
-      index = 3U;
-    } else if(signedMargin < 30) {
-      index = 2U;
-    }
-    if(ht != 0U && index >= 8U) { index = 7U; }
-    return index;
   }
 
 }  // namespace
@@ -342,7 +291,7 @@ void rcUpdatePhyMode(Trc* trc, uint32_t margin, uint32_t ht) {
     trc->rateToIndex = rc11GRate2SchedIdx;
     trc->slowestIndex = ht != 0U ? 7U : 10U;
     trc->table = ht != 0U ? ofdmHtScheds : ofdmScheds;
-    trc->current = &trc->table[clamp(startIndex(margin, ht), rateLimits[phytype2mode(trc->phyType, ht)][trc->interface])];  // NOLINT(clang-analyzer-security.ArrayBound): rc_set_rate_limit_id keeps a limit inside its table
+    trc->current = &trc->table[clamp(Rate::startIndex(margin, ht), rateLimits[phytype2mode(trc->phyType, ht)][trc->interface])];  // NOLINT(clang-analyzer-security.ArrayBound): rc_set_rate_limit_id keeps a limit inside its table
     fallback = ht != 0U ? &ofdmHtScheds[ofdmFallback] : &ofdmScheds[ofdmFallback];
   } else {
     uint32_t index = cckLowest;
@@ -364,10 +313,10 @@ void rcUpdatePhyMode(Trc* trc, uint32_t margin, uint32_t ht) {
   trc->ht = static_cast<uint8_t>(ht);
   trc->fallback = fallback;
   rcClearCurSched(trc);
-  trc->txRssi = noRssi;
-  trc->txRssiAvg = noRssi;
-  trc->rxRssi = noRssi;
-  trc->rxRssiAvg = noRssi;
+  trc->txRssi = Rate::noRssi;
+  trc->txRssiAvg = Rate::noRssi;
+  trc->rxRssi = Rate::noRssi;
+  trc->rxRssiAvg = Rate::noRssi;
 }
 
 void rcAttach() {
@@ -462,11 +411,11 @@ void IRAM_ATTR rcUpdateTxDone(Trc* trc, TxControl* control) {
   trc->done += 1U;
   if(control->status == statusAcked) {
     const int8_t sample = static_cast<int8_t>(control->ackRssi);
-    if((trc->flags & flagNoTx) == 0U && sample != noRssi) {
+    if((trc->flags & flagNoTx) == 0U && sample != Rate::noRssi) {
       const int8_t previous = trc->txRssi;
       trc->txRssi = sample;
-      const int8_t paired = previous == noRssi ? 0 : static_cast<int8_t>((static_cast<int32_t>(sample) + previous) >> 1);  // NOLINT(bugprone-signed-bitwise): the SDK's arithmetic shift, rounding down
-      trc->txRssiAvg = smoothed(trc->txRssiAvg, paired);
+      const int8_t paired = previous == Rate::noRssi ? 0 : static_cast<int8_t>((static_cast<int32_t>(sample) + previous) >> 1);  // NOLINT(bugprone-signed-bitwise): the SDK's arithmetic shift, rounding down
+      trc->txRssiAvg = Rate::smoothed(trc->txRssiAvg, paired);
     }
     rcTxUpdatePer(trc, triesOf(control));
   } else if(control->status == statusFailed || control->status == statusDropped) {
@@ -481,11 +430,11 @@ void IRAM_ATTR rcUpdateRxDone(Trc* trc, const uint8_t* rssi) {
   trc->rxRssi = sample;
   int8_t paired = 0;
   int8_t first = sample;
-  if(previous != noRssi) {
+  if(previous != Rate::noRssi) {
     paired = static_cast<int8_t>((static_cast<int32_t>(sample) + previous) >> 1);  // NOLINT(bugprone-signed-bitwise): the SDK's arithmetic shift, rounding down
     first = paired;
   }
-  trc->rxRssiAvg = trc->rxRssiAvg == noRssi ? first : smoothed(trc->rxRssiAvg, paired);
+  trc->rxRssiAvg = trc->rxRssiAvg == Rate::noRssi ? first : Rate::smoothed(trc->rxRssiAvg, paired);
 }
 
 void IRAM_ATTR rcUpdateDataRxDone() {}
