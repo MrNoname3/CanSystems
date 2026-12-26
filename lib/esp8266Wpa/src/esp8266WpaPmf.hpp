@@ -51,7 +51,8 @@ namespace Esp8266Wpa {
     [[nodiscard]] bool isActive() const { return active; }
 
     /// @brief Checks a received management frame (header and body, no FCS) and decrypts it
-    /// in place when it is protected. `length` is updated.
+    /// in place when it is protected. `length` is updated. Before begin() a protected robust
+    /// frame is dropped and every other one passes.
     Rx receive(uint8_t* frame, size_t& length, uint32_t nowMs);
 
     /// @brief Whether a management frame must be protected when sent.

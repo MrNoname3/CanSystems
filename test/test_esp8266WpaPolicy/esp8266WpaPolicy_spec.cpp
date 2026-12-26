@@ -564,14 +564,31 @@ bool test_pmf_rekey_keeps_igtk() {
   END_IT
 }
 
-bool test_pmf_inactive_passes_everything() {
-  IT("passes every frame while protection is off");
+bool test_pmf_inactive_passes_unprotected() {
+  IT("passes an unprotected frame while protection is off");
   freshPmf();
   Pmf pmf(pmfCallbacks());
   Bytes deauth = header(0xc0U, staMac);
   deauth.insert(deauth.end(), { 7U, 0U });
   size_t length = deauth.size();
   IS_TRUE(pmf.receive(deauth.data(), length, 0U) == Pmf::Rx::Pass);
+  END_IT
+}
+
+bool test_pmf_inactive_drops_protected() {
+  IT("without a key drops a protected deauthentication or action, which an earlier association's key made");
+  freshPmf();
+  Pmf pmf(pmfCallbacks());
+  for(const uint8_t subtype : { uint8_t{ 0xc0U }, uint8_t{ 0xa0U }, uint8_t{ 0xd0U } }) {
+    Bytes plain = header(subtype, staMac);
+    plain.insert(plain.end(), { 2U, 0U, 0U, 0U });
+    Bytes sealed = fromAp(plain, 5U);
+    size_t length = sealed.size();
+    IS_TRUE(pmf.receive(sealed.data(), length, 0U) == Pmf::Rx::Drop);
+    IS_EQUAL(length, sealed.size());
+    length = plain.size();
+    IS_TRUE(pmf.receive(plain.data(), length, 0U) == Pmf::Rx::Pass);
+  }
   END_IT
 }
 
@@ -604,6 +621,7 @@ int main() {
   test_pmf_protect_roundtrip();
   test_pmf_protect_with_shared_pn();
   test_pmf_rekey_keeps_igtk();
-  test_pmf_inactive_passes_everything();
+  test_pmf_inactive_passes_unprotected();
+  test_pmf_inactive_drops_protected();
   FINISH
 }
