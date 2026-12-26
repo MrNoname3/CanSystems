@@ -8,6 +8,8 @@
 /// @brief The access point side of the SAE authentication exchange (IEEE 802.11-2020 12.4.8)
 /// for group 19 with hash-to-element only. A peer's commit is answered with the own commit and
 /// confirm; its confirm, once verified, leaves the PMK in a cache that outlives the exchange.
+/// The accepted exchange stays for `acceptedHoldMs`, to answer a peer that repeats its confirm
+/// because the own one was lost (12.4.8, the Accepted state); it does not count as open.
 /// Each commit costs two scalar multiplications, so the responder bounds them: a peer must echo
 /// an anti-clogging token (12.4.6) while another exchange is open, and no more than
 /// `maxCommitsPerSecond` commits are computed per second; the rest are dropped and retransmitted
@@ -26,6 +28,8 @@ namespace Esp8266Wpa {
     static constexpr uint8_t maxCommitsPerSecond = 2U;
     static constexpr uint32_t retransmitMs = 1000U; ///< dot11RSNASAERetransPeriod
     static constexpr uint8_t maxSync = 5U;          ///< dot11RSNASAESync
+    static constexpr uint32_t acceptedHoldMs = maxSync * retransmitMs;
+    static constexpr uint16_t acceptedSendConfirm = 0xffffU;   ///< the counter of a confirm from the accepted state
     static constexpr size_t tokenLength = 32U;
     static constexpr size_t maxBodyLength = 8U + Sae::scalarLength + Sae::elementLength;
     static constexpr size_t maxRejectedGroupsLength = 64U;   ///< of a commit's Rejected Groups list
@@ -67,8 +71,8 @@ namespace Esp8266Wpa {
     /// confirm go out, and a commit that fails a check is dropped. @return true while a step remains.
     bool work(uint32_t nowMs);
 
-    /// @brief Retransmits the confirms that are due and gives up on exchanges past `maxSync`.
-    /// @return true while an exchange is open.
+    /// @brief Retransmits the confirms that are due, gives up on exchanges past `maxSync` and
+    /// wipes accepted ones past `acceptedHoldMs`. @return true while there is one of either.
     bool tick(uint32_t nowMs);
 
     /// @brief The PMK and PMKID of a peer whose exchange was accepted, or false.
@@ -77,6 +81,7 @@ namespace Esp8266Wpa {
     /// @brief Forgets a peer's exchange and PMK.
     void forget(const uint8_t peer[addressLength]);
 
+    /// @brief The exchanges not accepted yet.
     [[nodiscard]] size_t openExchanges() const;
 
     SaeResponder(const SaeResponder&) = delete;
@@ -91,6 +96,7 @@ namespace Esp8266Wpa {
       Partial,                                      ///< the first half of the peer's commit
       Key,                                          ///< the second half, into the keys
       Done,                                         ///< answered
+      Accepted,                                     ///< its PMK is in the cache
     };
 
     struct Exchange {
@@ -104,6 +110,7 @@ namespace Esp8266Wpa {
       Step step = Step::Pwe;
       Sae::Exchange sae;
       uint16_t sendConfirm = 0U;
+      uint16_t peerSendConfirm = 0U;              ///< the counter of the last confirm that verified
       uint8_t sync = 0U;
       uint32_t lastSentMs = 0U;
     };
@@ -120,13 +127,15 @@ namespace Esp8266Wpa {
     Outcome repeatCommit(Exchange*& exchange, uint32_t nowMs);
     bool advance(Exchange& exchange, uint32_t nowMs);
     [[nodiscard]] bool tokenValid(const uint8_t peer[addressLength], const uint8_t* elements, const uint8_t* last) const;
-    Outcome handleConfirm(const uint8_t peer[addressLength], uint16_t status, const uint8_t* data, size_t length);
+    Outcome handleConfirm(const uint8_t peer[addressLength], uint16_t status, const uint8_t* data, size_t length, uint32_t nowMs);
+    Outcome repeatConfirm(Exchange& exchange, uint16_t peerSendConfirm, uint32_t nowMs);
     bool sendCommitAndConfirm(Exchange& exchange, uint32_t nowMs);
     bool sendConfirm(Exchange& exchange, uint32_t nowMs);
     bool sendStatus(const uint8_t peer[addressLength], uint16_t status, const uint8_t* token);
     void makeToken(const uint8_t peer[addressLength], uint8_t token[tokenLength]) const;
     [[nodiscard]] bool rateAllows(uint32_t nowMs) const;
     Exchange** findExchange(const uint8_t peer[addressLength]);
+    Exchange** vacate();
     void drop(Exchange*& exchange);
     void accept(const Exchange& exchange);
 

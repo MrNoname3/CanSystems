@@ -405,6 +405,84 @@ bool test_confirm_without_exchange() {
   END_IT
 }
 
+bool test_lost_confirm() {
+  IT("answers a station that repeats its confirm after acceptance, as the access point's own one was lost");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  IS_TRUE(startStation(station, stationA, password));
+  IS_TRUE(deliver(ap, stationA, fromStation[0].data(), fromStation[0].size(), 0U) == SaeResponder::Outcome::Sent);
+  fromStation.clear();
+  (void)station.receive(fromAp[0].body.data(), fromAp[0].body.size());   // the confirm after it is lost
+  const Bytes first = fromStation[0];
+  IS_TRUE(deliver(ap, stationA, first.data(), first.size(), 0U) == SaeResponder::Outcome::Accepted);
+  IS_EQUAL(ap.openExchanges(), 0U);
+  IS_FALSE(station.isAccepted());
+  fromStation.clear();
+  IS_TRUE(station.timeout() == SaeAuth::Outcome::Sent);
+  const Bytes again = fromStation[0];
+  Bytes forged = again;
+  forged[20] ^= 0x01U;
+  fromAp.clear();
+  IS_TRUE(deliver(ap, stationA, first.data(), first.size(), 1000U) == SaeResponder::Outcome::Ignored);      // a replay
+  IS_TRUE(deliver(ap, stationA, forged.data(), forged.size(), 1000U) == SaeResponder::Outcome::Ignored);
+  IS_EQUAL(fromAp.size(), 0U);
+  IS_TRUE(deliver(ap, stationA, again.data(), again.size(), 1000U) == SaeResponder::Outcome::Sent);
+  IS_EQUAL(fromAp.size(), 1U);
+  IS_EQUAL(le16(fromAp[0].body, 2), 2U);           // a confirm
+  IS_EQUAL(le16(fromAp[0].body, 6), 0xffffU);
+  IS_TRUE(station.receive(fromAp[0].body.data(), fromAp[0].body.size()) == SaeAuth::Outcome::Accepted);
+  const uint8_t* pmk = nullptr;
+  const uint8_t* pmkid = nullptr;
+  IS_TRUE(ap.pmkFor(stationA, &pmk, &pmkid));
+  IS_EQUAL(memcmp(pmk, station.pmk(), Sae::keyLength), 0);
+  END_IT
+}
+
+bool test_accepted_exchange_ends() {
+  IT("answers after acceptance up to the sync limit, and forgets the exchange five seconds after the last answer");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  for(const bool late : { false, true }) {
+    const uint32_t start = late ? 20000U : 0U;
+    IS_TRUE(startStation(station, stationA, password));
+    fromAp.clear();
+    IS_TRUE(deliver(ap, stationA, fromStation[0].data(), fromStation[0].size(), start) == SaeResponder::Outcome::Sent);
+    fromStation.clear();
+    (void)station.receive(fromAp[0].body.data(), fromAp[0].body.size());
+    IS_TRUE(deliver(ap, stationA, fromStation[0].data(), fromStation[0].size(), start) == SaeResponder::Outcome::Accepted);
+    fromAp.clear();
+    if(late) {
+      IS_TRUE(ap.tick(start + 4999U));              // kept, and nothing sent unasked
+      IS_FALSE(ap.tick(start + 5000U));
+      IS_EQUAL(fromAp.size(), 0U);
+    }
+    size_t answered = 0U;
+    for(size_t i = 0U; i < SaeResponder::maxSync; i++) {
+      fromStation.clear();
+      IS_TRUE(station.timeout() == SaeAuth::Outcome::Sent);
+      if(deliver(ap, stationA, fromStation[0].data(), fromStation[0].size(), start + 6000U) == SaeResponder::Outcome::Sent) { answered++; }
+    }
+    IS_EQUAL(answered, late ? 0U : static_cast<size_t>(SaeResponder::maxSync));
+  }
+  END_IT
+}
+
+bool test_accepted_exchange_makes_room() {
+  IT("asks for no token on account of an accepted exchange, and gives its place to a new station");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  IS_TRUE(exchange(ap, station, stationA, password, 0U) == SaeResponder::Outcome::Accepted);
+  IS_TRUE(exchange(ap, station, stationB, password, 1000U) == SaeResponder::Outcome::Accepted);
+  IS_TRUE(exchange(ap, station, stationC, password, 2000U) == SaeResponder::Outcome::Accepted);
+  const uint8_t* pmk = nullptr;
+  const uint8_t* pmkid = nullptr;
+  IS_TRUE(ap.pmkFor(stationA, &pmk, &pmkid));
+  END_IT
+}
+
 int main() {
   SUITE("SaeResponder");
   test_exchange_accepted();
@@ -418,6 +496,9 @@ int main() {
   test_rejected_groups_kept();
   test_retransmissions();
   test_repeated_commit_limit();
+  test_lost_confirm();
+  test_accepted_exchange_ends();
+  test_accepted_exchange_makes_room();
   test_restarted_station();
   test_accepted_pmk_survives_new_commit();
   test_confirm_without_exchange();
