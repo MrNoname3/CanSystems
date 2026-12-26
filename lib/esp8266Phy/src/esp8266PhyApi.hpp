@@ -6,7 +6,17 @@
 #include <stddef.h>
 #include <stdint.h>
 
-struct PhyOperations;
+// The chip driver's operations, which esp8266PhyOps.cpp calls through.
+struct PhyOperations {
+  void (*initRf)(int channel, uint32_t argument);
+  int (*changeChannel)(uint32_t frequency, int calibrate, int unused);
+  void (*selectChannel)(int channel);
+  int (*deleteChannel)();
+  void (*enableAgc)();
+  void (*disableAgc)();
+  int (*initBaseband)();
+  void (*setSense)();
+};
 
 extern "C" {
 

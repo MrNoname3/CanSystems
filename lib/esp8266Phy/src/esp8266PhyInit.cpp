@@ -13,17 +13,6 @@
 
 using namespace Esp8266Phy;
 
-struct PhyOperations {
-  void (*initRf)(int channel, uint32_t argument);  // cppcheck-suppress unusedStructMember
-  int (*changeChannel)(uint32_t frequency, int calibrate, int unused);  // cppcheck-suppress unusedStructMember
-  void (*selectChannel)(int channel);  // cppcheck-suppress unusedStructMember
-  int (*deleteChannel)();  // cppcheck-suppress unusedStructMember
-  void (*enableAgc)();  // cppcheck-suppress unusedStructMember
-  void (*disableAgc)();  // cppcheck-suppress unusedStructMember
-  int (*initBaseband)();  // cppcheck-suppress unusedStructMember
-  void (*setSense)();  // cppcheck-suppress unusedStructMember
-};
-
 extern "C" {
 void** phy_get_romfuncs();
 void ets_update_cpu_frequency(uint32_t megahertz);
@@ -568,18 +557,20 @@ int chip_v6_initialize_bb() {
 int register_chipv6_phy(uint8_t* initData) {
   const PhyCalibration& state = chip6_sleep_params;
   const PhySettings& settings = chip6_phy_init_ctrl;
+  const bool first = !registered;
+  if(initData == nullptr && first) { return 1; }  // only a PHY that is up already does without
   fix_cache_bug();
   replaceRomFunctions();
   const uint8_t channel = state.channel;
-  if(!registered) {
+  if(first) {
     takeSettings(initData);
     setMostPower(settings.targetPower[0]);
   }
   configureCrystal();
   configureAntenna();
-  if(!registered) { configurePins(); }
+  if(first) { configurePins(); }
   setContinuousTransmit(false);
-  if(!registered && (settings.frequencyCorrection & 0xcU) != 0U) { phy_freq_offset = static_cast<int16_t>(settings.frequencyOffset * 8); }
+  if(first && (settings.frequencyCorrection & 0xcU) != 0U) { phy_freq_offset = static_cast<int16_t>(settings.frequencyOffset * 8); }
 
   const Start start = startMode(&initData[initDataTail]);
   const bool restored = restoreCalibration(start);
@@ -593,7 +584,7 @@ int register_chipv6_phy(uint8_t* initData) {
     register_phy_ops(&operations);
   }
   if(rx_table_renew_en != 0U) { (void)phy_check_data_table(phy_rx_gain_dc_table, gainTableWords, 0); }
-  if(!registered) {
+  if(first) {
     if(!start.rfOff) { storeCalibration(start); }
   } else if((state.flags & PhyCalibration::waking) == 0U) {
     chip_v6_set_chan(channel);
