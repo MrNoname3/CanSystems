@@ -100,6 +100,17 @@ namespace Esp8266Net80211::InputRules {
   ///        rates, and every rate one of 1, 2, 5.5 and 11 Mbit/s. No rates element does not.
   bool only11bRates(const uint8_t* rates, const uint8_t* xrates);
 
+  /// @brief The length of a received frame's 802.11 header: four addresses and QoS counted.
+  uint32_t headerLengthOf(const uint8_t* wh);
+
+  /// @brief The body length of a received data or management frame of received bytes, FCS included.
+  /// @return false when the frame is shorter than its header and FCS.
+  bool bodyLengthOf(const uint8_t* wh, uint32_t received, uint16_t& length);
+
+  /// @brief Which of a sender's 17 sequence records a data or management frame updates: its QoS
+  /// TID, or 16 for any other frame.
+  uint32_t sequenceRecord(const uint8_t* wh);
+
   /// @brief Whether an action frame is to be dropped: from another than bss (if there is one), or
   /// too short for its category and action, or for a block-ack or HT action's fixed fields.
   /// @param wh the 802.11 header, the body after it (and after a CCMP header if protected)

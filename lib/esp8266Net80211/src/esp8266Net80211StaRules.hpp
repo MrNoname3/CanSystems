@@ -50,16 +50,6 @@ namespace Esp8266Net80211::StaRules {
   ///         channel outside 1..14 or outside first..last, the channels the country allows.
   bool parseChannelSwitch(const uint8_t* ie, uint8_t first, uint8_t last, uint8_t& channel, uint8_t& count);
 
-  /// @brief The length of a received frame's 802.11 header: four addresses and QoS counted.
-  uint32_t headerLength(const uint8_t* wh);
-
-  /// @brief The body length of a received frame of received bytes, FCS included.
-  /// @return false when the frame is shorter than its header and FCS.
-  bool bodyLength(const uint8_t* wh, uint32_t received, uint16_t& length);
-
-  /// @brief The TID duplicate detection keys a frame on: its QoS TID, or 16 for any other frame.
-  uint32_t duplicateTid(const uint8_t* wh);
-
   /// @brief The SDK's station status, three bytes: the last value set, a run count, and the status
   /// reported (1 while none has settled). A value settles on the third count of its run, 2 (a
   /// wrong password) on the first; another value restarts the run, uncounted unless the one before

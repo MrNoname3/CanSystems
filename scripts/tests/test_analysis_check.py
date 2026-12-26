@@ -4,6 +4,8 @@ which files count as covered, and which diagnostics fail the gate."""
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/ for `import analysis_check`
 import analysis_check
 from analysis_check import Entry
@@ -116,6 +118,21 @@ def test_the_cppcheck_pin_is_read_from_platformio_ini(tmp_path: Path) -> None:
     ini.write_text("[env]\nplatform_packages =\n  platformio/tool-cppcheck@1.21100.230717\n")
     assert analysis_check.pinned_cppcheck(ini) == "1.21100.230717"
     assert analysis_check.pinned_cppcheck() is not None
+
+
+def test_cppcheck_finds_what_only_shows_across_files(tmp_path: Path, monkeypatch: object) -> None:
+    if not analysis_check.cppcheck_binary().exists():
+        pytest.skip("cppcheck is not installed")
+    monkeypatch.setattr(analysis_check, "PROJECT_DIR", tmp_path)   # type: ignore[attr-defined]
+    sources = {"src/a.cpp": "struct Twice { int a; void set() { a = 1; } };\n",
+               "src/b.cpp": "struct Twice { char* b; void set() { b = nullptr; } };\n"}
+    entries: list[Entry] = []
+    for name, text in sources.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+        entries.append(Entry(str(tmp_path / name), str(tmp_path), ("g++", "-c", str(tmp_path / name))))
+    status, report = analysis_check.run_cppcheck("across", entries)
+    assert status == 1 and "ctuOneDefinitionRuleViolation" in report
 
 
 def test_an_installed_package_reports_its_version(tmp_path: Path) -> None:

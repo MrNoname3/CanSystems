@@ -47,7 +47,7 @@ extern "C" {
 //    node, + 0xc0 the noise floor of the last frame, + 0xcc -> its hostapd block (+ 4 -> the
 //    configuration, + 0x18 -> the authenticator), + 0xd0 bit 24 "started";
 //  - a soft AP station: + 8 bit 5 "authenticated", bit 17, + 0x9e + 2 * record the last sequence
-//    control received (HostapRules::sequenceRecord()), + 0xc0 its power-save queue (+ 0 the
+//    control received (InputRules::sequenceRecord()), + 0xc0 its power-save queue (+ 0 the
 //    count, + 0xc the head, + 0x10 the tail, + 0x14 the total), + 0xea set from authentication to
 //    the first frame after it, + 0xf0 its timer, + 0x104 the FRC2 count it was last heard at;
 //  - g_ic + 0x158 -> the mesh settings, + 0x178 the Espressif element callback, + 0x17c the scan
@@ -599,10 +599,8 @@ namespace {
   // A data frame from a station: decrypted, made an Ethernet frame, passed to the authenticator,
   // relayed to another station or handed to lwIP. @return whether m was handed on.
   bool receiveData(uint8_t* vif, void*& m, uint8_t* node, uint8_t* wh, uint16_t length) {
-    const uint32_t header = Hostap::headerSize(wh[0], wh[1]);
-    headerLengthOf(m) = static_cast<uint16_t>(header);
-    bodyLengthOf(m) = static_cast<uint16_t>(length - header - 4U);
-    if(header > length || (wh[1] & 3U) != 1U) { return false; }
+    if((wh[1] & 3U) != 1U) { return false; }
+    const uint32_t header = headerLengthOf(m);
     if(field<uint16_t>(node, 0x1a) == 0U) {
       (void)ieee80211_send_mgmt(vif, subtypeDisassoc, reasonNotAssociated);
       return false;
@@ -805,23 +803,20 @@ namespace {
       check = false;
     }
     const uint16_t sequence = le16(wh + 22);
-    uint16_t& last = field<uint16_t>(node, 0x9e + 2U * Hostap::sequenceRecord(wh));
+    uint16_t& last = field<uint16_t>(node, 0x9e + 2U * Input::sequenceRecord(wh));
     if(check && Hostap::repeats((wh[1] & 8U) != 0U, sequence, last)) { return false; }
     last = sequence;
     return true;
   }
 
-  // A management frame's header and body lengths; a protected one is only an authentication
-  // frame, decrypted here. @return false for a frame to drop.
-  bool managementHeader(uint8_t* vif, void* m, uint16_t length) {
+  // Whether a management frame is taken; a protected one is only an authentication frame,
+  // decrypted here.
+  bool acceptManagement(uint8_t* vif, void* m) {
     const uint8_t* const wh = frameOf(m);
-    const uint32_t header = Hostap::headerSize(wh[0], wh[1]);
-    headerLengthOf(m) = static_cast<uint16_t>(header);
-    bodyLengthOf(m) = static_cast<uint16_t>(length - header - 4U);
-    if((wh[1] & 3U) != 0U || length < 24U || (wh[10] & 1U) != 0U) { return false; }
+    if((wh[1] & 3U) != 0U || (wh[10] & 1U) != 0U) { return false; }
     const uint8_t subtype = wh[0] & 0xf0U;
     if((wh[1] & 0x40U) == 0U || subtype == subtypeAction) { return true; }
-    if(subtype != subtypeAuth || (field<uint32_t>(vif, 0x50) & privacy) == 0U || ieee80211_crypto_decap(vif, m, header) == nullptr) { return false; }
+    if(subtype != subtypeAuth || (field<uint32_t>(vif, 0x50) & privacy) == 0U || ieee80211_crypto_decap(vif, m, headerLengthOf(m)) == nullptr) { return false; }
     frameOf(m)[1] &= 0xbfU;
     return true;
   }
@@ -892,9 +887,10 @@ uint32_t net80211_hostap_input(uint8_t* vif, void* m, int rssi, int nf) {
     return finish();
   }
   const uint8_t* bssid = wh + 4;
-  if((wh[1] & 3U) == 0U && type != typeControl) {
-    if(length < 24U) { return finish(); }
-    bssid = wh + 16;
+  if(type != typeControl) {
+    if(!Input::bodyLengthOf(wh, length, bodyLengthOf(m))) { return finish(); }
+    headerLengthOf(m) = static_cast<uint16_t>(Input::headerLengthOf(wh));
+    if((wh[1] & 3U) == 0U) { bssid = wh + 16; }
   }
   bool known = false;
   uint8_t* const node = senderNode(vif, m, bssid, known);
@@ -906,7 +902,7 @@ uint32_t net80211_hostap_input(uint8_t* vif, void* m, int rssi, int nf) {
   if(!takeSequence(vif, node, wh, length, known)) { return finish(); }
   memcpy(vif + 0x48, wh + 10, 6);
   if(type == typeManagement) {
-    if(managementHeader(vif, m, length)) { receiveManagement(vif, m, subtype, rssi); }
+    if(acceptManagement(vif, m)) { receiveManagement(vif, m, subtype, rssi); }
   } else if(type == typeControl) {
     if(subtype == subtypePsPoll) { receivePsPoll(vif, m); }
   } else if(type == typeData && receiveData(vif, m, node, wh, length)) {

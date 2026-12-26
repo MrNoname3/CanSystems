@@ -18,8 +18,8 @@ namespace Esp8266Pp::RateRules {
   };
   // clang-format on
 
-  /// @brief The ticks from then to now; one short once the clock has wrapped, as the SDK counts it.
-  inline __attribute__((always_inline)) uint32_t since(uint32_t now, uint32_t then) { return now < then ? now - then - 1U : now - then; }
+  /// @brief The ticks from then to now, across a wrap of the clock too.
+  inline __attribute__((always_inline)) uint32_t since(uint32_t now, uint32_t then) { return now - then; }
 
   /// @brief An RSSI sample folded a quarter into the running average; the first one starts it.
   inline __attribute__((always_inline)) int8_t smoothed(int8_t average, int8_t sample) {

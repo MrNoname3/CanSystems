@@ -19,6 +19,7 @@
 #include "esp8266Net80211Api.hpp"
 #include "esp8266PhyApi.hpp"
 #include "esp8266PpApi.hpp"
+#include "esp8266PpFrameRules.hpp"
 #include "esp8266WpaApi.hpp"
 #include "esp8266PpTypes.hpp"
 
@@ -522,13 +523,6 @@ namespace {
     if((*reinterpret_cast<const uint32_t*>(g_ic + 28) & 0x4000U) != 0U) { scan_connect_state(*reinterpret_cast<void**>(g_ic + 4)); }
   }
 
-  // The 802.11 header's length: 30 with four addresses, 2 more for QoS data.
-  uint32_t IRAM_ATTR hdrsize(const uint8_t* frame) {
-    uint32_t size = (frame[1] & 3U) == 3U ? 30U : 24U;
-    if((frame[0] & 0x8cU) == 0x88U) { size += 2U; }
-    return size;
-  }
-
   // Whether an SSID element names the station's SSID, in a frame from its BSSID when one is set.
   bool ssidMatches(const uint8_t* frame, const uint8_t* element) {
     if(g_ic[0x238 + 125] != 0U && ets_memcmp(g_ic + 0x238 + 126, frame + 16, 6U) != 0) { return false; }
@@ -669,6 +663,8 @@ namespace {
     return (word & (rxBit29 | rxBit31)) != 0U ? 1U : 2U;
   }
 
+  constexpr uint32_t associationFixedBytes = 6U;  // capability, status, AID
+
   // Processes a received frame's header: the noise floor, rate control, the idle timer, power
   // save and frequency calibration; 1 when the frame was used up.
   uint32_t processRxHeader(EsfBuf* buffer, uint8_t* rxHeader) {
@@ -685,9 +681,8 @@ namespace {
         ets_timer_arm_new(&idleTimer, sleep_start_wait_time, 0, 1);
       }
     } else if(type == 0U) {
-      const uint32_t headerSize = hdrsize(frame);
       const uint8_t* const body = frame + 24;
-      const uint8_t* const end = frame + ((rxLength(rxHeader) - headerSize - 4U) & 0xffffU) + 24;
+      const uint8_t* const end = body + Esp8266Pp::FrameRules::bodyLengthOf(frame, rxLength(rxHeader));
       if(subtype == 128U) {
         if((g_ic[0x180 + 95] & 1U) != 0U && calibrateFrequency(buffer, rxHeader, frame, body, end, 128U) == 1U) {
           ppRecycleRxPkt(buffer);
@@ -703,7 +698,7 @@ namespace {
     buffer->trc = rc_get_trc(interface, frame + 10);
     rcUpdateRxDone(buffer->trc, rxHeader);
     rxHeader[0] = static_cast<uint8_t>(rxHeader[0] + 3U);
-    if(ic_is_pure_sta(interface) != 0U && type == 0U && (subtype == 16U || subtype == 48U) && pm_assoc_parse(frame + 24) != 0) { pm_set_addr(interface, frame + 10); }
+    if(ic_is_pure_sta(interface) != 0U && type == 0U && (subtype == 16U || subtype == 48U) && Esp8266Pp::FrameRules::bodyLengthOf(frame, rxLength(rxHeader)) >= associationFixedBytes && pm_assoc_parse(frame + 24) != 0) { pm_set_addr(interface, frame + 10); }
     return 0U;
   }
 

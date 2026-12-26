@@ -4,13 +4,9 @@
 #include <stdint.h>
 
 // The decisions of the SDK's soft AP input (libnet80211 ieee80211_hostap.o) that need no platform:
-// the header a received frame carries, the elements a station's request brings and whether the soft
+// the elements a station's request brings and whether the soft
 // AP takes it, and which received frames repeat one already taken. esp8266Net80211Hostap.cpp is the glue.
 namespace Esp8266Net80211::HostapRules {
-
-  /// @brief The length of an 802.11 header by its two frame-control bytes: four addresses when both
-  ///        DS bits are set, a QoS control field on a QoS data frame.
-  size_t headerSize(uint8_t frameControl0, uint8_t frameControl1);
 
   /// @brief The elements of a station's request the soft AP looks at; nullptr when absent, the last
   ///        one when an element comes more than once.
@@ -54,12 +50,8 @@ namespace Esp8266Net80211::HostapRules {
   ///        otherwise none.
   size_t keptElementLength(const uint8_t* security);
 
-  /// @brief Which of a station's 17 sequence records a data or management frame updates: its QoS
-  ///        TID, or 16 for every frame without one.
-  uint8_t sequenceRecord(const uint8_t* frame);
-
-  /// @brief Whether a retried frame repeats one already taken: its sequence control is not past
-  ///        the last one recorded, compared as the SDK does, without wrapping.
+  /// @brief Whether a retried frame repeats the one taken last: they carry the same sequence
+  ///        control.
   bool repeats(bool retry, uint16_t sequence, uint16_t last);
 
 } // namespace Esp8266Net80211::HostapRules
