@@ -94,6 +94,7 @@ namespace {
   constexpr uint32_t rxBufferType = 8U;
   constexpr uint32_t rxGuard = 0xdeadbeefU;
   constexpr uint32_t sniffPeriodUs = 15000U;
+  constexpr uint32_t longestHeaderWaitUs = 1000U;
   constexpr int16_t noFreqOffset = 0x7fff;
 
   // DmaDescriptor.control: its size, the length of its data, the end of a frame and the MAC's
@@ -408,7 +409,7 @@ namespace {
   }
 
   // The MAC reports a 40 MHz frame: once its first 30 microseconds passed the sniffer takes its
-  // header.
+  // header. A frame that breaks off may never report it, so the wait has an end.
   void IRAM_ATTR snifferRxHt40() {
     const uint32_t start = reg(timerBase + 0x2fcU);
     if(reg(macBase + 0x200U) - start <= 29U) {
@@ -418,8 +419,12 @@ namespace {
     }
     if((((reg(dmaBase + 0x3d4U) & 0xffffff00U) >> 8U) & 0xffU) < 8U) { return; }
     reg(macBase + 0x270U) &= ~2U;
-    if((reg(macBase + 0x21cU) & causeLdpc) == 0U) {
-      while((reg(macBase + 0x21cU) & causeLdpc) == 0U) {}
+    const uint32_t from = reg(macBase + 0x200U);
+    while((reg(macBase + 0x21cU) & causeLdpc) == 0U) {
+      if(reg(macBase + 0x200U) - from > longestHeaderWaitUs) {
+        reg(macBase + 0x270U) |= 2U;
+        return;
+      }
     }
     reg(macBase + 0x224U) = causeLdpc;
     const uint32_t state = reg(dmaBase + 0x238U) & 0xffU;
