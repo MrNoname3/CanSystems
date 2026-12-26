@@ -91,7 +91,8 @@ that builds it and by no other, and a library file no default environment builds
   pass of its own. A clang error in project code fails the gate. The process count follows the
   CPUs and memory (`build_jobs.analysis_jobs()`).
 - **cppcheck** is the one `platform_packages` pins. It gets the project's include directories;
-  `test/` is analysed by cppcheck alone, in the test environment.
+  `test/` is analysed by cppcheck alone, in the test environment. Each environment runs as a single
+  job, as cppcheck checks across files only then; the environments run side by side.
 
 ## CI
 

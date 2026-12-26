@@ -18,7 +18,8 @@ code fails the gate too, as clang-tidy skips whatever depends on what it could n
 cppcheck is the one platform_packages pins in platformio.ini. It is given the project's own
 include directories alone, the frameworks' headers being no part of what it reports on, and the
 test environment's database is extended by the test suites. It has to name every file it was
-given, or the gate fails.
+given, or the gate fails. Each environment gets one cppcheck job, as only a single job checks across
+files, and the environments run side by side.
 
 Findings count in project files only; one of any severity fails the gate.
 """
@@ -32,6 +33,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -66,7 +68,7 @@ TIDY_UNDEFINES = ("-U__FLT32_DIG__", "-U__FLT64_DIG__")
 # library's member functions are its interface, whatever state they happen to touch today.
 # PROGMEM comes from a framework header, and only the project's own include directories are given.
 # Each test suite links into a program of its own, so a class name two suites share is no ODR
-# violation; cppcheck runs that check only with a single job, which is what a small CI runner gets.
+# violation.
 CPPCHECK_FLAGS = ("--enable=warning,style,performance,portability", "--inline-suppr",
                   "--suppress=*:*.pio/*", "--suppress=cstyleCast", "--suppress=functionStatic",
                   "--suppress=ctuOneDefinitionRuleViolation:*test/*", "-DPROGMEM=",
@@ -314,14 +316,13 @@ def test_entries(base: Entry) -> list[Entry]:
             for path in tests]
 
 
-def run_cppcheck(environment: str, entries: Sequence[Entry], jobs: int) -> int:
-    """cppcheck over the environment's own sources, from a database of them alone."""
+def run_cppcheck(environment: str, entries: Sequence[Entry]) -> tuple[int, str]:
+    """cppcheck over the environment's own sources, from a database of them alone: status and report."""
     binary = cppcheck_binary()
     pinned = pinned_cppcheck()
     installed = installed_version(binary)
     if installed is None or installed != pinned:
-        print(f"analysis: {environment}: cppcheck {installed} at {binary} is not the pinned {pinned}")
-        return 1
+        return 1, f"analysis: {environment}: cppcheck {installed} at {binary} is not the pinned {pinned}"
     database = [Entry(entry.file, entry.directory, tuple(cppcheck_arguments(entry))) for entry in entries]
     if environment == TEST_ENVIRONMENT and entries:
         database += [Entry(entry.file, entry.directory, (*entry.arguments, "-c", entry.file))
@@ -333,7 +334,7 @@ def run_cppcheck(environment: str, entries: Sequence[Entry], jobs: int) -> int:
                                     "arguments": list(entry.arguments)} for entry in database], indent=1),
                        encoding="utf-8")
     print(f"analysis: {environment}: cppcheck {installed}, {len(database)} sources", flush=True)
-    result = subprocess.run([str(binary), f"--project={project}", *CPPCHECK_FLAGS, f"-j{jobs}",
+    result = subprocess.run([str(binary), f"--project={project}", *CPPCHECK_FLAGS, "-j1",
                              "--template={file}:{line}:{column}: [{severity}:{id}] {message}"],
                             cwd=PROJECT_DIR, capture_output=True, text=True, check=False)
     checked = {str(Path(match.group(1)).resolve()) for line in result.stdout.splitlines()
@@ -347,15 +348,12 @@ def run_cppcheck(environment: str, entries: Sequence[Entry], jobs: int) -> int:
                       if path is not None and match.group(3) in CPPCHECK_REPORTED})
     (directory / "cppcheck.log").write_text(result.stdout + result.stderr, encoding="utf-8")
     if result.returncode != 0 or missing or not database:
-        print(f"analysis: {environment}: cppcheck did not complete (exit {result.returncode}); "
-              f"not checked: {', '.join(missing) or 'none'}\n{result.stderr[-2000:]}")
-        return 1
+        return 1, (f"analysis: {environment}: cppcheck did not complete (exit {result.returncode}); "
+                   f"not checked: {', '.join(missing) or 'none'}\n{result.stderr[-2000:]}")
     if defects:
-        print(f"\nanalysis: {environment}: {len(defects)} defect(s) in project code:")
-        for defect in defects:
-            print(f"  {defect}")
-        return 1
-    return 0
+        return 1, "\n".join([f"\nanalysis: {environment}: {len(defects)} defect(s) in project code:",
+                             *(f"  {defect}" for defect in defects)])
+    return 0, f"analysis: {environment}: no defects"
 
 
 def main(argv: Sequence[str] = ()) -> int:
@@ -379,15 +377,18 @@ def main(argv: Sequence[str] = ()) -> int:
 
     jobs = analysis_jobs()
     status = 0
+    if args.tool == "cppcheck":
+        with ThreadPoolExecutor(jobs) as pool:
+            for failure, report in pool.map(run_cppcheck, environments, [databases[name] for name in environments]):
+                print(report, flush=True)
+                status |= failure
+        return status
+    binary = shutil.which("clang-tidy", path=str(Path(sys.executable).parent)) or ""
+    if not binary:
+        print(f"analysis: no clang-tidy beside {sys.executable}; install requirements-dev.txt")
+        return 1
     for environment in environments:
-        if args.tool == "cppcheck":
-            status |= run_cppcheck(environment, databases[environment], jobs)
-        else:
-            binary = shutil.which("clang-tidy", path=str(Path(sys.executable).parent)) or ""
-            if not binary:
-                print(f"analysis: no clang-tidy beside {sys.executable}; install requirements-dev.txt")
-                return 1
-            status |= run_tidy(environment, databases[environment], binary, jobs)
+        status |= run_tidy(environment, databases[environment], binary, jobs)
     return status
 
 
