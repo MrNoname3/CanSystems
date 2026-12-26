@@ -41,8 +41,6 @@ namespace {
   constexpr uint32_t nodeLength = 6U;
   constexpr uint32_t phyCck = 0U;
   constexpr uint32_t phyOfdm = 1U;
-  constexpr uint32_t initialProbeInterval = 500000U;
-  constexpr uint32_t longestProbeInterval = 4000000U;
   constexpr uint32_t lowerHoldoff = 100000U;
   constexpr uint32_t updatePeriod = 100000U;
   constexpr uint32_t updateFrames = 100U;
@@ -153,18 +151,21 @@ namespace {
   }
 
   void IRAM_ATTR rcClearCurSched(Trc* trc) {
-    trc->current->probing = 0U;
     trc->frames = 0U;
     trc->attempts = 0U;
     trc->done = 0U;
     trc->success = 0U;
     trc->successAvg = 0U;
     trc->retryRun = 0U;
-    trc->probeInterval = initialProbeInterval;
   }
+
+  // Whether the peer's last move in its table was up.
+  inline __attribute__((always_inline)) bool lastRaised(const Trc* trc, uint32_t now) { return Rate::since(now, trc->raisedAt) < Rate::since(now, trc->loweredAt); }
 
   // Moves steps places slower, no further than the limit of the peer's interface or RSSI.
   void IRAM_ATTR rcLowerSched(Trc* trc, uint32_t steps) {
+    const uint32_t now = macClock();
+    trc->probeInterval = Rate::intervalAfterLowering(trc->probeInterval, lastRaised(trc, now), Rate::since(now, trc->raisedAt));
     rcClearCurSched(trc);
     uint32_t slowest = trc->slowestIndex;
     if(((static_cast<uint32_t>(g_ic[gRateLimitMask]) >> trc->interface) & 1U) != 0U) {
@@ -174,7 +175,7 @@ namespace {
     }
     RateSched* const current = trc->current;
     trc->current = static_cast<int32_t>(slowest) < static_cast<int32_t>(current->index + steps) ? &trc->table[slowest] : current + steps;
-    trc->loweredAt = macClock();
+    trc->loweredAt = now;
   }
 
   void IRAM_ATTR rcTxUpdatePer(Trc* trc, uint32_t tries) {
@@ -197,10 +198,11 @@ namespace {
     const uint32_t fastest = ((static_cast<uint32_t>(g_ic[gRateLimitMask]) >> trc->interface) & 1U) != 0U ? limitOf(trc).fastest : trc->fastestIndex;
     const RateSched* const current = trc->current;
     if(fastest < current->index) {
-      RateSched* const next = trc->current - 1;
-      trc->current = next;
-      next->probing |= 1U;
-      trc->raisedAt = macClock();
+      const uint32_t now = macClock();
+      if(lastRaised(trc, now)) { trc->probeInterval = Rate::initialProbeInterval; }
+      --trc->current;
+      trc->settling = 1U;
+      trc->raisedAt = now;
     }
   }
 
@@ -211,28 +213,22 @@ namespace {
     return index;
   }
 
-  // A step up once the probe interval passed, else, while probing or every fourth update, a step
-  // down when the success average falls short of the schedule's threshold.
+  // A step up once the probe interval passed, else, every fourth update, a step down when the
+  // success average falls short of the schedule's threshold.
   inline __attribute__((always_inline)) void step(Trc* trc, uint32_t now) {
     const uint32_t sinceRaise = Rate::since(now, trc->raisedAt);
-    RateSched* const current = trc->current;
+    const RateSched* const current = trc->current;
     if(Rate::clearsRaise(trc->successAvg, current->threshold, marginOf(trc)) && trc->probeInterval < sinceRaise) {
       raise(trc);
-    } else if((current->probing & 1U) != 0U || (updates & 3U) == 0U) {
-      if(Rate::fallsShort(trc->successAvg, current->threshold, marginOf(trc))) {
-        if((current->probing & 1U) != 0U && trc->probeInterval <= longestProbeInterval) { trc->probeInterval <<= 1U; }
-        if(Rate::since(now, trc->loweredAt) > lowerHoldoff) { rcLowerSched(trc, 1U); }
-      } else if((current->probing & 1U) != 0U) {
-        current->probing &= 0xfeU;
-        trc->probeInterval = initialProbeInterval;
-      }
+    } else if((updates & 3U) == 0U && Rate::fallsShort(trc->successAvg, current->threshold, marginOf(trc)) && Rate::since(now, trc->loweredAt) > lowerHoldoff) {
+      rcLowerSched(trc, 1U);
     }
   }
 
   // Every 100 frames or 100 ms: the success share since the last update, then a step up, a step
   // down or none, and the schedule kept inside the interface's limits. The start is a guess from how
-  // the peer is heard, which does not tell how it hears: until a place carries the frames, every
-  // update that falls short steps down.
+  // the peer is heard, which does not tell how it hears, and a move up is a try: until the place
+  // carries the frames, every update that falls short steps down.
   void IRAM_ATTR rcUpdateRate(Trc* trc) {
     const uint32_t now = macClock();
     const uint32_t elapsed = Rate::since(now, trc->updatedAt);
@@ -243,6 +239,7 @@ namespace {
     trc->success = static_cast<uint8_t>(success);
     if(trc->settling != 0U && !Rate::fallsShort(success, trc->current->threshold, marginOf(trc))) { trc->settling = 0U; }
     if(trc->settling != 0U) {
+      trc->settling = lastRaised(trc, now) ? 0U : 1U;             // a failed try goes back to a place that carried them
       rcLowerSched(trc, 1U);
     } else if(trc->successAvg == 0U) {
       trc->successAvg = Rate::firstAverage(trc->current->threshold, success);
@@ -289,6 +286,7 @@ int32_t rc_set_rate_limit_id(uint32_t mode, uint32_t interface, uint32_t fastest
 void rcUpdatePhyMode(Trc* trc, uint32_t margin, uint32_t ht) {
   trc->margin = static_cast<uint8_t>(margin);
   trc->settling = 1U;
+  trc->probeInterval = Rate::initialProbeInterval;
   RateSched* fallback = &cckScheds[cckLowest];
   if(trc->phyType == phyOfdm) {
     trc->fastestIndex = 0U;
