@@ -211,7 +211,11 @@ namespace {
     const bool handshakes = server->authenticator.tick(millis());
     const bool exchanges = server->responder.tick(millis());
     const bool queries = server->saQuery.tick(millis());
-    if(handshakes || exchanges || queries) { armTick(tickMs); }
+    if(server->deauthCount > 0U) {
+      armTick(0U);
+    } else if(handshakes || exchanges || queries) {
+      armTick(tickMs);
+    }
   }
 
   // --- Authenticator callbacks ---------------------------------------------------------

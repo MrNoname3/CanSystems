@@ -97,7 +97,9 @@ namespace Esp8266Wpa {
   }
 
   Pmf::Rx Pmf::receive(uint8_t* frame, size_t& length, uint32_t nowMs) {
-    if(!active || (length < headerLength) || ((frame[0] & 0x0cU) != 0U)) { return Rx::Pass; }
+    if((length < headerLength) || ((frame[0] & 0x0cU) != 0U)) { return Rx::Pass; }
+    // Without a key a protected frame cannot be checked: it belongs to an association that is gone.
+    if(!active) { return (((frame[1] & fcProtected) != 0U) && isRobust(frame, length)) ? Rx::Drop : Rx::Pass; }
     if(memcmp(frame + 10, ap, sizeof(ap)) != 0) { return Rx::Pass; }   // only the AP's frames
     if(!isRobust(frame, length)) { return Rx::Pass; }
     const uint8_t subtype = static_cast<uint8_t>(frame[0] & 0xfcU);

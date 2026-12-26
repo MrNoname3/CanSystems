@@ -72,8 +72,19 @@ namespace Esp8266Wpa {
     return (found != std::end(exchanges)) ? found : nullptr;
   }
 
+  // A free place for an exchange, that of an accepted one when there is no other, or nullptr.
+  SaeResponder::Exchange** SaeResponder::vacate() {
+    Exchange** found = std::find(std::begin(exchanges), std::end(exchanges), nullptr);
+    if(found == std::end(exchanges)) {
+      found = std::find_if(std::begin(exchanges), std::end(exchanges), [](const Exchange* exchange) -> bool { return exchange->step == Step::Accepted; });
+      if(found == std::end(exchanges)) { return nullptr; }
+      drop(*found);
+    }
+    return found;
+  }
+
   size_t SaeResponder::openExchanges() const {
-    return static_cast<size_t>(std::count_if(std::begin(exchanges), std::end(exchanges), [](const Exchange* exchange) -> bool { return exchange != nullptr; }));
+    return static_cast<size_t>(std::count_if(std::begin(exchanges), std::end(exchanges), [](const Exchange* exchange) -> bool { return (exchange != nullptr) && (exchange->step != Step::Accepted); }));
   }
 
   bool SaeResponder::tokenValid(const uint8_t peer[addressLength], const uint8_t* elements, const uint8_t* last) const {
@@ -112,7 +123,7 @@ namespace Esp8266Wpa {
     const uint16_t seq = le16(body + 2);
     const uint16_t status = le16(body + 4);
     if(seq == seqCommit) { return handleCommit(peer, status, body + 6, length - 6U, nowMs); }
-    if(seq == seqConfirm) { return handleConfirm(peer, status, body + 6, length - 6U); }
+    if(seq == seqConfirm) { return handleConfirm(peer, status, body + 6, length - 6U, nowMs); }
     return Outcome::Ignored;
   }
 
@@ -141,10 +152,7 @@ namespace Esp8266Wpa {
     }
     if(!rateAllows(nowMs)) { return Outcome::Ignored; }
 
-    Exchange** slot = nullptr;
-    for(Exchange*& candidate : exchanges) {
-      if((candidate == nullptr) && (slot == nullptr)) { slot = &candidate; }
-    }
+    Exchange** const slot = vacate();
     const uint8_t* salt = nullptr;
     size_t saltLength = 0U;
     if((slot == nullptr) || !Sae::findRejectedGroups(elements, last, &salt, &saltLength) || (saltLength > maxRejectedGroupsLength)) { return Outcome::Ignored; }
@@ -166,12 +174,12 @@ namespace Esp8266Wpa {
 
   bool SaeResponder::work(uint32_t nowMs) {
     for(Exchange*& exchange : exchanges) {
-      if((exchange == nullptr) || (exchange->step == Step::Done)) { continue; }
+      if((exchange == nullptr) || (exchange->step >= Step::Done)) { continue; }
       // A reflected commit, a bad scalar or an element off the curve is silently discarded (12.4.5).
       if(!advance(*exchange, nowMs)) { drop(exchange); }
       break;
     }
-    return std::any_of(std::begin(exchanges), std::end(exchanges), [](const Exchange* exchange) -> bool { return (exchange != nullptr) && (exchange->step != Step::Done); });
+    return std::any_of(std::begin(exchanges), std::end(exchanges), [](const Exchange* exchange) -> bool { return (exchange != nullptr) && (exchange->step < Step::Done); });
   }
 
   bool SaeResponder::advance(Exchange& exchange, uint32_t nowMs) {
@@ -193,19 +201,35 @@ namespace Esp8266Wpa {
         return keyed && sendCommitAndConfirm(exchange, nowMs);
       }
       case Step::Done:
+      case Step::Accepted:
         break;
     }
     return true;
   }
 
-  SaeResponder::Outcome SaeResponder::handleConfirm(const uint8_t peer[addressLength], uint16_t status, const uint8_t* data, size_t length) {
+  SaeResponder::Outcome SaeResponder::handleConfirm(const uint8_t peer[addressLength], uint16_t status, const uint8_t* data, size_t length, uint32_t nowMs) {
     Exchange** const exchange = findExchange(peer);
-    if((exchange == nullptr) || ((*exchange)->step != Step::Done) || (status != statusSuccess) || (length < 2U + Sae::keyLength)) { return Outcome::Ignored; }
+    if((exchange == nullptr) || ((*exchange)->step < Step::Done) || (status != statusSuccess) || (length < 2U + Sae::keyLength)) { return Outcome::Ignored; }
     // A confirm that does not verify could come from anyone: it is dropped, not acted on.
-    if(!(*exchange)->sae.checkConfirm(le16(data), data + 2)) { return Outcome::Ignored; }
+    const uint16_t peerSendConfirm = le16(data);
+    if(!(*exchange)->sae.checkConfirm(peerSendConfirm, data + 2)) { return Outcome::Ignored; }
+    if((*exchange)->step == Step::Accepted) { return repeatConfirm(**exchange, peerSendConfirm, nowMs); }
     accept(**exchange);
-    drop(*exchange);
+    (*exchange)->step = Step::Accepted;
+    (*exchange)->peerSendConfirm = peerSendConfirm;
+    (*exchange)->sync = 0U;
+    (*exchange)->lastSentMs = nowMs;
     return Outcome::Accepted;
+  }
+
+  // A verified confirm in the accepted state: the own one went missing, so it goes out once more.
+  // One not newer than the last is a replay, and one with the accepted state's counter an answer.
+  SaeResponder::Outcome SaeResponder::repeatConfirm(Exchange& exchange, uint16_t peerSendConfirm, uint32_t nowMs) {
+    if((peerSendConfirm <= exchange.peerSendConfirm) || (peerSendConfirm == acceptedSendConfirm) || (exchange.sync >= maxSync)) { return Outcome::Ignored; }
+    exchange.peerSendConfirm = peerSendConfirm;
+    exchange.sync++;
+    exchange.sendConfirm = acceptedSendConfirm - 1U;   // sendConfirm() counts it up
+    return sendConfirm(exchange, nowMs) ? Outcome::Sent : Outcome::Ignored;
   }
 
   void SaeResponder::accept(const Exchange& exchange) {
@@ -249,7 +273,13 @@ namespace Esp8266Wpa {
 
   bool SaeResponder::tick(uint32_t nowMs) {
     for(Exchange*& exchange : exchanges) {
-      if((exchange == nullptr) || (exchange->step != Step::Done) || (static_cast<uint32_t>(nowMs - exchange->lastSentMs) < retransmitMs)) { continue; }
+      if((exchange == nullptr) || (exchange->step < Step::Done)) { continue; }
+      const uint32_t since = nowMs - exchange->lastSentMs;
+      if(exchange->step == Step::Accepted) {
+        if(since >= acceptedHoldMs) { drop(exchange); }
+        continue;
+      }
+      if(since < retransmitMs) { continue; }
       if(exchange->sync >= maxSync) {
         drop(exchange);
         continue;
@@ -257,7 +287,7 @@ namespace Esp8266Wpa {
       exchange->sync++;
       if(!sendConfirm(*exchange, nowMs)) { drop(exchange); }
     }
-    return openExchanges() > 0U;
+    return std::any_of(std::begin(exchanges), std::end(exchanges), [](const Exchange* exchange) -> bool { return exchange != nullptr; });
   }
 
   bool SaeResponder::sendCommitAndConfirm(Exchange& exchange, uint32_t nowMs) {

@@ -1386,7 +1386,6 @@ namespace Esp8266Wpa {
     // A deauthentication, disassociation or action frame from the AP, given to Pmf while it
     // protects the link.
     Delivery linkManagement(void* m, uint8_t* frame, size_t length) {
-      if(!pmf()->isActive()) { return Delivery::Pass; }
       switch(pmf()->receive(frame, length, millis())) {
         case Pmf::Rx::Decrypted:
           setRxLength(m, length + fcsLength);
