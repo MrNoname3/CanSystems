@@ -198,6 +198,7 @@ void wDev_remove_KeyEntry_all_cnx(uint32_t interface);
 void wDev_Crypto_Conf(uint32_t interface, uint32_t algorithm);
 void wDev_Crypto_Disable(uint32_t interface);
 void wDevEnableRx();
+bool wdev_prepare_sniffer();
 void wdev_go_sniffer();
 void wdev_exit_sniffer();
 void wDev_MacTim1SetFunc(void (*callback)());

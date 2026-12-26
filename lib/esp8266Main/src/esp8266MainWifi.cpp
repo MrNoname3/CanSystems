@@ -1197,7 +1197,8 @@ void wifi_promiscuous_set_mac(const uint8_t* address) {
   wDev_SetMacAddress(0, address);
 }
 
-// Promiscuous mode, station mode only: the radio hands every frame to promiscuous_cb.
+// Promiscuous mode, station mode only: the radio hands every frame to promiscuous_cb. Without the
+// memory for it nothing changes.
 void wifi_promiscuous_enable(uint8_t promiscuous) {
   const uint8_t mode = wifi_get_opmode();
   if(user_init_flag == 0U || mode != STATION_MODE) { return; }
@@ -1215,7 +1216,7 @@ void wifi_promiscuous_enable(uint8_t promiscuous) {
     wDevEnableRx();
     return;
   }
-  if(current == 1U) { return; }
+  if(current == 1U || !wdev_prepare_sniffer()) { return; }
   wifi_station_disconnect();
   wDevDisableRx();
   reg(wdevFilter) &= ~1U;

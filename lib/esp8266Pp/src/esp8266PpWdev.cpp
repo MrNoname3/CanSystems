@@ -87,7 +87,6 @@ namespace {
   constexpr uint32_t txBlocks = 8U;
   constexpr uint32_t lensBlocks = 7U;
   constexpr uint32_t lensBlockBytes = 0x100U;
-  constexpr uint32_t lensBytes = 0x700U;
   constexpr uint32_t queueStride = 24U;
   constexpr uint32_t waitStride = 20U;
   constexpr uint32_t ppTaskPriority = 32U;
@@ -142,15 +141,12 @@ namespace {
   const char assertName[] = "dev";
 
   // .bss: the receive descriptors and their buffers, the status words the receive DMA writes,
-  // the transmit descriptors and their buffers, the A-MPDU length chain and its buffers, the
-  // callbacks of the MAC's timers.
+  // the transmit descriptors and their buffers, the callbacks of the MAC's timers.
   DmaDescriptor rxDescriptors[rxBlocks];
   alignas(4) uint8_t rxBuffers[rxBlocks * rxBlockBytes];
   uint32_t rxStatus[2];
   DmaDescriptor txDescriptors[txBlocks];
   uint32_t txBuffers[txBlocks];
-  DmaDescriptor lensDescriptors[lensBlocks];
-  alignas(4) uint8_t lensBuffers[lensBytes];
   void (*timerCallbacks[2])();
 
   // Counters: transmits enabled, done and collided per queue; received frames, by the filter
@@ -518,7 +514,7 @@ namespace {
   }
 
   // Builds the receive chain, its buffers each with a guard word at its end, the transmit
-  // descriptors, the A-MPDU length chain, and points the receive DMA at them.
+  // descriptors, and points the receive DMA at them.
   void rxInit() {
     lldesc_build_chain(rxDescriptors, sizeof(rxDescriptors), rxBuffers, sizeof(rxBuffers), rxBlockBytes, 1U, &wDevCtrl.rxHead, &wDevCtrl.rxTail);
     wDevCtrl.rxFree = rxBlocks;
@@ -535,11 +531,8 @@ namespace {
     wDevCtrl.terminator.control = (wDevCtrl.terminator.control & ~flagOwner) | flagOwner;
     wDevCtrl.terminator.control &= ~flagEof;
     wDevCtrl.terminator.control &= ~flag29;
-    lldesc_build_chain(lensDescriptors, sizeof(lensDescriptors), lensBuffers, sizeof(lensBuffers), lensBlockBytes, 1U, &wDevCtrl.lensHead, &wDevCtrl.lensTail);
-    wDevCtrl.lensFree = lensBlocks;
     reg(dmaBase + 0x280U) = reinterpret_cast<uint32_t>(rxDescriptors);
     reg(dmaBase + 0x27cU) = reinterpret_cast<uint32_t>(rxStatus);
-    reg(dmaBase + 0x288U) = reinterpret_cast<uint32_t>(lensDescriptors);
     reg(dmaBase + 0x284U) = reinterpret_cast<uint32_t>(timerCallbacks);
     reg(dmaBase + 0x200U) &= 0xffffff00U;
     reg(dmaBase + 0x208U) = reinterpret_cast<uint32_t>(wDevCtrl.rxHead);
@@ -838,6 +831,21 @@ void wDev_Crypto_Disable(uint32_t interface) {
 void wDevEnableRx() {
   reg(dmaBase + 0x204U) |= 0x80000000U;
   rxDisabled = 0U;
+}
+
+// Allocates the A-MPDU length chain, which the MAC fills in the sniffer mode alone. It is kept from
+// then on, as a frame may still be on its way into it when the mode ends.
+bool wdev_prepare_sniffer() {
+  if(wDevCtrl.lensHead != nullptr) { return true; }
+  constexpr uint32_t descriptorBytes = lensBlocks * sizeof(DmaDescriptor);
+  constexpr uint32_t bufferBytes = lensBlocks * lensBlockBytes;
+  uint8_t* const chain = static_cast<uint8_t*>(pvPortMalloc(descriptorBytes + bufferBytes, sourceFile, __LINE__));
+  if(chain == nullptr) { return false; }
+  DmaDescriptor* const descriptors = reinterpret_cast<DmaDescriptor*>(chain);
+  lldesc_build_chain(descriptors, descriptorBytes, chain + descriptorBytes, bufferBytes, lensBlockBytes, 1U, &wDevCtrl.lensHead, &wDevCtrl.lensTail);
+  wDevCtrl.lensFree = lensBlocks;
+  reg(dmaBase + 0x288U) = reinterpret_cast<uint32_t>(descriptors);
+  return true;
 }
 
 // Receives every frame, its header to the sniffer and the A-MPDU lengths into their chain.
