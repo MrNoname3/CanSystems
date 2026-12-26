@@ -4,9 +4,10 @@
 namespace Rate = Esp8266Pp::RateRules;
 
 bool test_since_wraps() {
-  IT("measures time, one tick short once the clock has wrapped");
+  IT("measures time across a wrap of the clock");
   IS_EQUAL(Rate::since(150U, 100U), 50U);
-  IS_EQUAL(Rate::since(20U, 0xfffffff0U), 35U);
+  IS_EQUAL(Rate::since(20U, 0xfffffff0U), 36U);
+  IS_EQUAL(Rate::since(0U, 0xffffffffU), 1U);
   IS_EQUAL(Rate::since(7U, 7U), 0U);
   END_IT
 }
