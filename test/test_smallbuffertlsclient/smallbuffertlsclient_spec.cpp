@@ -11,9 +11,9 @@ namespace {
   class FakeTls {
   public:
     struct Attempt {
-      int result;
-      int error;
-      int agreed;
+      int32_t result;
+      int32_t error;
+      int32_t agreed;
       uint8_t up;
     };
 
@@ -41,10 +41,10 @@ namespace {
     }
 
     std::vector<Attempt> script;
-    std::vector<int> received;                                      // Receive buffer of each connect().
-    int receiveSize = 0;
-    int sendSize = 0;
-    int stops = 0;
+    std::vector<int32_t> received;                                  // Receive buffer of each connect().
+    int32_t receiveSize = 0;
+    int32_t sendSize = 0;
+    int32_t stops = 0;
 
   private:
     Attempt current{};
@@ -61,7 +61,7 @@ bool test_an_agreeing_server_gets_the_small_buffer() {
   client.script = { agreed, agreed };
   IS_EQUAL(client.connect("broker", 1U), 1);
   IS_EQUAL(client.connect("broker", 1U), 1);
-  IS_TRUE((client.received == std::vector<int>{ Client::smallSize, Client::smallSize }));
+  IS_TRUE((client.received == std::vector<int32_t>{ Client::smallSize, Client::smallSize }));
   IS_EQUAL(client.sendSize, Client::smallSize);
   IS_EQUAL(client.stops, 0);
   IS_FALSE(client.usesFullBuffer());
@@ -76,7 +76,7 @@ bool test_a_server_that_ignores_the_offer_gets_the_full_buffer() {
   IS_EQUAL(client.stops, 1);
   IS_TRUE(client.usesFullBuffer());
   IS_EQUAL(client.connect("broker", 1U), 1);
-  IS_TRUE((client.received == std::vector<int>{ Client::smallSize, Client::fullSize, Client::fullSize }));
+  IS_TRUE((client.received == std::vector<int32_t>{ Client::smallSize, Client::fullSize, Client::fullSize }));
   END_IT
 }
 
@@ -85,7 +85,7 @@ bool test_a_large_record_in_the_handshake_gets_the_full_buffer() {
   Client client;
   client.script = { { 0, 6, 0, 0U }, ignored };
   IS_EQUAL(client.connect("broker", 1U), 1);
-  IS_TRUE((client.received == std::vector<int>{ Client::smallSize, Client::fullSize }));
+  IS_TRUE((client.received == std::vector<int32_t>{ Client::smallSize, Client::fullSize }));
   IS_EQUAL(client.getConnectError(), 0);
   END_IT
 }
