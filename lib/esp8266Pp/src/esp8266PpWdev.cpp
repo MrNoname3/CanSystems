@@ -57,7 +57,7 @@ uint32_t roundup2(uint32_t value, uint32_t multiple);
 void wDev_Option_Init();
 void wDev_Enable_Beacon_Tsf();
 void wDev_Disable_Beacon_Tsf();
-void wDevForceAck6M(int force);
+void wDevForceAck6M(int32_t force);
 void wDev_SetBssid(uint32_t interface, const uint8_t* bssid);
 void wDev_ClearBssid(uint32_t interface);
 void wdev_set_sniffer_addr(const uint8_t* mac);
@@ -380,7 +380,7 @@ namespace {
   // reports.
   void IRAM_ATTR postSnifferHeader(uint32_t mallocLine, uint32_t channelLine, uint32_t freeLine, uint32_t failLine, bool checkBit30) {
     const uint8_t* const header = wDevCtrl.rxHead->buffer;
-    uint8_t* const copy = static_cast<uint8_t*>(pvPortMalloc(snifferHeaderBytes, sourceFile, static_cast<int>(mallocLine)));
+    uint8_t* const copy = static_cast<uint8_t*>(pvPortMalloc(snifferHeaderBytes, sourceFile, static_cast<int32_t>(mallocLine)));
     if(copy == nullptr) { return; }
     ets_memcpy(copy, header, snifferHeaderBytes);
     const uint8_t* const channel = chm_get_current_channel();
@@ -391,10 +391,10 @@ namespace {
     bool wanted = (*reinterpret_cast<const uint16_t*>(copy) >> 14U) != 0U;
     if(wanted) { wanted = (words[1] & 0x80U) != 0U || rate >= 8U || (checkBit30 && (words[1] & rxBit30) != 0U); }
     if(!wanted || rate >= 32U) {
-      vPortFree(copy, sourceFile, static_cast<int>(freeLine));
+      vPortFree(copy, sourceFile, static_cast<int32_t>(freeLine));
       return;
     }
-    if(pp_post2(ppTaskPriority, signalRxHeader, reinterpret_cast<uint32_t>(copy)) == 1) { vPortFree(copy, sourceFile, static_cast<int>(failLine)); }
+    if(pp_post2(ppTaskPriority, signalRxHeader, reinterpret_cast<uint32_t>(copy)) == 1) { vPortFree(copy, sourceFile, static_cast<int32_t>(failLine)); }
   }
 
   // The MAC reports a frame with an LDPC code: the sniffer takes its header.
@@ -721,7 +721,7 @@ void wDev_Initialize() {
   rxDisabled = 1U;
 }
 
-void wDevForceAck6M(int force) { reg(rateBase + 0x20cU) = force != 0 ? 0x70b00U : 0x70c07U; }
+void wDevForceAck6M(int32_t force) { reg(rateBase + 0x20cU) = force != 0 ? 0x70b00U : 0x70c07U; }
 
 void wDev_SetMacAddress(uint32_t interface, const uint8_t* mac) {
   const uint32_t offset = interface != 0U ? 8U : 0U;
@@ -761,7 +761,7 @@ void wDev_SetBssid(uint32_t interface, const uint8_t* bssid) {
 void wDev_ClearBssid(uint32_t interface) { reg(macBase + (interface != 0U ? 0x244U : 0x23cU)) &= 0xfffeffffU; }
 
 // Whether a key entry in use holds mac with keyIndex.
-int wDev_Is_Mac_Key_Exist(const uint8_t* mac, uint32_t keyIndex) {
+int32_t wDev_Is_Mac_Key_Exist(const uint8_t* mac, uint32_t keyIndex) {
   const uint32_t used = reg(cryptoBase + 0x20cU);
   for(uint8_t entry = 0U; entry != keyEntries; ++entry) {
     if((used & (1U << entry)) == 0U) { continue; }
@@ -1062,7 +1062,7 @@ void IRAM_ATTR wDev_AppendRxAmpduLensBlocks(DmaDescriptor* first, DmaDescriptor*
 
 // Reads a key entry: its cipher, 5 for CCMP in the mode 1 entries flag, interface, key index,
 // address and key.
-int IRAM_ATTR wDev_Get_KeyEntry(uint32_t* algorithm, uint8_t* interface, uint32_t* keyIndex, uint8_t* mac, uint32_t entry, uint8_t* key, uint32_t keyLength) {
+int32_t IRAM_ATTR wDev_Get_KeyEntry(uint32_t* algorithm, uint8_t* interface, uint32_t* keyIndex, uint8_t* mac, uint32_t entry, uint8_t* key, uint32_t keyLength) {
   const uint32_t address = keyEntry(entry);
   const uint32_t low = reg(address);
   const uint32_t high = reg(address + 4U);

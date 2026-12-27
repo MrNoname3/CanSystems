@@ -279,7 +279,7 @@ namespace {
   const uint8_t tkKey[16] = { 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f };
 
   std::vector<Bytes> actions;
-  int disconnects = 0;
+  int32_t disconnects = 0;
   uint16_t disconnectReason = 0U;
   bool onAction(void*, const uint8_t* body, size_t length) {
     actions.emplace_back(body, body + length);

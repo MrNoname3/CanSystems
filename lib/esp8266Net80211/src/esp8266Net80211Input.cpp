@@ -69,12 +69,12 @@ void* ieee80211_decap(void* m, const uint8_t* wh, uint32_t length, uint32_t head
 }
 
 // The node's rate set is at + 0x45.
-int ieee80211_setup_rates(uint8_t* node, const uint8_t* rates, const uint8_t* xrates, int /*flags*/) {
+int32_t ieee80211_setup_rates(uint8_t* node, const uint8_t* rates, const uint8_t* xrates, int32_t /*flags*/) {
   Input::setupRates(node + 0x45, rates, xrates);
   return 0;
 }
 
-int ieee80211_setup_rateset(uint8_t* /*rates*/, const uint8_t* /*rateElement*/, const uint8_t* /*xrateElement*/, int /*flags*/) { return 0; }
+int32_t ieee80211_setup_rateset(uint8_t* /*rates*/, const uint8_t* /*rateElement*/, const uint8_t* /*xrateElement*/, int32_t /*flags*/) { return 0; }
 
 // The 128-byte buffer for a shared-key challenge (vif + 0x5c), allocated once; false without it.
 bool ieee80211_alloc_challenge(uint8_t* vif) {
@@ -86,7 +86,7 @@ bool ieee80211_alloc_challenge(uint8_t* vif) {
 
 // The manufacturer-element callback is at g_ic + 0x178, pre-standard HT on at g_ic + 0x540 bit 28;
 // rssi counts from the noise floor.
-int ieee80211_parse_beacon(void* m, Input::Beacon* params, int probeResponse, int rssi) {
+int32_t ieee80211_parse_beacon(void* m, Input::Beacon* params, int32_t probeResponse, int32_t rssi) {
   Input::BeaconContext context{};
   context.channel = ieee80211_chan2ieee(field<uint8_t*>(field<uint8_t*>(m, 0x24), 8));
   context.preStandardHt = (field<uint32_t>(g_ic, 0x540) & (1UL << 28U)) != 0U;
@@ -94,14 +94,14 @@ int ieee80211_parse_beacon(void* m, Input::Beacon* params, int probeResponse, in
   context.manufacturer = field<Input::ManufacturerCallback>(g_ic, 0x178);
   context.frameType = (probeResponse != 0) ? 2 : 0;
   context.rssi = rssi - 96;
-  return static_cast<int>(Input::parseBeacon(frameOf(m), bodyLengthOf(m), context, *params));
+  return static_cast<int32_t>(Input::parseBeacon(frameOf(m), bodyLengthOf(m), context, *params));
 }
 
-int ieee80211_parse_wpa(const Input::Beacon* params) { return Input::parseWpa(params->wpa, securityProfile()) ? 1 : 0; }
+int32_t ieee80211_parse_wpa(const Input::Beacon* params) { return Input::parseWpa(params->wpa, securityProfile()) ? 1 : 0; }
 
-int ieee80211_parse_rsn(const Input::Beacon* params) { return Input::parseRsn(params->rsn, securityProfile()) ? 1 : 0; }
+int32_t ieee80211_parse_rsn(const Input::Beacon* params) { return Input::parseRsn(params->rsn, securityProfile()) ? 1 : 0; }
 
 // The current access point's node is at vif + 0x90.
-int ieee80211_parse_action(uint8_t* vif, void* m) { return Input::dropAction(frameOf(m), bodyLengthOf(m), field<uint8_t*>(vif, 0x90)) ? -1 : 0; }
+int32_t ieee80211_parse_action(uint8_t* vif, void* m) { return Input::dropAction(frameOf(m), bodyLengthOf(m), field<uint8_t*>(vif, 0x90)) ? -1 : 0; }
 
 #endif

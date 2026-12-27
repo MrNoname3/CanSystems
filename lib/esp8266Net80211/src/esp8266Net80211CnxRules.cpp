@@ -2,7 +2,7 @@
 
 namespace Esp8266Net80211::CnxRules {
 
-  uint32_t utility(uint8_t weights, int rssi, int trend, int state, uint8_t boost) {
+  uint32_t utility(uint8_t weights, int32_t rssi, int32_t trend, int32_t state, uint8_t boost) {
     int32_t value = 0;
     if((weights & weighState) != 0U) {
       value = state;
@@ -15,43 +15,43 @@ namespace Esp8266Net80211::CnxRules {
     return static_cast<uint32_t>(value);
   }
 
-  int choose(const uint32_t* utilities, const bool* bssidMatches, size_t count) {
-    int best = -1;
+  int32_t choose(const uint32_t* utilities, const bool* bssidMatches, size_t count) {
+    int32_t best = -1;
     uint32_t bestUtility = 0U;
     for(size_t i = 0U; i < count; i++) {
-      if(bssidMatches[i]) { return static_cast<int>(i); }
+      if(bssidMatches[i]) { return static_cast<int32_t>(i); }
       if(utilities[i] > bestUtility) {
         bestUtility = utilities[i];
-        best = static_cast<int>(i);
+        best = static_cast<int32_t>(i);
       }
     }
     return best;
   }
 
-  int evict(const bool* free, const bool* current, const uint32_t* utilities, size_t count) {
-    int slot = -1;
+  int32_t evict(const bool* free, const bool* current, const uint32_t* utilities, size_t count) {
+    int32_t slot = -1;
     uint32_t least = UINT32_MAX;
     for(size_t i = 0U; i < count; i++) {
-      if(free[i]) { return static_cast<int>(i); }
+      if(free[i]) { return static_cast<int32_t>(i); }
       if(!current[i] && utilities[i] < least) {
         least = utilities[i];
-        slot = static_cast<int>(i);
+        slot = static_cast<int32_t>(i);
       }
     }
     return slot;
   }
 
-  int insertPosition(const void* const* channels, size_t count, const void* channel) {
+  int32_t insertPosition(const void* const* channels, size_t count, const void* channel) {
     if(count >= candidateSlots) { return -1; }
-    if(count + 1U < candidateSlots) { return static_cast<int>(count); }
+    if(count + 1U < candidateSlots) { return static_cast<int32_t>(count); }
     for(size_t i = 0U; i < count; i++) {
-      if(channels[i] == channel) { return static_cast<int>(i + 1U); }
+      if(channels[i] == channel) { return static_cast<int32_t>(i + 1U); }
     }
-    return static_cast<int>(count);
+    return static_cast<int32_t>(count);
   }
 
-  void updateRssi(int8_t& smoothed, int8_t& trend, int rssi, bool average) {
-    int value = rssi;
+  void updateRssi(int8_t& smoothed, int8_t& trend, int32_t rssi, bool average) {
+    int32_t value = rssi;
     // Divisions by 16 round toward zero, as the SDK's do.
     if(average && smoothed != 0) { value = (rssi * 3 + smoothed * 13) / 16; }
     if(smoothed != 0) {
@@ -61,7 +61,7 @@ namespace Esp8266Net80211::CnxRules {
     smoothed = static_cast<int8_t>(value);
   }
 
-  int8_t nextStateMetric(int8_t state, int delta, int mode, bool current) {
+  int8_t nextStateMetric(int8_t state, int32_t delta, int32_t mode, bool current) {
     int8_t value = state;
     if(mode == metricAdd) {
       value = static_cast<int8_t>(delta + state);
@@ -73,7 +73,7 @@ namespace Esp8266Net80211::CnxRules {
     return (value > ceiling) ? ceiling : value;
   }
 
-  int8_t nextAge(int8_t age, int delta, int mode) {
+  int8_t nextAge(int8_t age, int32_t delta, int32_t mode) {
     if(mode == metricAdd) { return static_cast<int8_t>(delta + age); }
     if(mode == metricSet) { return static_cast<int8_t>(delta); }
     return age;

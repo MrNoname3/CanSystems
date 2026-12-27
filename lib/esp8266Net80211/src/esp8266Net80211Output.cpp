@@ -53,8 +53,8 @@ void sdkPbufRef(void* p) asm("pbuf_ref");
 uint8_t* ieee80211_add_rates(uint8_t* frm, const uint8_t* rates);
 uint8_t* ieee80211_add_xrates(uint8_t* frm, const uint8_t* rates);
 uint16_t ieee80211_getcapinfo(const uint8_t* channel);
-void* ieee80211_alloc_proberesp(uint8_t* vif, int legacy);
-void* ieee80211_alloc_deauth(const uint8_t* vif, const uint8_t* da, int reason);
+void* ieee80211_alloc_proberesp(uint8_t* vif, int32_t legacy);
+void* ieee80211_alloc_deauth(const uint8_t* vif, const uint8_t* da, int32_t reason);
 void* ieee80211_beacon_alloc(uint8_t* vif, uint8_t* offsets);
 }
 
@@ -103,8 +103,8 @@ namespace {
   }
 
   // The state the simple-pair module reports (g_ic + 0x1e0 -> its state function), -1 without one.
-  int simplePairState() {
-    using StateFunction = int (*)();
+  int32_t simplePairState() {
+    using StateFunction = int32_t (*)();
     StateFunction* const holder = field<StateFunction*>(g_ic, 0x1e0);
     return (holder == nullptr || *holder == nullptr) ? -1 : (*holder)();
   }
@@ -172,7 +172,7 @@ namespace {
   uint32_t readMacClock() { return *reinterpret_cast<volatile uint32_t*>(macClock); }
 
   // Queues a frame while the radio is away from the channel, sends it otherwise.
-  int sendOrQueue(void* m) {
+  int32_t sendOrQueue(void* m) {
     if(chm_check_same_channel() == 0) {
       field<void*>(m, 0x20) = nullptr;
       *field<void**>(g_ic, 0x1d0) = m;
@@ -345,7 +345,7 @@ namespace {
   void* buildAssocRequest(uint8_t* vif, uint8_t* node, bool reassociation) {
     uint8_t* frm = nullptr;
     const uint32_t length = keptLength(0x154) + manufacturerLength(0x170) + keptLength(0x148) + ratesLength(47U, 54U) + xratesLength() + keptLength(0x14c) + keptLength(0x140) + 92U;
-    void* const m = ieee80211_getmgtframe(&frm, 24, static_cast<int>(length));
+    void* const m = ieee80211_getmgtframe(&frm, 24, static_cast<int32_t>(length));
     if(m == nullptr) { return nullptr; }
     field<uint16_t>(m, 0x14) = 24;
     const uint32_t channelFlags = *field<uint32_t*>(node, 0x78);
@@ -382,7 +382,7 @@ namespace {
   void* buildAssocResponse(uint8_t* vif, const uint8_t* node, uint32_t status) {
     uint8_t* frm = nullptr;
     const uint32_t length = ratesLength(9U, 16U) + xratesLength() + keptLength(0x144) + manufacturerLength(0x174) + 86U + Esp8266Wpa::Ie::wmmParameterLength;
-    void* const m = ieee80211_getmgtframe(&frm, 24, static_cast<int>(length));
+    void* const m = ieee80211_getmgtframe(&frm, 24, static_cast<int32_t>(length));
     if(m == nullptr) { return nullptr; }
     field<uint16_t>(m, 0x14) = 24;
     field<uint16_t>(frm, 0) = ieee80211_getcapinfo(currentChannel());
@@ -458,7 +458,7 @@ namespace {
   }
 
   // The pool a dropped probe response's buffer goes back to, by its size.
-  int recycleType(uint32_t length) {
+  int32_t recycleType(uint32_t length) {
     if(length > 0x100U) { return 6; }
     return (length > 0x40U) ? 4 : 5;
   }
@@ -467,7 +467,7 @@ namespace {
 
 extern "C" {
 
-int ieee80211_output_pbuf(void* netif, void* p) {
+int32_t ieee80211_output_pbuf(void* netif, void* p) {
   uint8_t* const vif = field<uint8_t*>(netif, 0x1c);
   if(field<int32_t>(vif, 0x44) != 5 || p == nullptr) { return 1; }
   const uint8_t* const eh = field<uint8_t*>(p, 4);
@@ -508,13 +508,13 @@ int ieee80211_output_pbuf(void* netif, void* p) {
     ieee80211_pwrsave(node, m);
     return 0;
   }
-  const int result = sendOrQueue(m);
+  const int32_t result = sendOrQueue(m);
   if(result != 0) { return result; }
   field<uint32_t>(g_ic, 0x138) = *reinterpret_cast<volatile uint32_t*>(frc2Count);
   return 0;
 }
 
-void ieee80211_send_setup(uint8_t* vif, void* m, uint8_t type, int tid, const uint8_t* sa, const uint8_t* da, const uint8_t* bssid) {
+void ieee80211_send_setup(uint8_t* vif, void* m, uint8_t type, int32_t tid, const uint8_t* sa, const uint8_t* da, const uint8_t* bssid) {
   uint8_t* node = field<uint8_t*>(vif, 0x90);
   const int8_t mode = field<int8_t>(vif, 0xc8);
   uint8_t* const wh = field<uint8_t*>(m, 0x10);
@@ -550,7 +550,7 @@ void ieee80211_send_setup(uint8_t* vif, void* m, uint8_t type, int tid, const ui
   field<uint8_t>(field<uint32_t*>(m, 0x24), 8) = g_ic[0x7d];
 }
 
-int ieee80211_mgmt_output(uint8_t* vif, void* m, uint8_t type) {
+int32_t ieee80211_mgmt_output(uint8_t* vif, void* m, uint8_t type) {
   uint8_t* const node = field<uint8_t*>(vif, 0x90);
   if(node == nullptr || field<void*>(vif, 0) == nullptr) { return 1; }
   setDescriptor(m);
@@ -567,7 +567,7 @@ int ieee80211_mgmt_output(uint8_t* vif, void* m, uint8_t type) {
 
 void ieee80211_tx_mgt_cb(void* /*packet*/) {}
 
-int ieee80211_send_nulldata(uint8_t* vif) {
+int32_t ieee80211_send_nulldata(uint8_t* vif) {
   uint8_t* const node = field<uint8_t*>(vif, 0x90);
   if(field<void*>(vif, 0) == nullptr || node == nullptr) { return 1; }
   const uint32_t flags = field<uint32_t>(node, 8);
@@ -619,7 +619,7 @@ uint8_t* ieee80211_add_xrates(uint8_t* frm, const uint8_t* rates) {
   return frm;
 }
 
-int ieee80211_send_probereq(void* unused, const uint8_t* sa, const uint8_t* da, const uint8_t* bssid, const uint8_t* ssid, uint32_t ssidLength, uint8_t queueBit) {
+int32_t ieee80211_send_probereq(void* unused, const uint8_t* sa, const uint8_t* da, const uint8_t* bssid, const uint8_t* ssid, uint32_t ssidLength, uint8_t queueBit) {
   (void)unused;
   uint8_t* const vif = staVif();
   const int32_t count = static_cast<int32_t>(rateCount());
@@ -627,10 +627,10 @@ int ieee80211_send_probereq(void* unused, const uint8_t* sa, const uint8_t* da, 
   const uint32_t xrates = (count < 8) ? 0U : static_cast<uint32_t>(count) - 5U;
   const uint32_t simplePair = (simplePairState() == 1) ? 11U : 0U;
   uint8_t* frm = nullptr;
-  void* const m = ieee80211_getmgtframe(&frm, 24, static_cast<int>(rates + xrates + keptLength(0x13c) + keptLength(0x150) + manufacturerLength(0x168) + simplePair));
+  void* const m = ieee80211_getmgtframe(&frm, 24, static_cast<int32_t>(rates + xrates + keptLength(0x13c) + keptLength(0x150) + manufacturerLength(0x168) + simplePair));
   if(m == nullptr) {
     static const char noBuffer[] = "no buf for probe, ie len %d\n";
-    sdkPrintf(noBuffer, static_cast<int>(keptLength(0x13c)));
+    sdkPrintf(noBuffer, static_cast<int32_t>(keptLength(0x13c)));
     return 1;
   }
   field<uint16_t>(m, 0x14) = 24;
@@ -669,7 +669,7 @@ uint16_t ieee80211_getcapinfo(const uint8_t* channel) {
   return capability;
 }
 
-int net80211_send_mgmt(uint8_t* vif, int subtype, uint32_t argument) {
+int32_t net80211_send_mgmt(uint8_t* vif, int32_t subtype, uint32_t argument) {
   uint8_t* const node = field<uint8_t*>(vif, 0x90);
   if(node == nullptr) { return 1; }
   void* m = nullptr;
@@ -697,7 +697,7 @@ int net80211_send_mgmt(uint8_t* vif, int subtype, uint32_t argument) {
   return ieee80211_mgmt_output(vif, m, static_cast<uint8_t>(subtype));
 }
 
-void* ieee80211_alloc_proberesp(uint8_t* vif, int legacy) {
+void* ieee80211_alloc_proberesp(uint8_t* vif, int32_t legacy) {
   uint8_t* const channel = currentChannel();
   field<uint8_t*>(vif, 0xd4) = channel;
   const int32_t count = static_cast<int32_t>(rateCount());
@@ -707,7 +707,7 @@ void* ieee80211_alloc_proberesp(uint8_t* vif, int legacy) {
   const uint32_t simplePair = (simplePairState() == 7) ? 11U : 0U;
   proberespLength = manufacturerLength(0x16c) + simplePair + keptLength(0x140) + field<uint32_t>(g_ic, 0x2bc) + rates + channelSwitch + xrates + 144U + Esp8266Wpa::Ie::wmmParameterLength;
   uint8_t* frm = nullptr;
-  void* const m = ieee80211_getmgtframe(&frm, 24, static_cast<int>(proberespLength));
+  void* const m = ieee80211_getmgtframe(&frm, 24, static_cast<int32_t>(proberespLength));
   if(m == nullptr) { return nullptr; }
   field<uint16_t>(m, 0x14) = 24;
   memset(frm, 0, 8);                            // timestamp, the hardware fills it in
@@ -739,7 +739,7 @@ void* ieee80211_alloc_proberesp(uint8_t* vif, int legacy) {
   return m;
 }
 
-int ieee80211_send_proberesp(uint8_t* vif, const uint8_t* da, int legacy) {
+int32_t ieee80211_send_proberesp(uint8_t* vif, const uint8_t* da, int32_t legacy) {
   void* const m = ieee80211_alloc_proberesp(vif, legacy);
   if(m == nullptr) { return 1; }
   setDescriptor(m);
@@ -756,7 +756,7 @@ int ieee80211_send_proberesp(uint8_t* vif, const uint8_t* da, int legacy) {
   return ppTxPkt(m);
 }
 
-void* ieee80211_alloc_deauth(const uint8_t* vif, const uint8_t* da, int reason) {
+void* ieee80211_alloc_deauth(const uint8_t* vif, const uint8_t* da, int32_t reason) {
   (void)vif;
   (void)da;
   uint8_t* frm = nullptr;
@@ -768,7 +768,7 @@ void* ieee80211_alloc_deauth(const uint8_t* vif, const uint8_t* da, int reason) 
   return m;
 }
 
-int ieee80211_send_deauth(uint8_t* vif, const uint8_t* da, int reason) {
+int32_t ieee80211_send_deauth(uint8_t* vif, const uint8_t* da, int32_t reason) {
   void* const m = ieee80211_alloc_deauth(vif, da, reason);
   if(m == nullptr) { return 1; }
   setDescriptor(m);
@@ -782,7 +782,7 @@ int ieee80211_send_deauth(uint8_t* vif, const uint8_t* da, int reason) {
 
 // wifi_send_pkt_freedom(): a raw data frame, beacon or probe; -4 busy, -3 bad length, -2 a frame
 // of another kind, -1 no buffer.
-int ieee80211_freedom_output(const uint8_t* vif, const uint8_t* frame, uint32_t length, int sequence) {
+int32_t ieee80211_freedom_output(const uint8_t* vif, const uint8_t* frame, uint32_t length, int32_t sequence) {
   if(g_ic[0x1ff] == 0U) { return -4; }
   if(frame == nullptr || length < 24U || static_cast<int32_t>(length) > 0x578) { return -3; }
   const uint8_t type = frame[0] & 0x0cU;
@@ -790,7 +790,7 @@ int ieee80211_freedom_output(const uint8_t* vif, const uint8_t* frame, uint32_t 
   const bool allowed = (frame[1] & 0x40U) == 0U && (type == 8U || (type == 0U && (subtype == 0x80U || subtype == 0x40U || subtype == 0x50U)));
   if(!allowed) { return -2; }
   uint8_t* frm = nullptr;
-  void* const m = ieee80211_getmgtframe(&frm, 0, static_cast<int>(length));
+  void* const m = ieee80211_getmgtframe(&frm, 0, static_cast<int32_t>(length));
   if(m == nullptr) { return -1; }
   memcpy(frm, frame, length);
   field<uint16_t>(m, 0x14) = 24;
@@ -904,7 +904,7 @@ extern "C" void* ieee80211_beacon_alloc(uint8_t* vif, uint8_t* offsets) {
   const uint32_t simplePair = (simplePairState() == 7) ? 11U : 0U;
   const uint32_t length = simplePair + channelSwitch + field<uint32_t>(g_ic, 0x2bc) + rates + xrates + manufacturerLength(0x164) + 163U + Esp8266Wpa::Ie::wmmParameterLength;
   uint8_t* frm = nullptr;
-  void* const m = ieee80211_getmgtframe(&frm, 24, static_cast<int>(length));
+  void* const m = ieee80211_getmgtframe(&frm, 24, static_cast<int32_t>(length));
   if(m == nullptr) { return nullptr; }
   field<uint16_t>(m, 0x14) = 24;
   beaconConstruct(m, frm, offsets, vif);

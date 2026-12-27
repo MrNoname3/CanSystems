@@ -40,7 +40,7 @@ namespace {
   constexpr uint32_t channelFlags = 0x83U;        // 2 GHz, CCK and OFDM
   constexpr size_t vifSize = 0x2a0U;
   constexpr size_t nodeSize = 0x118U;
-  constexpr int freedomCallbackId = Esp8266Pp::txCallbackFreedom;
+  constexpr int32_t freedomCallbackId = Esp8266Pp::txCallbackFreedom;
   constexpr uint8_t phyModeB = 1U;
   constexpr uint8_t countryAuto = 0U;
   constexpr uint8_t countryConfigured = 1U;
@@ -73,7 +73,7 @@ uint8_t g_ic[1704] __attribute__((aligned(4)));
 extern const uint32_t ieee80211_opcap[2];
 alignas(4) const uint32_t ieee80211_opcap[2] PROGMEM = { 1U, 0x400U };
 
-int ieee80211_mhz2ieee(uint32_t frequency, uint32_t flags);
+int32_t ieee80211_mhz2ieee(uint32_t frequency, uint32_t flags);
 void ieee80211_regdomain_attach(uint8_t* ic);
 
 namespace {
@@ -92,7 +92,7 @@ namespace {
 
   // A virtual interface of this mode (0 station, 1 soft AP) and its own node, which starts out
   // with the broadcast address. Returns null, with nothing allocated, when memory runs out.
-  uint8_t* newVif(uint32_t mode, size_t nodeOffset, int vifLine, int nodeLine, int freeLine) {
+  uint8_t* newVif(uint32_t mode, size_t nodeOffset, int32_t vifLine, int32_t nodeLine, int32_t freeLine) {
     uint8_t* const vif = static_cast<uint8_t*>(pvPortZalloc(vifSize, sourceFile, vifLine));
     if(vif == nullptr) { return nullptr; }
     field<uint32_t>(vif, 0xc8) = mode;
@@ -107,7 +107,7 @@ namespace {
     return vif;
   }
 
-  void freeVif(size_t slot, size_t nodeOffset, int line) {
+  void freeVif(size_t slot, size_t nodeOffset, int32_t line) {
     uint8_t*& vif = field<uint8_t*>(g_ic, slot);
     if(vif == nullptr) { return; }
     vPortFree(field<uint8_t*>(vif, nodeOffset), sourceFile, line);
@@ -121,15 +121,15 @@ namespace {
 
 // A management frame's buffer, `headroom` bytes for the header and `length` for the body, from
 // the pool its size falls in; `*body` is where the body goes.
-void* net80211_getmgtframe(uint8_t** body, int headroom, int length) {
+void* net80211_getmgtframe(uint8_t** body, int32_t headroom, int32_t length) {
   const uint32_t size = roundup2(static_cast<uint32_t>(headroom + length), 4U);
-  int type = 5;                                   // up to 64 bytes
+  int32_t type = 5;                               // up to 64 bytes
   if(size > 256U) {
     type = 6;
   } else if(size >= 65U) {
     type = 4;
   }
-  uint8_t* const m = static_cast<uint8_t*>(esf_buf_alloc(nullptr, type, static_cast<int>(size)));
+  uint8_t* const m = static_cast<uint8_t*>(esf_buf_alloc(nullptr, type, static_cast<int32_t>(size)));
   if(m != nullptr) {
     uint8_t* const buffer = reinterpret_cast<uint8_t*>(reinterpret_cast<uint32_t* const*>(m + 4)[0][1]);
     *body = buffer + headroom;
@@ -137,10 +137,10 @@ void* net80211_getmgtframe(uint8_t** body, int headroom, int length) {
   return m;
 }
 
-int ieee80211_mhz2ieee(uint32_t frequency, uint32_t flags) {
+int32_t ieee80211_mhz2ieee(uint32_t frequency, uint32_t flags) {
   if(frequency == 2484U) { return 14; }
-  if(frequency <= 2483U) { return (static_cast<int>(frequency) - 2407) / 5; }
-  if((flags & 0x80U) != 0U) { return static_cast<int>((frequency - 2512U) / 20U) + 15; }
+  if(frequency <= 2483U) { return (static_cast<int32_t>(frequency) - 2407) / 5; }
+  if((flags & 0x80U) != 0U) { return static_cast<int32_t>((frequency - 2512U) / 20U) + 15; }
   return -1;
 }
 
@@ -182,7 +182,7 @@ void ieee80211_rate_ref_init() {
 // Sent: tells the raw frame sender's callback whether the frame left (0) or not (1).
 void ieee80211_freedom_inside_cb(void* m) {
   g_ic[0x1ff] = 1U;
-  using Done = void (*)(int failed);
+  using Done = void (*)(int32_t failed);
   const Done done = field<Done>(g_ic, 0x1ec);
   if(m == nullptr) { return; }
   const uint8_t* const status = field<uint8_t*>(static_cast<uint8_t*>(m), 0x24);
@@ -269,9 +269,9 @@ namespace {
 // The interfaces of operating mode `mode` (0 none, 1 station, 2 soft AP, 3 both): those the mode
 // has are allocated if they are not yet, the other one is freed. Returns 0 when memory runs out;
 // a mode past 3 changes nothing.
-int wifi_mode_set(uint32_t mode) {
+int32_t wifi_mode_set(uint32_t mode) {
   sdkPrintf(modeText);
-  int ok = 1;
+  int32_t ok = 1;
   if(mode == 0U) {
     sdkPrintf(nullText);
   } else if(mode <= 3U) {
@@ -364,10 +364,10 @@ uint32_t ieee80211_regdomain_update(uint8_t* node, const uint8_t* ie) {
   uint8_t* const country = node + 0x10c;
   memset(country, 0, 6U);
   if(ie == nullptr) { return 0U; }
-  const int subbands = (static_cast<int>(ie[1]) - 3) / 3;
+  const int32_t subbands = (static_cast<int32_t>(ie[1]) - 3) / 3;
   if(static_cast<uint8_t>(subbands) >= 2U) { return 0U; }
   uint8_t parsed[6] = { ie[2], ie[3], ie[4], 0U, 0U, 0U };
-  for(int i = 0; i < subbands; ++i) {
+  for(int32_t i = 0; i < subbands; ++i) {
     const uint8_t first = ie[5 + (3 * i)];
     const uint8_t count = ie[6 + (3 * i)];
     if((first <= 14U) && ((first + count) < 16)) {

@@ -67,10 +67,10 @@ namespace {
   const std::vector<uint8_t> saePmkid = hex("8747a600eea3f9f22475df58ca1e5498");
 
   // Runs hunting-and-pecking for the J.10 inputs; returns the step count, or 0 on failure.
-  unsigned huntJ10(uint8_t pwe[Sae::pointLength]) {
+  uint32_t huntJ10(uint8_t pwe[Sae::pointLength]) {
     Sae::HuntAndPeck hunt;
     if(!hunt.begin(saeAddr1.data(), saeAddr2.data(), bytes(saePassword), strlen(saePassword), testRandom)) { return 0U; }
-    unsigned steps = 0U;
+    uint32_t steps = 0U;
     bool done = false;
     while(!done) {
       done = hunt.step();

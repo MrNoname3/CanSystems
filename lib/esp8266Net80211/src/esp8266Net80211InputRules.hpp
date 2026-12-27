@@ -49,7 +49,7 @@ namespace Esp8266Net80211::InputRules {
 
   /// @brief Receives an ESP manufacturer element: the frame type, the transmitter, the element's
   /// manufacturer OUI, its data and their length, and the signal strength.
-  using ManufacturerCallback = void (*)(int type, const uint8_t* sa, const uint8_t* oui, const uint8_t* data, uint8_t length, int rssi);
+  using ManufacturerCallback = void (*)(int32_t type, const uint8_t* sa, const uint8_t* oui, const uint8_t* data, uint8_t length, int32_t rssi);
 
   /// @brief What parseBeacon() needs besides the frame.
   struct BeaconContext {
@@ -57,8 +57,8 @@ namespace Esp8266Net80211::InputRules {
     bool preStandardHt;                           ///< take Broadcom's HT elements when no standard one came first
     const uint8_t* timBase;
     ManufacturerCallback manufacturer;            ///< or nullptr
-    int frameType;                                ///< what manufacturer gets as its type
-    int rssi;                                     ///< what manufacturer gets as the signal strength
+    int32_t frameType;                            ///< what manufacturer gets as its type
+    int32_t rssi;                                 ///< what manufacturer gets as the signal strength
   };
 
   /// @brief Parses a beacon or probe response: wh its 802.11 header, bodyLength the bytes after it.

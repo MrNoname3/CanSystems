@@ -25,10 +25,10 @@ void rom_chip_v5_disable_cca();
 
 void ram_tx_mac_enable();
 void ram_tx_mac_disable();
-int chip_v6_set_chanfreq(uint32_t frequency, int calibrate, int unused);
-int chip_v6_initialize_bb();
-int rtc_mem_recovery(void* first, const void* last, uint32_t offset);
-bool rtc_mem_check(int check);
+int32_t chip_v6_set_chanfreq(uint32_t frequency, int32_t calibrate, int32_t unused);
+int32_t chip_v6_initialize_bb();
+int32_t rtc_mem_recovery(void* first, const void* last, uint32_t offset);
+bool rtc_mem_check(int32_t check);
 
 void (**g_phyFuns)();
 PhySettings chip6_phy_init_ctrl;
@@ -69,7 +69,7 @@ namespace {
   bool registered;
 
   // The chip has nothing to do for these two of the table's operations.
-  int deleteChannel() { return 0; }
+  int32_t deleteChannel() { return 0; }
   void setSense() {}
 
   const PhyOperations operations = { chip_v6_rf_init, chip_v6_set_chanfreq, chip_v6_set_chan, deleteChannel, rom_chip_v5_enable_cca, rom_chip_v5_disable_cca, chip_v6_initialize_bb, setSense };
@@ -383,22 +383,22 @@ void ram_tx_mac_enable() {}
 void ram_tx_mac_disable() {}
 
 // Copies the words from `first` to the one `last` is in to the RTC memory; returns their bytes.
-int rtc_mem_backup(const void* first, const void* last, uint32_t offset) {
+int32_t rtc_mem_backup(const void* first, const void* last, uint32_t offset) {
   const uint32_t* source = static_cast<const uint32_t*>(first);
   const uint32_t words = wordsBetween(first, last);
   for(uint32_t i = 0U; i < words; i++) { reg(rtcMemory + offset + i * 4U) = source[i]; }
-  return static_cast<int>(words * 4U);
+  return static_cast<int32_t>(words * 4U);
 }
 
-int rtc_mem_recovery(void* first, const void* last, uint32_t offset) {
+int32_t rtc_mem_recovery(void* first, const void* last, uint32_t offset) {
   uint32_t* target = static_cast<uint32_t*>(first);
   const uint32_t words = wordsBetween(first, last);
   for(uint32_t i = 0U; i < words; i++) { target[i] = reg(rtcMemory + offset + i * 4U); }
-  return static_cast<int>(words * 4U);
+  return static_cast<int32_t>(words * 4U);
 }
 
 // Checks the calibration's checksum, true when it is wrong, or writes it.
-bool rtc_mem_check(int check) {
+bool rtc_mem_check(int32_t check) {
   uint32_t sum = 0U;
   for(uint32_t i = 0U; i < rtcWords; i++) { sum += reg(rtcMemory + i * 4U); }
   if(check != 0) { return reg(rtcChecksum) != ~sum; }
@@ -407,9 +407,9 @@ bool rtc_mem_check(int check) {
 }
 
 // The same for a table whose last word is its checksum.
-bool phy_check_data_table(uint32_t* table, int count, int check) {
+bool phy_check_data_table(uint32_t* table, int32_t count, int32_t check) {
   uint32_t sum = 0U;
-  for(int i = 0; i < count - 1; i++) { sum += table[i]; }
+  for(int32_t i = 0; i < count - 1; i++) { sum += table[i]; }
   if(check != 0) { return table[count - 1] != ~sum; }
   table[count - 1] = ~sum;
   return false;
@@ -463,7 +463,7 @@ void sleep_set_rxpbus(uint32_t on) {
 }
 
 // Calibrates the baseband's PLL, with the CPU on 80 MHz meanwhile.
-void bbpll_cal(int thorough) {
+void bbpll_cal(int32_t thorough) {
   const uint32_t clock = reg(systemClock);
   clearBits(systemClock, 1U);
   ets_update_cpu_frequency(80U);
@@ -484,7 +484,7 @@ void periodic_cal() {
 }
 
 // Calibrates on every second call.
-void periodic_cal_top(int /*unused*/) {
+void periodic_cal_top(int32_t /*unused*/) {
   if(periodic_cal_flag == 0U) {
     periodic_cal_flag = 1U;
     return;
@@ -515,17 +515,17 @@ void chip_v6_set_chan_misc(uint32_t channel) {
   int8_t attenuation[6];
   tx_atten_set_interp(channel & 0xffU, &attenuation[0]);
   chip_v6_rxmax_ext(rxmax_ext_level);
-  rom(Rom::setNoiseFloor, static_cast<int>(state.noiseFloor));
+  rom(Rom::setNoiseFloor, static_cast<int32_t>(state.noiseFloor));
   ets_delay_us(30U);
 }
 
-int chip_v6_set_chanfreq(uint32_t frequency, int /*calibrate*/, int /*unused*/) {
-  chip_v6_set_chan(rom<int>(Rom::frequencyToChannel, frequency, 0x80U));
+int32_t chip_v6_set_chanfreq(uint32_t frequency, int32_t /*calibrate*/, int32_t /*unused*/) {
+  chip_v6_set_chan(rom<int32_t>(Rom::frequencyToChannel, frequency, 0x80U));
   return 0;
 }
 
 // Brings the baseband up, calibrating what the RTC memory did not keep.
-int chip_v6_initialize_bb() {
+int32_t chip_v6_initialize_bb() {
   PhyCalibration& state = chip6_sleep_params;
   const PhySettings& settings = chip6_phy_init_ctrl;
   writeAnalog(0x61U, 1U, 7U, 0x51U);
@@ -539,7 +539,7 @@ int chip_v6_initialize_bb() {
   }
   initTransmitCapacitors();
   initTransmitPower(settings.lowPower == 0U);
-  const int attenuation = std::max<int>(static_cast<int8_t>(state.attenuation[3][3] + 31), 0);
+  const int32_t attenuation = std::max<int32_t>(static_cast<int8_t>(state.attenuation[3][3] + 31), 0);
   ram_rfcal_txiq(&state.flags, &state.transmitIq[0], tx_rf_ana_gain, 0x40U, static_cast<uint32_t>(attenuation), 0, 0U, 1U);
   if(rx_table_renew_en != 0U) { chip_v6_set_chan(6); }
   configureReceiver();
@@ -554,7 +554,7 @@ int chip_v6_initialize_bb() {
 }
 
 // Brings the whole PHY up, from the calibration in the RTC memory where that may be used.
-int register_chipv6_phy(uint8_t* initData) {
+int32_t register_chipv6_phy(uint8_t* initData) {
   const PhyCalibration& state = chip6_sleep_params;
   const PhySettings& settings = chip6_phy_init_ctrl;
   const bool first = !registered;

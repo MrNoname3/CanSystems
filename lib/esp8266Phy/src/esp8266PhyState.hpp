@@ -198,15 +198,15 @@ namespace Esp8266Phy {
 
   /// @brief A value measured on channels 1, 6, 11 and 14, at `channel`.
   template<typename T>
-  T atChannel(uint32_t channel, int one, int six, int eleven, int fourteen) {
-    const int number = static_cast<int>(channel);
+  T atChannel(uint32_t channel, int32_t one, int32_t six, int32_t eleven, int32_t fourteen) {
+    const int32_t number = static_cast<int32_t>(channel);
     if(channel < 7U) { return static_cast<T>(one + ((number - 1) * (six - one)) / 5); }
     if(channel < 12U) { return static_cast<T>(six + ((number - 6) * (eleven - six)) / 5); }
     if(channel < 14U) { return static_cast<T>(eleven + ((number * 5 - 55) * (fourteen - eleven)) / 22); }
     return static_cast<T>(fourteen);
   }
 
-  constexpr int limited(int value, int low, int high) {
+  constexpr int32_t limited(int32_t value, int32_t low, int32_t high) {
     if(value < low) { return low; }
     return (value > high) ? high : value;
   }
@@ -217,7 +217,7 @@ namespace Esp8266Phy {
   /// @brief The RF PLL's divider with 16 fractional bits, less 32: it runs at 4/3 of the frequency.
   /// @param offset is added to the frequency, in 1/1024 MHz
   /// @param crystal is PhySettings::crystal
-  constexpr uint32_t pllDivider(uint32_t frequency, int offset, uint8_t crystal) {
+  constexpr uint32_t pllDivider(uint32_t frequency, int32_t offset, uint8_t crystal) {
     uint32_t megahertz = 40U;
     if(crystal == 1U) { megahertz = 26U; }
     if(crystal == 2U) { megahertz = 24U; }

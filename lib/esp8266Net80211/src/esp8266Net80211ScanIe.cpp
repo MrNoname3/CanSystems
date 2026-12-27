@@ -44,17 +44,17 @@ namespace Esp8266Net80211::ScanIe {
 
     // A suite list after the group suite: its count, then that many suites. `bits` is cleared
     // before the count is checked, as the SDK's parser does.
-    bool readSuites(const uint8_t*& pos, int& left, int32_t& bits, int32_t (*map)(uint32_t, uint32_t), uint32_t oui) {
+    bool readSuites(const uint8_t*& pos, int32_t& left, int32_t& bits, int32_t (*map)(uint32_t, uint32_t), uint32_t oui) {
       left -= 2;
       bits = 0;
       const uint16_t count = le16(pos);
       pos += 2;
-      if((count == 0U) || (left < static_cast<int>(count * selectorLength))) { return false; }
+      if((count == 0U) || (left < static_cast<int32_t>(count * selectorLength))) { return false; }
       uint32_t collected = 0U;
       for(uint16_t i = 0U; i < count; i++) {
         collected |= static_cast<uint32_t>(map(be32(pos), oui));
         pos += selectorLength;
-        left -= static_cast<int>(selectorLength);
+        left -= static_cast<int32_t>(selectorLength);
       }
       bits = static_cast<int32_t>(collected);
       return true;
@@ -71,16 +71,16 @@ namespace Esp8266Net80211::ScanIe {
       out.keyMgmt = keyMgmtIeee8021x;
     }
 
-    int parseRsn(const uint8_t* element, size_t length, Data& out) {
+    int32_t parseRsn(const uint8_t* element, size_t length, Data& out) {
       defaults(out, protoRsn, cipherCcmp);
       if(length < 4U) { return -1; }
       if((element[0] != elementRsn) || (element[1] != length - 2U) || (le16(element + 2) != 1U)) { return -2; }
       const uint8_t* pos = element + 4;
-      int left = static_cast<int>(length) - 4;
+      int32_t left = static_cast<int32_t>(length) - 4;
       if(length >= 8U) {
         out.group = cipherBits(be32(pos), rsnOui);
         pos += selectorLength;
-        left -= static_cast<int>(selectorLength);
+        left -= static_cast<int32_t>(selectorLength);
       } else if(length >= 5U) {
         return -3;
       }
@@ -100,7 +100,7 @@ namespace Esp8266Net80211::ScanIe {
       pos += 2;
       if(left < 2) { return 0; }
       out.pmkidCount = le16(pos);
-      if(left - 2 < static_cast<int>(static_cast<size_t>(out.pmkidCount) * pmkidLength)) {
+      if(left - 2 < static_cast<int32_t>(static_cast<size_t>(out.pmkidCount) * pmkidLength)) {
         out.pmkidCount = 0;
         return -9;
       }
@@ -108,18 +108,18 @@ namespace Esp8266Net80211::ScanIe {
       return 0;
     }
 
-    int parseWpa(const uint8_t* element, size_t length, Data& out) {
+    int32_t parseWpa(const uint8_t* element, size_t length, Data& out) {
       defaults(out, protoWpa, cipherTkip);
       if(length < 8U) { return -1; }
       if((element[0] != elementVendor) || (element[1] != length - 2U) || (be32(element + 2) != wpaElementType) || (le16(element + 6) != 1U)) {
         return -2;
       }
       const uint8_t* pos = element + 8;
-      int left = static_cast<int>(length) - 8;
+      int32_t left = static_cast<int32_t>(length) - 8;
       if(length >= 12U) {
         out.group = cipherBits(be32(pos), wpaOui);
         pos += selectorLength;
-        left -= static_cast<int>(selectorLength);
+        left -= static_cast<int32_t>(selectorLength);
       } else if(length > 8U) {
         return -3;
       }
@@ -137,7 +137,7 @@ namespace Esp8266Net80211::ScanIe {
       return 0;
     }
 
-    int hexDigit(char c) {
+    int32_t hexDigit(char c) {
       if((c >= '0') && (c <= '9')) { return c - '0'; }
       if((c >= 'a') && (c <= 'f')) { return c - 'a' + 10; }
       if((c >= 'A') && (c <= 'F')) { return c - 'A' + 10; }
@@ -154,22 +154,22 @@ namespace Esp8266Net80211::ScanIe {
 
   }  // namespace
 
-  int parse(const uint8_t* element, size_t length, Data& out) {
+  int32_t parse(const uint8_t* element, size_t length, Data& out) {
     if((length != 0U) && (element[0] == elementRsn)) { return parseRsn(element, length, out); }
     return parseWpa(element, length, out);
   }
 
-  int hexByte(const char* hex) {
-    const int high = hexDigit(hex[0]);
+  int32_t hexByte(const char* hex) {
+    const int32_t high = hexDigit(hex[0]);
     if(high < 0) { return -1; }
-    const int low = hexDigit(hex[1]);
+    const int32_t low = hexDigit(hex[1]);
     if(low < 0) { return -1; }
-    return static_cast<int>((static_cast<uint32_t>(high) << 4U) | static_cast<uint32_t>(low));
+    return static_cast<int32_t>((static_cast<uint32_t>(high) << 4U) | static_cast<uint32_t>(low));
   }
 
   bool hexToBytes(const char* hex, uint8_t* out, size_t length) {
     for(size_t i = 0U; i < length; i++) {
-      const int value = hexByte(hex + 2U * i);
+      const int32_t value = hexByte(hex + 2U * i);
       if(value < 0) { return false; }
       out[i] = static_cast<uint8_t>(value);
     }

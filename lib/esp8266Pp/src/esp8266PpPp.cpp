@@ -82,7 +82,7 @@ namespace {
     int16_t retries;
     uint8_t active;
     uint8_t forced;
-    void (*callback)(void* argument, int status);
+    void (*callback)(void* argument, int32_t status);
     void* argument;
   };
 
@@ -144,7 +144,7 @@ void ppPeocessRxPktHdr(uint8_t* header);
 void pp_tx_idle_timeout(void* argument);
 void freq_change_check_scan_work(int16_t offset);
 void DefFreqCalTimerCB(void* argument);
-int ppProcessTxQ(uint8_t index);
+int32_t ppProcessTxQ(uint8_t index);
 void ppDiscardMPDU(EsfBuf* buffer);
 }
 
@@ -1063,7 +1063,7 @@ void ppPeocessRxPktHdr(uint8_t* header) {
 }
 
 // Sends or discards the group frames held for the DTIM.
-void HdlAllBuffedEb(int discard) {
+void HdlAllBuffedEb(int32_t discard) {
   if(total_buffed_eb_num == 0U) { return; }
   uint8_t remaining = 0U;
   do {
@@ -1086,7 +1086,7 @@ void HdlAllBuffedEb(int discard) {
 }
 
 // Takes a frame to send. lib/esp8266Wpa's ppTxPkt(), which the senders call, stands in front of it.
-int ppSendPkt(void* packet) {
+int32_t ppSendPkt(void* packet) {
   EsfBuf* const buffer = static_cast<EsfBuf*>(packet);
   const TxControl* control = controlOf(buffer);
   if(acOfTid(control->info & 0xfU) != ((control->info >> 20U) & 7U)) { halt(630U); }
@@ -1145,7 +1145,7 @@ void ppProcessWaitQ() {
   }
 }
 
-int ppRegisterTxCallback(void (*callback)(void* packet), int id) {
+int32_t ppRegisterTxCallback(void (*callback)(void* packet), int32_t id) {
   const uint32_t bit = 1U << (static_cast<uint32_t>(id) & 0x1fU);
   if((txq->callbackMask & bit) != 0U) { return 1; }
   txq->callbackMask |= bit;
@@ -1153,7 +1153,7 @@ int ppRegisterTxCallback(void (*callback)(void* packet), int id) {
   return 0;
 }
 
-int ppUnregisterTxCallback(int id) {
+int32_t ppUnregisterTxCallback(int32_t id) {
   const uint32_t bit = 1U << (static_cast<uint32_t>(id) & 0x1fU);
   if((txq->callbackMask & bit) == 0U) { return 1; }
   txq->callbackMask &= ~bit;
@@ -1178,7 +1178,7 @@ void ppRecycleRxPkt(void* packet) {
 }
 
 // 0 when lmac and all queues are idle; queues that ran empty are dropped on the way.
-int ppCheckTxIdle(int interface) {
+int32_t ppCheckTxIdle(int32_t interface) {
   if(interface != 0) { ets_intr_lock(); }
   bool busy = false;
   for(uint32_t i = 0U; i < 4U; i++) {
@@ -1211,7 +1211,7 @@ void pp_tx_idle_timeout(void* /*argument*/) {
 
 uint8_t freq_change_sta_scan_force_enable() { return freq_change_sta_scan.forced; }
 
-void freq_changle_sta_scan_do_cb(int status) {
+void freq_changle_sta_scan_do_cb(int32_t status) {
   if(status == 0 && freq_change_sta_scan.count == 0 && freq_change_sta_scan_force_enable() == 1U) { return; }
   void* const argument = freq_change_sta_scan.argument;
   if(argument == g_ic + 0x17c) {
@@ -1222,7 +1222,7 @@ void freq_changle_sta_scan_do_cb(int status) {
   }
 }
 
-void freq_change_check_scan_start(void (*callback)(void* argument, int status), void* argument) {
+void freq_change_check_scan_start(void (*callback)(void* argument, int32_t status), void* argument) {
   freq_change_sta_scan.count = 0;
   freq_change_sta_scan.average = 0;
   freq_change_sta_scan.sum = 0;
@@ -1233,7 +1233,7 @@ void freq_change_check_scan_start(void (*callback)(void* argument, int status), 
 
 // After a scan: applies the frequency offset its probe responses gave, or scans again at offsets
 // 0 and -200 while the station has not found its AP.
-void freq_change_check_scan_done(int status, uint32_t type) {
+void freq_change_check_scan_done(int32_t status, uint32_t type) {
   const uint8_t* const channel = chm_get_current_channel();
   freq_change_sta_scan.active = 0U;
   bool retry = false;
@@ -1335,7 +1335,7 @@ void pp_attach() {
 
 // Sends the next frame of an access category: -1 while lmac is busy with it, -2 when there is
 // none.
-int IRAM_ATTR ppProcessTxQ(uint8_t index) {
+int32_t IRAM_ATTR ppProcessTxQ(uint8_t index) {
   ets_intr_lock();
   if(lmacIsIdle(index) == 0U) {
     ets_intr_unlock();
@@ -1413,7 +1413,7 @@ void IRAM_ATTR ppDiscardMPDU(EsfBuf* buffer) {
 
 // Posts a signal to pp's task once until the task takes it; a watchdog signal that cannot be
 // posted feeds the watchdogs here.
-int IRAM_ATTR pp_post(uint32_t signal) {
+int32_t IRAM_ATTR pp_post(uint32_t signal) {
   ets_intr_lock();
   if(posted[signal] != 0U) {
     ets_intr_unlock();
@@ -1422,7 +1422,7 @@ int IRAM_ATTR pp_post(uint32_t signal) {
   posted[signal] = 1U;
   ets_intr_unlock();
   if(signal == signalWdt) { wdtPending = 1U; }
-  const int result = ets_post(ppTaskPriority, static_cast<ETSSignal>(signal), 0) ? 1 : 0;
+  const int32_t result = ets_post(ppTaskPriority, static_cast<ETSSignal>(signal), 0) ? 1 : 0;
   if(result != 0 && signal == signalWdt) {
     ets_intr_lock();
     softWdtCount = 0U;
@@ -1433,7 +1433,7 @@ int IRAM_ATTR pp_post(uint32_t signal) {
   return result;
 }
 
-int IRAM_ATTR pp_post2(uint32_t priority, uint32_t signal, uint32_t parameter) {
+int32_t IRAM_ATTR pp_post2(uint32_t priority, uint32_t signal, uint32_t parameter) {
   if(tcb[11] >= 32U) { return 1; }
   return ets_post(static_cast<uint8_t>(priority), static_cast<ETSSignal>(signal), parameter) ? 1 : 0;
 }

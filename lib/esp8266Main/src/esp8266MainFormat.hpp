@@ -13,12 +13,12 @@ namespace Esp8266Main::Format {
   /// @brief Writes at most size bytes, the terminator included; nothing at all for size 0. A size
   /// that reaches past the end of the address space, such as SIZE_MAX, is no bound.
   /// @return The length of the whole text, whether it fitted or not.
-  int print(char* buf, size_t size, const char* fmt, va_list args);
+  int32_t print(char* buf, size_t size, const char* fmt, va_list args);
 
   /// @brief Takes the last digit off n in base 10, or 16 for any other base, and returns it.
-  uint32_t divide(uint32_t* n, int base);
+  uint32_t divide(uint32_t* n, int32_t base);
 
   /// @brief Reads a decimal number and moves s past it.
-  int skipAtoi(const char** s);
+  int32_t skipAtoi(const char** s);
 
 }  // namespace Esp8266Main::Format

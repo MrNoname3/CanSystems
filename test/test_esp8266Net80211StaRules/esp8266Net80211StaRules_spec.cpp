@@ -57,16 +57,16 @@ namespace {
   const Bytes broadcomHtInfo = element(221, join({ { 0x00, 0x90, 0x4c, 0x34 }, filled(22, 0) }));
 
   struct Received {
-    int calls = 0;
-    int type = -1;
+    int32_t calls = 0;
+    int32_t type = -1;
     const uint8_t* sa = nullptr;
     const uint8_t* oui = nullptr;
     const uint8_t* data = nullptr;
     uint8_t length = 0;
-    int rssi = 0;
+    int32_t rssi = 0;
   } received;
 
-  void onManufacturer(int type, const uint8_t* sa, const uint8_t* oui, const uint8_t* data, uint8_t length, int rssi) {
+  void onManufacturer(int32_t type, const uint8_t* sa, const uint8_t* oui, const uint8_t* data, uint8_t length, int32_t rssi) {
     received.calls++;
     received.type = type;
     received.sa = sa;

@@ -45,7 +45,7 @@ namespace {
   constexpr uint32_t updatePeriod = 100000U;
   constexpr uint32_t updateFrames = 100U;
   constexpr uint32_t retryRunLimit = 10U;
-  constexpr int strongRssi = 25;
+  constexpr int32_t strongRssi = 25;
 
   // Trc flags.
   constexpr uint8_t flagNoRx = 1U << 0U;

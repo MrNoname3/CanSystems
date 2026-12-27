@@ -38,7 +38,7 @@ namespace Esp8266Net80211::StaRules {
 
   /// @brief Takes a WMM parameter element (header included) into node.
   /// @return -1 when it is too short, 0 when its parameter set count is the one node has, else 1.
-  int parseWmeParams(uint8_t* node, const uint8_t* ie);
+  int32_t parseWmeParams(uint8_t* node, const uint8_t* ie);
 
   /// @brief Finds the challenge text element at frm, the first after an authentication frame's
   /// fixed fields. @return false when that element runs past end; challenge is nullptr when there

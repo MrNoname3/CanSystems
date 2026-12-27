@@ -38,7 +38,7 @@ namespace {
   };
 
   constexpr uint32_t vendorSlot = 0U;
-  constexpr int txCallbackId = Esp8266Pp::txCallbackEspnow;
+  constexpr int32_t txCallbackId = Esp8266Pp::txCallbackEspnow;
   constexpr uint8_t elementHeader = 7U;           // id, length, OUI, type, version
   constexpr uint8_t elementOverhead = 5U;         // what of it the element's length counts
 
@@ -61,7 +61,7 @@ namespace {
     return accessPoint ? Espnow::accessPointInterface : Espnow::stationInterface;
   }
 
-  int installKey(Peer& peer, const uint8_t* key) {
+  int32_t installKey(Peer& peer, const uint8_t* key) {
     const uint8_t limit = (Espnow::operatingMode() == 1U) ? 10U : 6U;
     if(state.encrypted >= limit) { return Espnow::Peers::errorFull; }
     uint8_t installed[keyLength];
@@ -106,7 +106,7 @@ namespace {
 
   // cppcheck-suppress constParameterCallback ; the SDK's callback type
   void transmitted(void* m) {
-    const int acknowledged = Espnow::acknowledged(m);
+    const int32_t acknowledged = Espnow::acknowledged(m);
     if(state.sent == nullptr || acknowledged < 0) { return; }
     state.sent(Espnow::field<uint8_t*>(m, 0x10) + 4, (acknowledged == 1) ? 0U : 1U);
   }
@@ -120,7 +120,7 @@ namespace {
 
 namespace Espnow::Peers {
 
-  int init() {
+  int32_t init() {
     if(register_ieee80211_action_vendor_spec_cb(vendorSlot, receive) != 0) { return errorSend; }
     if(ppRegisterTxCallback(transmitted, txCallbackId) != 0) {
       unregister_ieee80211_action_vendor_spec_cb(vendorSlot);
@@ -144,7 +144,7 @@ namespace Espnow::Peers {
     state = State();
   }
 
-  int setReceiveCallback(ReceiveCallback callback) {
+  int32_t setReceiveCallback(ReceiveCallback callback) {
     if(callback == nullptr) { return errorArgument; }
     state.received = callback;
     return 0;
@@ -152,7 +152,7 @@ namespace Espnow::Peers {
 
   void clearReceiveCallback() { state.received = nullptr; }
 
-  int setSendCallback(SendCallback callback) {
+  int32_t setSendCallback(SendCallback callback) {
     if(callback == nullptr) { return errorArgument; }
     state.sent = callback;
     return 0;
@@ -160,7 +160,7 @@ namespace Espnow::Peers {
 
   void clearSendCallback() { state.sent = nullptr; }
 
-  int setSelfRole(uint8_t role) {
+  int32_t setSelfRole(uint8_t role) {
     if(role >= roleCount) { return errorArgument; }
     state.selfRole = role;
     return 0;
@@ -168,7 +168,7 @@ namespace Espnow::Peers {
 
   uint8_t selfRole() { return state.selfRole; }
 
-  int add(const uint8_t* mac, uint8_t role, uint8_t channel, const uint8_t* key, uint8_t length) {
+  int32_t add(const uint8_t* mac, uint8_t role, uint8_t channel, const uint8_t* key, uint8_t length) {
     if(mac == nullptr || role >= roleCount || (key != nullptr && length != keyLength)) { return errorArgument; }
     if(state.all >= maxPeers) { return errorFull; }
     if(find(mac) != nullptr) { return errorExists; }
@@ -177,7 +177,7 @@ namespace Espnow::Peers {
     memcpy(peer->mac, mac, sizeof(peer->mac));
     peer->role = role;
     peer->channel = channel;
-    const int result = (key == nullptr) ? 0 : installKey(*peer, key);
+    const int32_t result = (key == nullptr) ? 0 : installKey(*peer, key);
     if(result != 0) {
       vPortFree(peer, sourceFile, __LINE__);
       return result;
@@ -193,7 +193,7 @@ namespace Espnow::Peers {
     return 0;
   }
 
-  int remove(const uint8_t* mac) {
+  int32_t remove(const uint8_t* mac) {
     if(mac == nullptr) { return errorArgument; }
     Peer* const peer = find(mac);
     if(peer == nullptr) { return errorUnknownPeer; }
@@ -209,14 +209,14 @@ namespace Espnow::Peers {
     return (peer == nullptr) ? nullptr : peer->mac;
   }
 
-  int count(uint8_t* all, uint8_t* encrypted) {
+  int32_t count(uint8_t* all, uint8_t* encrypted) {
     if(all == nullptr || encrypted == nullptr) { return errorArgument; }
     *all = state.all;
     *encrypted = state.encrypted;
     return 0;
   }
 
-  int setRole(const uint8_t* mac, uint8_t role) {
+  int32_t setRole(const uint8_t* mac, uint8_t role) {
     if(mac == nullptr || role >= roleCount) { return errorArgument; }
     Peer* const peer = find(mac);
     if(peer == nullptr) { return errorUnknownPeer; }
@@ -224,13 +224,13 @@ namespace Espnow::Peers {
     return 0;
   }
 
-  int getRole(const uint8_t* mac) {
+  int32_t getRole(const uint8_t* mac) {
     if(mac == nullptr) { return errorArgument; }
     const Peer* const peer = find(mac);
-    return (peer == nullptr) ? static_cast<int>(errorUnknownPeer) : peer->role;
+    return (peer == nullptr) ? static_cast<int32_t>(errorUnknownPeer) : peer->role;
   }
 
-  int setChannel(const uint8_t* mac, uint8_t channel) {
+  int32_t setChannel(const uint8_t* mac, uint8_t channel) {
     if(mac == nullptr) { return errorArgument; }
     Peer* const peer = find(mac);
     if(peer == nullptr) { return errorUnknownPeer; }
@@ -238,13 +238,13 @@ namespace Espnow::Peers {
     return 0;
   }
 
-  int getChannel(const uint8_t* mac) {
+  int32_t getChannel(const uint8_t* mac) {
     if(mac == nullptr) { return errorArgument; }
     const Peer* const peer = find(mac);
-    return (peer == nullptr) ? static_cast<int>(errorUnknownPeer) : peer->channel;
+    return (peer == nullptr) ? static_cast<int32_t>(errorUnknownPeer) : peer->channel;
   }
 
-  int setKey(const uint8_t* mac, const uint8_t* key, uint8_t length) {
+  int32_t setKey(const uint8_t* mac, const uint8_t* key, uint8_t length) {
     if(mac == nullptr || (key != nullptr && length != keyLength)) { return errorArgument; }
     Peer* const peer = find(mac);
     if(peer == nullptr) { return errorUnknownPeer; }
@@ -259,7 +259,7 @@ namespace Espnow::Peers {
     return 0;
   }
 
-  int getKey(const uint8_t* mac, uint8_t* key, uint8_t* length) {
+  int32_t getKey(const uint8_t* mac, uint8_t* key, uint8_t* length) {
     if(mac == nullptr || key == nullptr || length == nullptr || *length < keyLength) { return errorArgument; }
     const Peer* const peer = find(mac);
     if(peer == nullptr) { return errorUnknownPeer; }
@@ -273,7 +273,7 @@ namespace Espnow::Peers {
     return 0;
   }
 
-  int setMasterKey(const uint8_t* key, uint8_t length) {
+  int32_t setMasterKey(const uint8_t* key, uint8_t length) {
     if(key == nullptr || length != keyLength) { return errorArgument; }
     memcpy(state.masterKey, key, keyLength);
     return 0;
@@ -287,7 +287,7 @@ namespace Espnow::Peers {
     br_aes_ct_cbcenc_run(&aes, iv, out, keyLength);
   }
 
-  int send(const uint8_t* mac, const uint8_t* data, int length) {
+  int32_t send(const uint8_t* mac, const uint8_t* data, int32_t length) {
     if(mac == nullptr || data == nullptr || length < 1 || length > maxData) { return errorArgument; }
     if(operatingMode() == 0U || state.selfRole == roleIdle) { return errorArgument; }
     const uint32_t elementLength = static_cast<uint32_t>(length) + elementHeader;
@@ -295,9 +295,9 @@ namespace Espnow::Peers {
     if(element == nullptr) { return errorNoMemory; }
     (void)ieee80211_add_ie_vendor_esp_now(element, data, static_cast<uint8_t>(length));
     const uint32_t callbackId = (state.sent != nullptr) ? static_cast<uint32_t>(txCallbackId) : 0U;
-    const int result = ieee80211_send_action_vendor_spec(interfaceOf(ownInterface()), mac, element, elementLength, callbackId, vendorSlot);
+    const int32_t result = ieee80211_send_action_vendor_spec(interfaceOf(ownInterface()), mac, element, elementLength, callbackId, vendorSlot);
     vPortFree(element, sourceFile, __LINE__);
-    return (result == 0) ? 0 : static_cast<int>(errorSend);
+    return (result == 0) ? 0 : static_cast<int32_t>(errorSend);
   }
 
 }  // namespace Espnow::Peers

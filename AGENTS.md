@@ -125,6 +125,8 @@ The build must stay **warning-clean under `-Wall -Wextra -Werror`**.
 - **Explicit types**, not `auto` (modernize-use-auto is deliberately suppressed; suppress it
   further rather than rewriting to `auto`). A lambda names its return type too — `[]() -> bool`,
   in tests as much as in production code.
+- **Exact-width integers** (`uint16_t`, `int32_t`), never plain `int`, `unsigned`, `short` or `long`,
+  except where a foreign signature asks for it (`main()`, an override of a core method).
 - A comment's reasoning goes in the `.cpp`, the contract in the header. Never describe something
   the code does not do, and never put the story of a change in a comment.
 - New headers open with `#pragma once`, and an `#ifndef` guard in a header you are editing anyway

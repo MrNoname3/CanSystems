@@ -60,8 +60,8 @@ namespace {
 
   alignas(4) const char sourceFile[] PROGMEM = "esf_buf.c";
 
-  constexpr int heapFreeLines[4] = { 0x1d1, 0x1d3, 0x1d4, 0x1d5 };
-  constexpr int alternateFreeLines[4] = { 0x1e6, 0x1e8, 0x1e9, 0x1ea };
+  constexpr int32_t heapFreeLines[4] = { 0x1d1, 0x1d3, 0x1d4, 0x1d5 };
+  constexpr int32_t alternateFreeLines[4] = { 0x1e6, 0x1e8, 0x1e9, 0x1ea };
 
   EsfBuf* txFree;
   EsfBuf* smallFree;
@@ -92,7 +92,7 @@ namespace {
     ets_intr_unlock();
   }
 
-  void freeHeap(EsfBuf* buffer, const int (&lines)[4]) {
+  void freeHeap(EsfBuf* buffer, const int32_t (&lines)[4]) {
     vPortFree(buffer->first, sourceFile, lines[0]);
     vPortFree(buffer->control, sourceFile, lines[1]);
     vPortFree(buffer->data, sourceFile, lines[2]);
@@ -102,7 +102,7 @@ namespace {
   // A buffer with its descriptor, control block and payload of length bytes from the heap, or
   // nullptr when any of them does not fit; the lines name the SDK's own allocation and release
   // sites for the heap's diagnostics.
-  EsfBuf* allocHeap(uint32_t length, uint32_t bit, const int (&lines)[4], const int (&freeLines)[4]) {
+  EsfBuf* allocHeap(uint32_t length, uint32_t bit, const int32_t (&lines)[4], const int32_t (&freeLines)[4]) {
     EsfBuf* const buffer = static_cast<EsfBuf*>(pvPortMalloc(sizeof(EsfBuf), sourceFile, lines[0]));
     if(buffer == nullptr) { return nullptr; }
     DmaDescriptor* const descriptor = static_cast<DmaDescriptor*>(pvPortMalloc(sizeof(DmaDescriptor), sourceFile, lines[1]));
@@ -142,8 +142,8 @@ namespace {
 extern "C" {
 
 void* esf_buf_alloc(void* pbuf, uint32_t type, uint32_t length) {
-  static const int heapLines[4] = { 0x16b, 0x16d, 0x170, 0x173 };
-  static const int alternateLines[4] = { 0x193, 0x196, 0x199, 0x19c };
+  static const int32_t heapLines[4] = { 0x16b, 0x16d, 0x170, 0x173 };
+  static const int32_t alternateLines[4] = { 0x193, 0x196, 0x199, 0x19c };
   if(type == typeTx && pbuf != nullptr) { return allocTx(static_cast<uint8_t*>(pbuf)); }
   switch(type) {
     case typeHeap:

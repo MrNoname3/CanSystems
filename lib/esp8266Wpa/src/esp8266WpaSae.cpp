@@ -21,7 +21,7 @@ void br_i15_encode(void* dst, size_t len, const uint16_t* x);
 uint16_t br_i15_ninv15(uint16_t x);
 void br_i15_montymul(uint16_t* d, const uint16_t* x, const uint16_t* y, const uint16_t* m, uint16_t m0i);
 void br_i15_to_monty(uint16_t* x, const uint16_t* m);
-uint32_t br_i15_modpow_opt(uint16_t* x, const unsigned char* e, size_t elen, const uint16_t* m, uint16_t m0i, uint16_t* tmp, size_t twlen);
+uint32_t br_i15_modpow_opt(uint16_t* x, const uint8_t* e, size_t elen, const uint16_t* m, uint16_t m0i, uint16_t* tmp, size_t twlen);
 uint32_t br_i15_moddiv(uint16_t* x, const uint16_t* y, const uint16_t* m, uint16_t m0i, uint16_t* t);
 }
 

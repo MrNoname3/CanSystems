@@ -37,7 +37,7 @@ void uart_tx_flush();
 void pm_suspend();
 void pm_reset_idle_sleep();
 void pm_idle_sleep(void* argument);
-void StopLightSleepSetFunc(int (*callback)());
+void StopLightSleepSetFunc(int32_t (*callback)());
 void LightSleepWakedCbSetFunc(void (*callback)());
 void pm_disable_active_timer();
 void pm_enable_active_timer();
@@ -104,7 +104,7 @@ struct Pmc {
   uint8_t unicastSeen;
   uint8_t idleChecked;
   uint8_t reserved8[2];
-  int (*stopLightSleep)();
+  int32_t (*stopLightSleep)();
   void (*lightSleepWoken)();
   ETSEvent queue[3];
   uint8_t reserved9[8];
@@ -190,8 +190,8 @@ namespace {
   constexpr uint32_t infoPhy = 6U;
   constexpr uint32_t frameData = 1U << 9U;
   constexpr uint32_t frameInterface = 1U << 1U;
-  constexpr int sleepNullCallback = Esp8266Pp::txCallbackSleepNull;
-  constexpr int wakeNullCallback = Esp8266Pp::txCallbackWakeNull;
+  constexpr int32_t sleepNullCallback = Esp8266Pp::txCallbackSleepNull;
+  constexpr int32_t wakeNullCallback = Esp8266Pp::txCallbackWakeNull;
   constexpr uint8_t typeNullData = 0x48U;
   constexpr uint8_t fcPowerManagement = 0x10U;
   constexpr uint8_t pmTaskPriority = 20U;
@@ -252,13 +252,13 @@ namespace {
 
   void rearm(ETSTimer* timer, uint32_t ms) {
     ets_timer_disarm(timer);
-    ets_timer_arm_new(timer, static_cast<int>(ms), 0, 1);
+    ets_timer_arm_new(timer, static_cast<int32_t>(ms), 0, 1);
   }
 
   void armCheckTimeouts(uint32_t ms) {
     ets_timer_disarm(&check_timeouts_timer);
     lwip_timer_interval = static_cast<uint16_t>(ms);
-    ets_timer_arm_new(&check_timeouts_timer, static_cast<int>(ms), 1, 1);
+    ets_timer_arm_new(&check_timeouts_timer, static_cast<int32_t>(ms), 1, 1);
   }
 
   // The FRC2 ticks of microseconds: 5 per microsecond, or 5/16 with the millisecond timer.
@@ -1007,7 +1007,7 @@ void pm_shutdown() {
 void pm_reset_idle_sleep() {
   pmc.idleSleep = 0U;
   ets_timer_disarm(&pmc.idleTimer);
-  if((pmc.flags & flagOpen) == 0U && rc_get_mask() == 0U) { ets_timer_arm_new(&pmc.idleTimer, static_cast<int>(idleSleepMs), 0, 1); }
+  if((pmc.flags & flagOpen) == 0U && rc_get_mask() == 0U) { ets_timer_arm_new(&pmc.idleTimer, static_cast<int32_t>(idleSleepMs), 0, 1); }
 }
 
 void pm_idle_sleep(void* /*argument*/) {}
@@ -1080,7 +1080,7 @@ void pm_onBcnRx(EsfBuf* buffer, const uint8_t* body, const uint8_t* end) {
   actOnBeacon(buffered);
 }
 
-void StopLightSleepSetFunc(int (*callback)()) { pmc.stopLightSleep = callback; }
+void StopLightSleepSetFunc(int32_t (*callback)()) { pmc.stopLightSleep = callback; }
 
 void LightSleepWakedCbSetFunc(void (*callback)()) { pmc.lightSleepWoken = callback; }
 
@@ -1091,7 +1091,7 @@ void pm_incr_active_cnt() {
 
 void pm_disable_active_timer() { ets_timer_disarm(&pmc.activeTimer); }
 
-void pm_enable_active_timer() { ets_timer_arm_new(&pmc.activeTimer, static_cast<int>(activeMs), 0, 1); }
+void pm_enable_active_timer() { ets_timer_arm_new(&pmc.activeTimer, static_cast<int32_t>(activeMs), 0, 1); }
 
 void pm_keep_active_disable() {
   pmc.keepActive = 0U;
@@ -1190,9 +1190,9 @@ void pm_send_nullfunc(uint32_t sleeping, uint32_t watched) {
   ppTxPkt(buffer);
 }
 
-int pm_is_waked() { return state() == stateAwake && (pmc.flags & flagOpen) != 0U ? 1 : 0; }
+int32_t pm_is_waked() { return state() == stateAwake && (pmc.flags & flagOpen) != 0U ? 1 : 0; }
 
-int pm_is_open() { return (pmc.flags & flagOpen) != 0U ? 1 : 0; }
+int32_t pm_is_open() { return (pmc.flags & flagOpen) != 0U ? 1 : 0; }
 
 void pm_scan_lock() {
   sdkPrintf(lockText);
@@ -1214,7 +1214,7 @@ uint8_t pm_allow_tx(uint32_t interface) {
   return (current == stateAwake || current == stateIdle || pmc.interface != interface) ? 1U : 0U;
 }
 
-int pm_assoc_parse(const uint8_t* response) {
+int32_t pm_assoc_parse(const uint8_t* response) {
   uint16_t status = 0U;
   memcpy(&status, response + 2, sizeof(status));
   if(status != 0U) { return -1; }
@@ -1230,7 +1230,7 @@ void pm_set_addr(uint32_t interface, const uint8_t* node) {
 uint8_t pm_sleep_for(const uint8_t* node) { return ((pmc.flags & flagOpen) != 0U && ets_memcmp(node, pmc.bssid, sizeof(pmc.bssid)) == 0) ? 1U : 0U; }
 
 // Posts event to the power save task unless one is pending already.
-void pm_post(int event) {
+void pm_post(int32_t event) {
   if(pmc.attached == 0U) { return; }
   ets_intr_lock();
   uint8_t& posted = pmc.posted[event];

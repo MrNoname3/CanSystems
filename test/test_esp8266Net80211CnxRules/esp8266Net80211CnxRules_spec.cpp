@@ -61,9 +61,9 @@ bool test_evict() {
 
 bool test_insert_position() {
   IT("appends a candidate while there is room, then puts it after the first one on its channel");
-  const int a = 0;
-  const int b = 0;
-  const int c = 0;
+  const int32_t a = 0;
+  const int32_t b = 0;
+  const int32_t c = 0;
   const void* channels[3] = { &a, &b, nullptr };
   IS_EQUAL(Cnx::insertPosition(channels, 0U, &c), 0);
   IS_EQUAL(Cnx::insertPosition(channels, 1U, &c), 1);

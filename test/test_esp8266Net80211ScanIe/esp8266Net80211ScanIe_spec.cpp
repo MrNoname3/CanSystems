@@ -17,7 +17,7 @@ namespace {
     return b;
   }
 
-  int parse(const Bytes& e, ScanIe::Data& out) { return ScanIe::parse(e.data(), e.size(), out); }
+  int32_t parse(const Bytes& e, ScanIe::Data& out) { return ScanIe::parse(e.data(), e.size(), out); }
 
   // RSN version 1, CCMP group, one CCMP pairwise, the given AKM, capabilities 0x000c.
   Bytes rsnWithAkm(uint8_t akm) {

@@ -38,10 +38,10 @@ namespace Esp8266Net80211::ScanIe {
   /// @brief Parses an RSN element (ID 48), or else a WPA one (vendor-specific, 00-50-F2 type 1).
   /// @return 0, or hostapd's negative code: -1 too short, -2 not this element or version, -3 a
   /// cut group suite, -4 / -5 bad pairwise suites, -6 / -7 bad AKM suites, -9 cut PMKIDs.
-  int parse(const uint8_t* element, size_t length, Data& out);
+  int32_t parse(const uint8_t* element, size_t length, Data& out);
 
   /// @return The byte two hexadecimal digits spell, or -1.
-  int hexByte(const char* hex);
+  int32_t hexByte(const char* hex);
 
   /// @return Whether `2 * length` hexadecimal digits went into `out`.
   bool hexToBytes(const char* hex, uint8_t* out, size_t length);

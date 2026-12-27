@@ -41,7 +41,7 @@ namespace {
   volatile uint32_t* const edgeInterruptEnable = reinterpret_cast<volatile uint32_t*>(0x3ff00004U);
   volatile uint32_t* const macClock = reinterpret_cast<volatile uint32_t*>(0x3ff20c00U);
 
-  constexpr int frc2Interrupt = 10;
+  constexpr int32_t frc2Interrupt = 10;
   constexpr uint32_t frc2EdgeInterrupt = 4U;
   constexpr uint32_t frc2Enable = 0x88U;
   constexpr uint8_t timerTaskPriority = 31U;
@@ -192,7 +192,7 @@ void IRAM_ATTR ets_timer_disarm(ETSTimer* timer) {
 }
 
 // A time out of range or a timer without a callback is reported and left unarmed.
-void IRAM_ATTR ets_timer_arm_new(ETSTimer* timer, int time, int repeat, int isMstimer) {
+void IRAM_ATTR ets_timer_arm_new(ETSTimer* timer, int32_t time, int32_t repeat, int32_t isMstimer) {
   if(timer->timer_next != unarmed) { ets_timer_disarm(timer); }
   if(timer->timer_func == nullptr) {
     sdkPrintf(nullCallbackText, timer);

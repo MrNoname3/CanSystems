@@ -95,24 +95,24 @@ namespace {
 
 extern "C" {
 // The six rates' target power: the init data's, less what a low supply costs.
-void txpwr_offset(int offset) {
+void txpwr_offset(int32_t offset) {
   const PhySettings& settings = chip6_phy_init_ctrl;
   PhyCalibration& state = chip6_sleep_params;
   const uint32_t supply = supplyFor(settings.vdd33);
-  int change = 0;
+  int32_t change = 0;
   if(supply < fullSupply) {
-    const int measured = rom<int>(Rom::linearToDb, supply, 3U);
-    const int full = rom<int>(Rom::linearToDb, fullSupply, 3U);
+    const int32_t measured = rom<int32_t>(Rom::linearToDb, supply, 3U);
+    const int32_t full = rom<int32_t>(Rom::linearToDb, fullSupply, 3U);
     change = quarterUp(static_cast<int16_t>((measured - full) * 2));
   }
-  const int power = static_cast<int16_t>(offset + change);
+  const int32_t power = static_cast<int16_t>(offset + change);
   for(size_t i = 0U; i < sizeof(state.targetPower); i++) { state.targetPower[i] = static_cast<uint8_t>(power + settings.targetPower[i]); }
   state.powerOffset = static_cast<uint16_t>(static_cast<uint32_t>(std::max(power, -127)) & 0xffU);
   state.vdd33 = static_cast<uint16_t>(supply);
 }
 
 // The TOUT pin's voltage, 1024 for 1 V; 0xffff when the init data has the pin measure the supply.
-uint16_t test_tout(int awake) {
+uint16_t test_tout(int32_t awake) {
   tout_dis_txpwr_track = 1U;
   const bool sleeps = sleep_mode_flag == 0U && awake == 0;
   if(sleeps) { pm_set_sleep_mode(modeModem); }

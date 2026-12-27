@@ -125,7 +125,7 @@ namespace {
 
   void armCheckTimeouts(uint32_t ms) {
     ets_timer_disarm(&check_timeouts_timer);
-    ets_timer_arm_new(&check_timeouts_timer, static_cast<int>(ms), 1, 1);
+    ets_timer_arm_new(&check_timeouts_timer, static_cast<int32_t>(ms), 1, 1);
   }
 
   // The FRC2 ticks of microseconds: 5 per microsecond, or 5/16 with the millisecond timer.
@@ -275,7 +275,7 @@ namespace {
     }
     if((fpm.flags & flagForever) == 0U) {
       ets_timer_disarm(&fpm.wakeTimer);
-      ets_timer_arm_new(&fpm.wakeTimer, static_cast<int>((microseconds - spent - 3050U) / 1000U), 0, 1);
+      ets_timer_arm_new(&fpm.wakeTimer, static_cast<int32_t>((microseconds - spent - 3050U) / 1000U), 0, 1);
     }
     if(state() != stateAsked) { halt(0x243U); }
     setState(stateAsleep);

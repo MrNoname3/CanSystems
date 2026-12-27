@@ -32,8 +32,8 @@ namespace {
   constexpr uint32_t toneControl = 0x600005b8U;
   constexpr uint32_t frameQuality = 0x60009800U;
 
-  constexpr int gainMost = 15;                    // of an IQ mismatch
-  constexpr int phaseMost = 31;
+  constexpr int32_t gainMost = 15;                // of an IQ mismatch
+  constexpr int32_t phaseMost = 31;
 
   // The baseband gains whose DC offset is measured, and which of them stands for a gain.
   constexpr uint8_t dcGains[] = { 4U, 16U, 18U, 20U };
@@ -54,44 +54,44 @@ namespace {
     }
   }
 
-  int rounded(int value, uint32_t bits) { return (value + (1 << (bits - 1U))) >> bits; }  // NOLINT(bugprone-signed-bitwise): rounds down
-  int squared(int phase) { return rounded(static_cast<int16_t>(phase) * static_cast<int16_t>(phase), 8U); }
+  int32_t rounded(int32_t value, uint32_t bits) { return (value + (1 << (bits - 1U))) >> bits; }  // NOLINT(bugprone-signed-bitwise): rounds down
+  int32_t squared(int32_t phase) { return rounded(static_cast<int16_t>(phase) * static_cast<int16_t>(phase), 8U); }
 
   // The tone's power on its two sidebands, which are alike without an IQ mismatch.
   struct Sidebands {
-    int first;
-    int second;
+    int32_t first;
+    int32_t second;
   };
 
   Sidebands measureSidebands(bool gain, uint32_t attenuation, uint32_t tone) {
     const uint32_t which = gain ? 1U : 0U;
     setField(toneControl, 0x0fffffffU, (which << 26U) | ((0U - attenuation) & 0xffU) << 10U | tone | 0x002c0000U);
-    const int first = static_cast<int16_t>(rom<int>(Rom::getTonePower, 4U, 10U));
+    const int32_t first = static_cast<int16_t>(rom<int32_t>(Rom::getTonePower, 4U, 10U));
     setField(toneControl, 0x0f000000U, gain ? 0x08000000U : 0x01000000U);
-    return { first, static_cast<int16_t>(rom<int>(Rom::getTonePower, 4U, 10U)) };
+    return { first, static_cast<int16_t>(rom<int32_t>(Rom::getTonePower, 4U, 10U)) };
   }
 
-  int orOne(int value) { return (value == 0) ? 1 : value; }
+  int32_t orOne(int32_t value) { return (value == 0) ? 1 : value; }
 
   // Corrects the sender's IQ mismatch three times by what is left of it, then by the mean of four more.
-  void coverTransmitIq(uint32_t attenuation, uint32_t tone, int8_t* result, int switched, bool thorough) {
+  void coverTransmitIq(uint32_t attenuation, uint32_t tone, int8_t* result, int32_t switched, bool thorough) {
     constexpr uint32_t coarse = 3U;
     const uint32_t tries = thorough ? 7U : coarse;
-    int gain = 0;
-    int phase = 0;
-    int gainSum = 0;
-    int phaseSum = 0;
+    int32_t gain = 0;
+    int32_t phase = 0;
+    int32_t gainSum = 0;
+    int32_t phaseSum = 0;
     for(uint32_t i = 0U; i < tries; i++) {
       if(i < coarse) {
-        const int square = squared(phase);
-        gain = signedByte(rom<int>(Rom::setTransmitIq, signedByte(square + gain), 1U, switched) - square);
-        phase = rom<int>(Rom::setTransmitIq, phase, 0U, switched);
+        const int32_t square = squared(phase);
+        gain = signedByte(rom<int32_t>(Rom::setTransmitIq, signedByte(square + gain), 1U, switched) - square);
+        phase = rom<int32_t>(Rom::setTransmitIq, phase, 0U, switched);
       }
       const Sidebands gains = measureSidebands(true, attenuation - 12U, tone);
-      int gainLeft = signedByte(rounded((gains.second - gains.first) * 2048 / orOne(std::min(gains.first, gains.second)), 5U));
+      int32_t gainLeft = signedByte(rounded((gains.second - gains.first) * 2048 / orOne(std::min(gains.first, gains.second)), 5U));
       if(switched != 0 && gain < 0) { gainLeft = signedByte(-gainLeft); }
       const Sidebands phases = measureSidebands(false, attenuation, tone);
-      int phaseLeft = signedByte(rounded((phases.first - phases.second) * 4096 / orOne(static_cast<int16_t>(phases.first + phases.second)), 5U));
+      int32_t phaseLeft = signedByte(rounded((phases.first - phases.second) * 4096 / orOne(static_cast<int16_t>(phases.first + phases.second)), 5U));
       if(switched != 0 && (static_cast<uint32_t>(phase) & 0x80U) != 0U) { phaseLeft = signedByte(-phaseLeft); }
       if(i < coarse) {
         gain = signedByte(gain - gainLeft);
@@ -113,7 +113,7 @@ namespace {
   }
 
   // One coordinate of the offset search: half a step on, away from the side the comparator tells.
-  int searchStep(int value, int step, bool down) { return down ? std::max(value - step, 0) : std::min(value + step, 127); }
+  int32_t searchStep(int32_t value, int32_t step, bool down) { return down ? std::max(value - step, 0) : std::min(value + step, 127); }
 
 }  // namespace
 
@@ -133,12 +133,12 @@ void IRAM_ATTR fix_cache_bug() {
 }
 
 // The last frame's carrier offset in 1/1024 MHz; 0x7fff without one, and for the rates of 802.11b.
-int IRAM_ATTR phy_get_bb_freqoffset() {
-  constexpr int unknown = 0x7fff;
-  int offset = unknown;
+int32_t IRAM_ATTR phy_get_bb_freqoffset() {
+  constexpr int32_t unknown = 0x7fff;
+  int32_t offset = unknown;
   if(((reg(0x3ff2003cU) >> 16U) & 0xfU) < 8U) {
     const uint32_t quality = reg(frameQuality);
-    if((quality & 1U) != 0U) { offset = (signedByte(static_cast<int>(quality >> 8U)) * 107) >> 6; }  // NOLINT(bugprone-signed-bitwise): rounds down
+    if((quality & 1U) != 0U) { offset = (signedByte(static_cast<int32_t>(quality >> 8U)) * 107) >> 6; }  // NOLINT(bugprone-signed-bitwise): rounds down
   }
   setBits(0x600098dcU, 0xfU);
   return offset;
@@ -158,7 +158,7 @@ void rc_cal() {
     writeAnalogField(filters, 2U, 4U, 3U, 3U, 0U);
     writeAnalogField(filters, 2U, 4U, 3U, 3U, 1U);
     ets_delay_us(100U);
-    const int measured = static_cast<int>(readAnalogField(filters, 2U, 5U, 5U, 0U));
+    const int32_t measured = static_cast<int32_t>(readAnalogField(filters, 2U, 5U, 5U, 0U));
     writeAnalogField(0x68U, 3U, 1U, 0U, 0U, 0U);
     state.filter = static_cast<uint8_t>(slow ? (measured * 11 - 14) / 20 : (measured * 16 - 39) / 30);
     state.transmitFilter = static_cast<uint8_t>((((static_cast<uint32_t>(measured) * 28U / 9U) & 0xffU) + 2U) >> 2U);
@@ -169,7 +169,7 @@ void rc_cal() {
 }
 
 // The DC offsets measured for the baseband gain nearest to `gain`'s.
-void set_txdc_pbus(uint32_t gain, int8_t* offsets, int apply) {
+void set_txdc_pbus(uint32_t gain, int8_t* offsets, int32_t apply) {
   const uint32_t pair = chip6_sleep_params.transmitDc[dcIndex(gain & 0x1fU)];
   offsets[0] = static_cast<int8_t>(pair & 0xffU);
   offsets[1] = static_cast<int8_t>(pair >> 8U);
@@ -197,15 +197,15 @@ void init_cal_dcoffset(uint32_t* flags, uint16_t* offsets) {
 }
 
 // Searches both DC offsets at once in halving steps, and takes the mean of the last four.
-void ram_cal_tos_v60(int apply, uint32_t gain, uint32_t /*unused*/, uint32_t tries, uint8_t* offsets) {
+void ram_cal_tos_v60(int32_t apply, uint32_t gain, uint32_t /*unused*/, uint32_t tries, uint8_t* offsets) {
   constexpr uint32_t start = 0x01113cf0U;
-  constexpr int averaged = 4;
+  constexpr int32_t averaged = 4;
   force(0U, 1U, gain & 0xffffU);
-  int first = 64;
-  int second = 64;
-  int firstSum = 0;
-  int secondSum = 0;
-  int step = 28;
+  int32_t first = 64;
+  int32_t second = 64;
+  int32_t firstSum = 0;
+  int32_t secondSum = 0;
+  int32_t step = 28;
   for(uint32_t i = 0U; i < tries; i++) {
     force(1U, 2U, static_cast<uint32_t>(second));
     force(0U, 2U, static_cast<uint32_t>(first));
@@ -216,7 +216,7 @@ void ram_cal_tos_v60(int apply, uint32_t gain, uint32_t /*unused*/, uint32_t tri
     first = searchStep(first, step, (reg(offsetSearch) & 0x80000000U) != 0U);
     second = searchStep(second, step, (reg(offsetSearch) & 0x40000000U) != 0U);
     step = (step == 2) ? 1 : (step / 2 + 1);
-    if(static_cast<int>(i) >= static_cast<int>(tries) - averaged) {
+    if(static_cast<int32_t>(i) >= static_cast<int32_t>(tries) - averaged) {
       firstSum += first;
       secondSum += second;
     }
@@ -238,12 +238,12 @@ void ram_rfcal_txcap(uint32_t tone, uint8_t attenuation, uint32_t readings, uint
   writeAnalogField(clockPll, 0U, 9U, 7U, 0U, 0U);
   rom(Rom::startTone, 1U, tone, static_cast<uint32_t>(attenuation), 0U, 0U, 0U, 0U, 0U, 0U);
   for(uint32_t i = 0U; i < sizeof(most); i++) {
-    int best = 0;
+    int32_t best = 0;
     capacitor[i] = 0U;
     for(uint32_t step = 0U; step <= most[i]; step++) {
       const uint32_t value = (i == 0U) ? step * 2U + 1U : step;
       setOutputCapacitor(i, value);
-      const int power = rom<int>(Rom::getTonePower, readings, 10U);
+      const int32_t power = rom<int32_t>(Rom::getTonePower, readings, 10U);
       if(power > best) {
         best = power;
         capacitor[i] = static_cast<uint8_t>(value);
@@ -255,7 +255,7 @@ void ram_rfcal_txcap(uint32_t tone, uint8_t attenuation, uint32_t readings, uint
 }
 
 // Measures the sender's IQ mismatch, or takes the last result, and has the baseband correct it.
-void ram_rfcal_txiq(uint32_t* flags, int8_t* result, uint32_t gain, uint32_t tone, uint32_t attenuation, int switched, uint32_t /*debug*/, uint32_t thorough) {
+void ram_rfcal_txiq(uint32_t* flags, int8_t* result, uint32_t gain, uint32_t tone, uint32_t attenuation, int32_t switched, uint32_t /*debug*/, uint32_t thorough) {
   if((*flags & transmitIqDone) == 0U) {
     const uint32_t gainSwitch = readAnalogField(clockPll, 0U, 0x10U, 0U, 0U);
     const uint32_t phaseSwitch = readAnalogField(clockPll, 0U, 0xfU, 6U, 6U);
@@ -276,15 +276,15 @@ void ram_rfcal_txiq(uint32_t* flags, int8_t* result, uint32_t gain, uint32_t ton
     writeAnalogField(clockPll, 0U, 0xfU, 6U, 6U, phaseSwitch);
     writeAnalogField(clockPll, 0U, 9U, 7U, 0U, scale);
     writeAnalogField(clockPll, 0U, 0x10U, 2U, 2U, 0U);
-    int gainError = limited(mismatch[0], -gainMost, gainMost);
-    const int phaseError = limited(mismatch[1], -phaseMost, phaseMost);
+    int32_t gainError = limited(mismatch[0], -gainMost, gainMost);
+    const int32_t phaseError = limited(mismatch[1], -phaseMost, phaseMost);
     if(switched != 0 && gainSwitch != 0U) { gainError = -gainError; }
     rom(Rom::endOffsetCalibration);
     result[0] = static_cast<int8_t>(static_cast<uint32_t>(phaseError) & 0x3fU);
     result[1] = static_cast<int8_t>(static_cast<uint32_t>(gainError) & 0x1fU);
     *flags |= transmitIqDone;
   }
-  setField(0x60009860U, 0x1fff0000U, (static_cast<uint32_t>(static_cast<uint8_t>(result[1])) << 24U) | (static_cast<uint32_t>(static_cast<int>(result[0])) << 18U) | 0x30000U);
+  setField(0x60009860U, 0x1fff0000U, (static_cast<uint32_t>(static_cast<uint8_t>(result[1])) << 24U) | (static_cast<uint32_t>(static_cast<int32_t>(result[0])) << 18U) | 0x30000U);
   setBits(0x60009a28U, 0x20U);
   setField(0x6000983cU, 0xfU, 2U);
   setField(0x60009864U, 0x1f1U, 1U);
@@ -294,11 +294,11 @@ void ram_rfcal_txiq(uint32_t* flags, int8_t* result, uint32_t gain, uint32_t ton
 // switches tell which way the mixer's paths are crossed.
 void ram_rxiq_get_mis(uint32_t shift, uint32_t phaseSwitch, uint32_t gainSwitch, uint32_t phaseNow, uint32_t gainNow, int8_t* mismatch, uint32_t /*debug*/) {
   const uint32_t bits = (shift - 2U) & 31U;
-  const auto sum = [bits](uint32_t address) -> int { return static_cast<int>(reg(address)) >> bits; };  // NOLINT(bugprone-signed-bitwise): rounds down
-  const int inPhase = sum(0x60000580U);
-  const int inPhase2 = sum(0x6000058cU);
-  const int quadrature2 = sum(0x60000588U);
-  const int quadrature = sum(0x60000584U);
+  const auto sum = [bits](uint32_t address) -> int32_t { return static_cast<int32_t>(reg(address)) >> bits; };  // NOLINT(bugprone-signed-bitwise): rounds down
+  const int32_t inPhase = sum(0x60000580U);
+  const int32_t inPhase2 = sum(0x6000058cU);
+  const int32_t quadrature2 = sum(0x60000588U);
+  const int32_t quadrature = sum(0x60000584U);
   int64_t signalI = inPhase + inPhase2;
   int64_t signalQ = quadrature - quadrature2;
   int64_t imageI = inPhase - inPhase2;
@@ -308,23 +308,23 @@ void ram_rxiq_get_mis(uint32_t shift, uint32_t phaseSwitch, uint32_t gainSwitch,
     std::swap(signalQ, imageQ);
   }
   const int64_t power = std::max<int64_t>(signalI * signalI + signalQ * signalQ, 1);
-  const int gain = halfUp(static_cast<int8_t>((signalI * imageI - signalQ * imageQ) * 512 / power));
-  const int phase = halfUp(static_cast<int8_t>((signalQ * imageI + signalI * imageQ) * 512 / power));
+  const int32_t gain = halfUp(static_cast<int8_t>((signalI * imageI - signalQ * imageQ) * 512 / power));
+  const int32_t phase = halfUp(static_cast<int8_t>((signalQ * imageI + signalI * imageQ) * 512 / power));
   mismatch[0] = static_cast<int8_t>((gainNow == 0U) ? gain : -gain);
   mismatch[1] = static_cast<int8_t>((phaseNow == 0U) ? phase : -phase);
 }
 
 // Measures the receiver's IQ mismatch, corrects it and measures again what is left.
 void ram_rxiq_cover_mg_mp(uint32_t shift, uint32_t phaseSwitch, uint32_t gainSwitch, uint32_t gain0, uint32_t phase0, int8_t* gain, int8_t* phase, uint32_t switched, uint32_t debug) {
-  int gainNow = 0;
-  int phaseNow = 0;
+  int32_t gainNow = 0;
+  int32_t phaseNow = 0;
   uint8_t gainState = static_cast<uint8_t>(gain0);
   uint8_t phaseState = static_cast<uint8_t>(phase0);
-  for(int i = 0; i < 2; i++) {
-    const int square = squared(phaseNow);
+  for(int32_t i = 0; i < 2; i++) {
+    const int32_t square = squared(phaseNow);
     int8_t mismatch[2];
-    gainNow = rom<int>(Rom::setReceiveIq, signedByte(gainNow - square), &gainState, 1U, switched & 0xffU);
-    phaseNow = rom<int>(Rom::setReceiveIq, phaseNow, &phaseState, 0U, switched & 0xffU);
+    gainNow = rom<int32_t>(Rom::setReceiveIq, signedByte(gainNow - square), &gainState, 1U, switched & 0xffU);
+    phaseNow = rom<int32_t>(Rom::setReceiveIq, phaseNow, &phaseState, 0U, switched & 0xffU);
     rom(Rom::enableIqEstimate, 1U, (1U << (shift & 31U)) & 0xffffU);
     gainState = (gainState != gain0) ? 1U : 0U;
     phaseState = (phaseState != phase0) ? 1U : 0U;
@@ -342,7 +342,7 @@ void ram_rxiq_cover_mg_mp(uint32_t shift, uint32_t phaseSwitch, uint32_t gainSwi
 }
 
 // Loops a tone back into the receiver to measure its IQ mismatch.
-void ram_rfcal_rxiq(uint32_t shift, uint32_t tone, uint32_t attenuation, int8_t* result, int switched, uint32_t debug) {
+void ram_rfcal_rxiq(uint32_t shift, uint32_t tone, uint32_t attenuation, int8_t* result, int32_t switched, uint32_t debug) {
   const uint32_t gainSwitch = readAnalogField(clockPll, 0U, 0x10U, 0U, 0U);
   const uint32_t phaseSwitch = readAnalogField(clockPll, 0U, 0xfU, 6U, 6U);
   const uint32_t gain0 = readAnalogField(clockPll, 0U, 0x18U, 5U, 5U);

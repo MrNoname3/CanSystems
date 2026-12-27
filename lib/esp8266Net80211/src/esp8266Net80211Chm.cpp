@@ -28,8 +28,8 @@ namespace {
   // Layouts used below, besides those esp8266Net80211Output.cpp lists: g_ic + 0x12c -> the home
   // channel's record, + 0x214 a mode (1: the home channel is channel 1), + 0x341 the soft AP's
   // channel.
-  constexpr int lockTaken = 3;
-  constexpr int statusCancelled = 4;
+  constexpr int32_t lockTaken = 3;
+  constexpr int32_t statusCancelled = 4;
   constexpr uint8_t noIndex = 0xff;
   constexpr uint32_t channelCount = 14U;
 
@@ -65,7 +65,7 @@ namespace {
 
 extern "C" {
 
-void chm_end_op(int status);
+void chm_end_op(int32_t status);
 
 } // extern "C"
 
@@ -88,10 +88,10 @@ namespace {
     }
     if(first != 0U && first < last) {
       ets_timer_disarm(&chm.firstTimer);
-      ets_timer_arm_new(&chm.firstTimer, static_cast<int>(first), 0, 1);
+      ets_timer_arm_new(&chm.firstTimer, static_cast<int32_t>(first), 0, 1);
     }
     ets_timer_disarm(&chm.lastTimer);
-    ets_timer_arm_new(&chm.lastTimer, static_cast<int>(chm.op.lastMs), 0, 1);
+    ets_timer_arm_new(&chm.lastTimer, static_cast<int32_t>(chm.op.lastMs), 0, 1);
   }
 
 } // namespace
@@ -117,7 +117,7 @@ void chm_init(uint8_t* ic) {
 
 // The lock for `requester`; one holding it with the same or a higher number loses it, its
 // operation cancelled. 3 while a lower number holds it.
-int chm_acquire_lock(uint32_t requester, OpCallback cancelled, const void* argument) {
+int32_t chm_acquire_lock(uint32_t requester, OpCallback cancelled, const void* argument) {
   if(chm.locked != 0U) {
     if(chm.holder < requester) { return lockTaken; }
     chm_cancel_op();
@@ -137,7 +137,7 @@ void chm_release_lock() {
 }
 
 // 3 while another operation runs.
-int chm_start_op(const uint8_t* channel, uint32_t firstMs, uint32_t lastMs, OpCallback start, OpCallback end, const void* argument) {
+int32_t chm_start_op(const uint8_t* channel, uint32_t firstMs, uint32_t lastMs, OpCallback start, OpCallback end, const void* argument) {
   if(chm.op.channel != nullptr) { return lockTaken; }
   chm.op.channel = channel;
   chm.op.firstMs = firstMs;
@@ -150,7 +150,7 @@ int chm_start_op(const uint8_t* channel, uint32_t firstMs, uint32_t lastMs, OpCa
 }
 
 // The operation's end callback gets the status and no argument.
-void chm_end_op(int status) {
+void chm_end_op(int32_t status) {
   const OpCallback end = chm.op.end;
   memset(&chm.op, 0, sizeof(chm.op));
   if(end != nullptr) { end(nullptr, status); }
@@ -185,7 +185,7 @@ uint8_t chm_freq2index(uint32_t frequency) {
   return noIndex;
 }
 
-int chm_check_same_channel() { return (ieee80211_chan2ieee(field<uint8_t*>(g_ic, 0x12c)) == ieee80211_chan2ieee(chm_get_current_channel())) ? 1 : 0; }
+int32_t chm_check_same_channel() { return (ieee80211_chan2ieee(field<uint8_t*>(g_ic, 0x12c)) == ieee80211_chan2ieee(chm_get_current_channel())) ? 1 : 0; }
 
 } // extern "C"
 

@@ -56,17 +56,17 @@ namespace {
     rom(Rom::pbusWorkMode);
   }
 
-  void lowerTargets(uint8_t* targets, const uint8_t* from, int backoff) {
+  void lowerTargets(uint8_t* targets, const uint8_t* from, int32_t backoff) {
     for(size_t i = 0U; i < 6U; i++) { targets[i] = static_cast<uint8_t>(from[i] - std::min(backoff, 24)); }
   }
 
   // How far the output is below the first target power: the mean of two measurements, 0 when one finds
   // the output saturated on target.
-  int measureBackoff(const uint8_t* targets) {
-    int sum = 0;
-    for(int i = 0; i < 2; i++) {
+  int32_t measureBackoff(const uint8_t* targets) {
+    int32_t sum = 0;
+    for(int32_t i = 0; i < 2; i++) {
       uint8_t saturated = 0U;
-      const int backoff = tx_pwr_backoff(targets, &saturated);
+      const int32_t backoff = tx_pwr_backoff(targets, &saturated);
       sum = static_cast<int16_t>(sum + backoff);
       if(backoff == 0 && saturated == 1U) { return 0; }
     }
@@ -79,7 +79,7 @@ namespace {
     setChannel(channel, true);
     set_txcap_reg(&state.channelCapacitor[channel - 1U][0]);
     if(do_pwctrl_flag == 0U && channel == 6U) { cal_rf_ana_gain(); }
-    const int backoff = calibrate ? measureBackoff(&state.targetPower[0]) : 0;
+    const int32_t backoff = calibrate ? measureBackoff(&state.targetPower[0]) : 0;
     uint8_t targets[6];
     lowerTargets(&targets[0], &state.targetPower[0], backoff);
     const uint32_t group = channelGroup(channel);
@@ -134,8 +134,8 @@ namespace {
       power = attenuation[(channel < 3U) ? 0U : 2U][2];
       return true;
     }
-    const int width = settings.edgeLowWidth;
-    const int number = static_cast<int>(channel);
+    const int32_t width = settings.edgeLowWidth;
+    const int32_t number = static_cast<int32_t>(channel);
     if(channel <= settings.edgeLowWidth) {
       power = attenuation[0][settings.edgeLowIndex];
       if(settings.edgeInterpolate != 1U) { return true; }
@@ -186,20 +186,20 @@ void phy_set_most_tpw(uint8_t power) {
 }
 
 // The change of the output power with the supply, in 0.25 dB, against the supply at the calibration.
-int get_vdd33_offset(uint16_t vdd33) {
+int32_t get_vdd33_offset(uint16_t vdd33) {
   constexpr uint16_t lowest = 1800U;
   constexpr uint16_t highest = 3300U;
   const uint16_t supply = (vdd33 < lowest || vdd33 > highest) ? highest : vdd33;
   const uint16_t calibratedAt = chip6_sleep_params.vdd33;
-  const int now = rom<int>(Rom::linearToDb, static_cast<uint32_t>(supply), 3U);
-  const int before = rom<int>(Rom::linearToDb, static_cast<uint32_t>(calibratedAt), 3U);
+  const int32_t now = rom<int32_t>(Rom::linearToDb, static_cast<uint32_t>(supply), 3U);
+  const int32_t before = rom<int32_t>(Rom::linearToDb, static_cast<uint32_t>(calibratedAt), 3U);
   return limited(static_cast<int16_t>(quarterUp(static_cast<int16_t>((now - before) * 2))), -127, 127);
 }
 
 void phy_vdd33_set_tpw(uint16_t vdd33) { phy_in_vdd33_offset = static_cast<int8_t>(get_vdd33_offset(vdd33)); }
 
 // Lets channel 14 send with a filter and a power of its own.
-void chan14_mic_enable(int enable, int power) {
+void chan14_mic_enable(int32_t enable, int32_t power) {
   chan14_mic_en = static_cast<uint8_t>(enable);
   if(enable == 0) {
     chan14_mic_cfg(0);
@@ -212,7 +212,7 @@ void chan14_mic_enable(int enable, int power) {
   mostPower14 = static_cast<uint8_t>(std::min(power, 0x34));
 }
 
-void chan14_mic_cfg(int on14) {
+void chan14_mic_cfg(int32_t on14) {
   dig_11b_filt_sel((on14 == 1) ? 1 : 2);
   writeAnalogField(0x66U, 3U, 1U, 5U, 0U, (on14 == 1) ? 0x3cU : chip6_sleep_params.transmitFilter);
   phy_set_most_tpw((on14 == 1) ? mostPower14 : mostPowerElsewhere);
@@ -252,8 +252,8 @@ namespace Esp8266Phy {
     }
     if((state.flags & PhyCalibration::waking) != 0U) { return; }
     for(size_t i = 0U; i < 3U; i++) {
-      const int one = state.capacitor[0][i];
-      const int six = state.capacitor[1][i];
+      const int32_t one = state.capacitor[0][i];
+      const int32_t six = state.capacitor[1][i];
       for(uint32_t channel = 1U; channel <= 14U; channel++) {
         // Channels 2 to 5 take channel 1's, as in the SDK.
         state.channelCapacitor[channel - 1U][i] = (channel < 6U) ? static_cast<uint8_t>(one) : atChannel<uint8_t>(channel, one, six, state.capacitor[2][i], state.capacitor[3][i]);

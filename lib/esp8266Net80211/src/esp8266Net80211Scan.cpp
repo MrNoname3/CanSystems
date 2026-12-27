@@ -87,12 +87,12 @@ uint16_t scannum;                                 // scan list entries ever adde
 uint8_t TestStaFreqCalValOK = 1U;
 
 void freq_changle_enable_softap_link_check(uint8_t on);
-void freq_changle_scan_start(int requester, ScanDone callback, void* argument);
+void freq_changle_scan_start(int32_t requester, ScanDone callback, void* argument);
 void scan_pm_channel_op_cb();
 void scan_clear_channles();
 void cannel_scan_connect_state();
-int scan_profile_check(const uint8_t* wh, const Input::Beacon* params);
-int scan_check_hidden(const uint8_t* ssidIe);
+int32_t scan_profile_check(const uint8_t* wh, const Input::Beacon* params);
+int32_t scan_check_hidden(const uint8_t* ssidIe);
 }
 
 static_assert(sizeof(ScanState) == 0x9cU, "the SDK's gScanStruct");
@@ -115,15 +115,15 @@ namespace {
   constexpr uint32_t typeBroadcastFirst = 0x2000U;
   constexpr uint32_t typePassive = 0x4000U;
 
-  constexpr int requesterUser = 3;
-  constexpr int lockRefused = 3;
-  constexpr int vifStateRun = 5;
+  constexpr int32_t requesterUser = 3;
+  constexpr int32_t lockRefused = 3;
+  constexpr int32_t vifStateRun = 5;
   constexpr uint32_t candidateSize = 0x118U;
   constexpr uint16_t scanWhenIdle = 0x4000U;
   constexpr uint32_t pmWakeRetryMs = 10U;
   constexpr uint32_t homeDwellMs = 30U;
   constexpr uint32_t reconnectDelayMs = 100U;
-  constexpr int rssiOffset = 96;
+  constexpr int32_t rssiOffset = 96;
   constexpr uint8_t softApStation = 3U;
 
   // The radio's scan indication, a bit the SDK sets in a register of the PHY for the scan's span.
@@ -173,9 +173,9 @@ namespace {
   void setState(uint32_t bits) { gScanStruct.state = static_cast<uint8_t>(static_cast<uint32_t>(gScanStruct.state) | bits); }
   void clearState(uint32_t bits) { gScanStruct.state = static_cast<uint8_t>(static_cast<uint32_t>(gScanStruct.state) & ~bits); }
 
-  void armOnce(ETSTimer* timer, uint32_t ms) { ets_timer_arm_new(timer, static_cast<int>(ms), 0, 1); }
+  void armOnce(ETSTimer* timer, uint32_t ms) { ets_timer_arm_new(timer, static_cast<int32_t>(ms), 0, 1); }
 
-  void scanDone(const void* unused, int status);
+  void scanDone(const void* unused, int32_t status);
   void scanNextChannel();
 
   void wakeTimeout(void* arg) {
@@ -202,7 +202,7 @@ namespace {
 
   void sendProbe() {
     Scan::Filter& filter = scan().filter;
-    const int slot = Scan::takeProbe(filter);
+    const int32_t slot = Scan::takeProbe(filter);
     if(slot < 0) { return; }
     const uint8_t* const sa = field<uint8_t*>(stationVif(), 0) + 0x33;
     if(filter.probeMode[slot] == Scan::probeBroadcast) {
@@ -212,7 +212,7 @@ namespace {
     }
   }
 
-  void opStart(const void* arg, int /*status*/) {
+  void opStart(const void* arg, int32_t /*status*/) {
     const uint8_t* const channel = static_cast<const uint8_t*>(arg);
     ScanState& s = scan();
     clearState(stateOpPending);
@@ -236,7 +236,7 @@ namespace {
     }
   }
 
-  void opEnd(const void* arg, int aborted) {
+  void opEnd(const void* arg, int32_t aborted) {
     (void)arg;
     ScanState& s = scan();
     if(inState(stateOpPending)) {
@@ -274,19 +274,19 @@ namespace {
 
   bool regdomainAllows(uint8_t ieee) { return ieee80211_regdomain_chan_in_range(ieee) != 0; }
 
-  int channelIndexOf(const uint8_t* channel) {
+  int32_t channelIndexOf(const uint8_t* channel) {
     const uint8_t* const table = channelTable();
     if(channel < table || channel >= table + (Scan::channelCount * Scan::channelEntrySize)) { return -1; }
     const ptrdiff_t offset = channel - table;
-    return ((offset % static_cast<ptrdiff_t>(Scan::channelEntrySize)) == 0) ? static_cast<int>(offset / static_cast<ptrdiff_t>(Scan::channelEntrySize)) : -1;
+    return ((offset % static_cast<ptrdiff_t>(Scan::channelEntrySize)) == 0) ? static_cast<int32_t>(offset / static_cast<ptrdiff_t>(Scan::channelEntrySize)) : -1;
   }
 
   void scanNextChannel() {
     ScanState& s = scan();
-    const int current = channelIndexOf(field<uint8_t*>(g_ic, 0x12c));
-    const int desired = (s.filter.desiredChannel == 0xffU) ? -1 : s.filter.desiredChannel;
+    const int32_t current = channelIndexOf(field<uint8_t*>(g_ic, 0x12c));
+    const int32_t desired = (s.filter.desiredChannel == 0xffU) ? -1 : s.filter.desiredChannel;
     const Scan::ChannelAllowed allowed = (g_ic[0x135] == 1U) ? regdomainAllows : nullptr;
-    const int next = Scan::nextChannel(channelTable(), s.channelIndex, s.type, current, desired, allowed);
+    const int32_t next = Scan::nextChannel(channelTable(), s.channelIndex, s.type, current, desired, allowed);
     if(next < 0) {
       scanDone(nullptr, 0);
     } else {
@@ -314,7 +314,7 @@ namespace {
   // Whether the soft AP takes the scan's result to follow the station's channel.
   bool softApFollows(bool softApStationMode) { return frequencyChange() && softApStationMode && ap_freq_force_to_scan != 1U; }
 
-  void reportScan(ScanDone callback, int status) {
+  void reportScan(ScanDone callback, int32_t status) {
     ScanState& s = scan();
     if(s.argument == static_cast<void*>(&bssHead())) {
       // The scan list's head stands for the list: the callback gets the first entry.
@@ -325,7 +325,7 @@ namespace {
     }
   }
 
-  void scanDone(const void* unused, int status) {
+  void scanDone(const void* unused, int32_t status) {
     (void)unused;
     ScanState& s = scan();
     uint8_t* const vif = stationVif();
@@ -418,12 +418,12 @@ namespace {
   }
 
   // @return false when there is no room for a new candidate.
-  bool updateCandidate(uint8_t* candidate, void* m, Input::Beacon* beacon, const uint8_t* wh, uint8_t* channel, int probeResponse) {
+  bool updateCandidate(uint8_t* candidate, void* m, Input::Beacon* beacon, const uint8_t* wh, uint8_t* channel, int32_t probeResponse) {
     const ScanState& s = scan();
-    const int rssi = static_cast<int8_t>(*field<uint8_t*>(m, 0x10)) - rssiOffset;
+    const int32_t rssi = static_cast<int8_t>(*field<uint8_t*>(m, 0x10)) - rssiOffset;
     const uint8_t* const bssid = wh + 16;
     if(candidate == nullptr) {
-      candidate = cnx_bss_alloc(bssid, rssi, static_cast<int>(auth_type & 0xfU));
+      candidate = cnx_bss_alloc(bssid, rssi, static_cast<int32_t>(auth_type & 0xfU));
       if(candidate == nullptr) { return false; }
       memset(candidate, 0, candidateSize);
       channel[8] |= 8U;
@@ -489,7 +489,7 @@ void ieee80211_scan_attach(uint8_t* ic) {
 
 void freq_changle_enable_softap_link_check(uint8_t on) { freq_change_check_softap_link_enable = on; }
 
-void freq_changle_scan_start(int requester, ScanDone callback, void* argument) {
+void freq_changle_scan_start(int32_t requester, ScanDone callback, void* argument) {
   const uint8_t* const settings = g_ic + 0x180;
   if(!frequencyChange()) { return; }
   if(requester == requesterUser && ap_freq_force_to_scan != 1U) {
@@ -525,7 +525,7 @@ void freq_changle_scan_start(int requester, ScanDone callback, void* argument) {
   if(requester == requesterUser) { FreqCalCntForScan = 0U; }
 }
 
-int scan_start(uint32_t type, uint8_t requester, ScanDone callback, void* argument) {
+int32_t scan_start(uint32_t type, uint8_t requester, ScanDone callback, void* argument) {
   ScanState& s = scan();
   ets_timer_disarm(&wakeTimer);
   ets_timer_setfn(&wakeTimer, wakeTimeout, nullptr);
@@ -616,9 +616,9 @@ void scan_connect_state(void* arg) {
   }
 }
 
-int scan_check_hidden(const uint8_t* ssidIe) { return Scan::isHidden(ssidIe) ? 1 : 0; }
+int32_t scan_check_hidden(const uint8_t* ssidIe) { return Scan::isHidden(ssidIe) ? 1 : 0; }
 
-int scan_profile_check(const uint8_t* wh, const Input::Beacon* params) {
+int32_t scan_profile_check(const uint8_t* wh, const Input::Beacon* params) {
   uint8_t* const vif = stationVif();
   field<uint32_t>(vif, 0x50) &= ~0x10U;
   if(g_ic[0x18] == 2U) { return 1; }
@@ -643,7 +643,7 @@ int scan_profile_check(const uint8_t* wh, const Input::Beacon* params) {
   return 1;
 }
 
-int scan_parse_beacon(void* m, Input::Beacon* params, int probeResponse) {
+int32_t scan_parse_beacon(void* m, Input::Beacon* params, int32_t probeResponse) {
   const ScanState& s = scan();
   uint8_t* const channel = field<uint8_t*>(field<uint8_t*>(m, 0x24), 8);
   if(s.filter.hiddenToo == 0U && Scan::isHidden(params->ssid)) { return 0; }

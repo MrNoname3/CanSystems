@@ -65,7 +65,7 @@ extern void* event_cb;
 void* ieee80211_beacon_alloc(uint8_t* vif, uint8_t* offsets);
 
 void hostap_handle_timer(void* node);
-void freqcal_scan_done(void* argument, int status);
+void freqcal_scan_done(void* argument, int32_t status);
 void ieee80211_hostap_attach(uint8_t* ic);
 
 uint8_t BcnEb_update;
@@ -103,10 +103,10 @@ namespace {
   constexpr uint8_t subtypeNull = 0x40U;
   constexpr uint8_t subtypeQosNull = 0xc0U;
   constexpr uint32_t dropped = 0xffU;
-  constexpr int reasonInactivity = 4;
-  constexpr int reasonLeaving = 2;
-  constexpr int reasonNotAuthenticated = 6;
-  constexpr int reasonNotAssociated = 7;
+  constexpr int32_t reasonInactivity = 4;
+  constexpr int32_t reasonLeaving = 2;
+  constexpr int32_t reasonNotAuthenticated = 6;
+  constexpr int32_t reasonNotAssociated = 7;
   constexpr uint16_t etherTypeEapol = 0x888eU;
   constexpr uint16_t aidMask = 0x3fffU;
   constexpr uint32_t privacy = 0x10U;
@@ -119,17 +119,17 @@ namespace {
   constexpr uint32_t freqOffsetRegister = 0x60001078U; // 0x60000e00 + 0x278
   constexpr uint32_t freqCalOn = 0x1000U;
   constexpr uint32_t inactiveMs = 0x493dfU;
-  constexpr int flushAgeMs = 0xfa000;
+  constexpr int32_t flushAgeMs = 0xfa000;
   constexpr uint32_t freqCalMs = 5000U;
   constexpr uint32_t periodicCalMs = 600000U;
   constexpr uint32_t lightSleepMarginUs = 3000U;
   constexpr uint32_t rxSettleUs = 15000U;
   constexpr uint32_t started = 0x01000000U;
-  constexpr int espElementType = 3;
-  constexpr int espProbeType = 1;
-  constexpr int probeEvent = 7;
-  constexpr int eventTask = 0x15;
-  constexpr int beaconTxCallback = Esp8266Pp::txCallbackBeacon;
+  constexpr int32_t espElementType = 3;
+  constexpr int32_t espProbeType = 1;
+  constexpr int32_t probeEvent = 7;
+  constexpr int32_t eventTask = 0x15;
+  constexpr int32_t beaconTxCallback = Esp8266Pp::txCallbackBeacon;
   constexpr uint32_t freqCalScanType = 0x10fU;
   constexpr uint8_t freqCalRequester = 3U;
   constexpr int16_t freqStep = 40;
@@ -170,7 +170,7 @@ namespace {
 
   uint32_t frc2() { return reg(frc2Count); }
 
-  int recycleType(void* m) {
+  int32_t recycleType(void* m) {
     const uint32_t control = *field<uint32_t*>(m, 0x24);
     if(((control >> 20U) & 1U) != 0U) { return 4; }
     return (((control >> 30U) & 1U) != 0U) ? 6 : 0;
@@ -193,7 +193,7 @@ namespace {
   void armBeaconTimer() {
     ets_timer_disarm(&beacon.timer);
     if(!lightSleep()) { beacon.intervalMs = wDev_Get_Next_TBTT(); }
-    ets_timer_arm_new(&beacon.timer, static_cast<int>(beacon.intervalMs), 0, 1);
+    ets_timer_arm_new(&beacon.timer, static_cast<int32_t>(beacon.intervalMs), 0, 1);
   }
 
   void beaconSent(void* /*m*/) {
@@ -359,7 +359,7 @@ namespace {
     vPortFree(settings, sourceFile, __LINE__);
   }
 
-  void freeIfSet(void* p, int line) {
+  void freeIfSet(void* p, int32_t line) {
     if(p != nullptr) { vPortFree(p, sourceFile, line); }
   }
 
@@ -400,7 +400,7 @@ namespace {
     (void)ets_post(0x1d, 0, reinterpret_cast<ETSParam>(p));
   }
 
-  void authOpen(uint8_t* vif, const uint8_t* wh, int sequence) {
+  void authOpen(uint8_t* vif, const uint8_t* wh, int32_t sequence) {
     if(vif[0x54] == 2U) {
       freeIfSet(field<void*>(vif, 0x5c), __LINE__);
       field<void*>(vif, 0x5c) = nullptr;
@@ -412,26 +412,26 @@ namespace {
   }
 
   struct Vendor {
-    int type;
+    int32_t type;
     const uint8_t* from;
-    int rssi;
+    int32_t rssi;
   };
 
   // cppcheck-suppress constParameterCallback ; the visitor's context is the caller's to write
   void espElement(const uint8_t* element, void* context) {
-    using Callback = void (*)(int, const uint8_t*, const uint8_t*, const uint8_t*, uint8_t, int);
+    using Callback = void (*)(int32_t, const uint8_t*, const uint8_t*, const uint8_t*, uint8_t, int32_t);
     const Callback callback = field<Callback>(g_ic, 0x178);
     const Vendor* const vendor = static_cast<const Vendor*>(context);
     if(callback != nullptr) { callback(vendor->type, vendor->from, element + 7, element + Hostap::vendorHeader, static_cast<uint8_t>(element[1] - 8U), vendor->rssi); }
   }
 
-  void receiveAssociation(uint8_t* vif, uint8_t* node, const uint8_t* wh, const uint8_t* end, uint8_t subtype, int rssi) {
+  void receiveAssociation(uint8_t* vif, uint8_t* node, const uint8_t* wh, const uint8_t* end, uint8_t subtype, int32_t rssi) {
     if(field<int32_t>(vif, 0x44) != 5 || memcmp(wh + 16, ownAddress(vif), 6) != 0) { return; }
     const bool reassociation = subtype == subtypeReassocRequest;
     const size_t fixed = reassociation ? 10U : 4U;
     const size_t body = static_cast<size_t>(end - wh) - 24U;
     if(body < fixed) { return; }
-    const int response = reassociation ? subtypeReassocResponse : subtypeAssocResponse;
+    const int32_t response = reassociation ? subtypeReassocResponse : subtypeAssocResponse;
     Vendor vendor = { espElementType, wh + 10, rssi - 0x60 };
     Hostap::Elements elements;
     if(!Hostap::parseAssociation(wh + 24 + fixed, body - fixed, elements, espElement, &vendor)) { return; }
@@ -458,7 +458,7 @@ namespace {
     Esp8266Net80211::Cnx::joinStation(vif, node, response, elements.security, securityLength, rssi - 0x60);
   }
 
-  void receiveProbe(uint8_t* vif, const uint8_t* wh, const uint8_t* end, int rssi) {
+  void receiveProbe(uint8_t* vif, const uint8_t* wh, const uint8_t* end, int32_t rssi) {
     if(field<int32_t>(vif, 0x44) != 5) { return; }
     Hostap::Elements elements;
     if(end - wh >= 26) {
@@ -490,7 +490,7 @@ namespace {
     (void)ieee80211_send_proberesp(vif, wh + 10, Input::only11bRates(elements.rates, elements.xrates) ? 1 : 0);
   }
 
-  void receiveManagement(uint8_t* vif, void* m, uint8_t subtype, int rssi) {
+  void receiveManagement(uint8_t* vif, void* m, uint8_t subtype, int32_t rssi) {
     uint8_t* const node = vifNode(vif);
     const uint8_t* const wh = frameOf(m);
     const uint8_t* const end = wh + 24 + bodyLengthOf(m);
@@ -605,7 +605,7 @@ namespace {
       (void)ieee80211_send_mgmt(vif, subtypeDisassoc, reasonNotAssociated);
       return false;
     }
-    if((wh[1] & powerSave) != (field<uint32_t>(node, 8) & powerSave)) { ieee80211_node_pwrsave(node, static_cast<int>(wh[1] & powerSave)); }
+    if((wh[1] & powerSave) != (field<uint32_t>(node, 8) & powerSave)) { ieee80211_node_pwrsave(node, static_cast<int32_t>(wh[1] & powerSave)); }
     if((wh[1] & 0x40U) == 0U) {
       field<uint8_t*>(field<uint8_t*>(m, 4), 4) += headerLengthOf(m);
     } else {
@@ -672,8 +672,8 @@ namespace {
   // Packets measured: their average, filtered, moves the offset in steps of 40 within -320 ... 0.
   // @return whether the offset moved.
   bool freqCalTrack(const uint8_t* channel) {
-    const int average = AvgFreqOffsetInOneChk;
-    int filtered = average;
+    const int32_t average = AvgFreqOffsetInOneChk;
+    int32_t filtered = average;
     if(test_freq_val_first == 1U) {
       test_freq_val_first = 0U;
     } else {
@@ -681,7 +681,7 @@ namespace {
     }
     const int16_t next = static_cast<int16_t>(filtered / 4 + (average * 3) / 4);
     TestStaFreqCalValFilter = next;
-    const int difference = next - TestStaFreqCalValDev;
+    const int32_t difference = next - TestStaFreqCalValDev;
     int16_t offset = 0;
     if(test_freq_val_force_flag == 0U) {
       if(difference > freqStep) {
@@ -711,7 +711,7 @@ namespace {
     PktsNumInOneChk = 0;
     AllFreqOffsetInOneChk = 0;
     ets_timer_disarm(&ApFreqCalTimer);
-    ets_timer_arm_new(&ApFreqCalTimer, static_cast<int>(freqCalMs), 0, 1);
+    ets_timer_arm_new(&ApFreqCalTimer, static_cast<int32_t>(freqCalMs), 0, 1);
     APRecvBcnStartTick = reg(macClock);
     reg(freqCalControl) |= freqCalOn;
   }
@@ -738,7 +738,7 @@ namespace {
       ap_freq_force_to_scan = 0U;
       test_freq_val_force_flag = 0U;
       beacon.freqCalCount = 0U;
-      ets_timer_arm_new(&ApFreqCalTimer, static_cast<int>(freqCalMs), 0, 1);
+      ets_timer_arm_new(&ApFreqCalTimer, static_cast<int32_t>(freqCalMs), 0, 1);
       return;
     }
     if(PktsNumInOneChk == 0) {
@@ -870,7 +870,7 @@ void hostap_handle_timer(void* nodeArg) {
   }
 }
 
-uint32_t net80211_hostap_input(uint8_t* vif, void* m, int rssi, int nf) {
+uint32_t net80211_hostap_input(uint8_t* vif, void* m, int32_t rssi, int32_t nf) {
   uint32_t result = dropped;
   const uint16_t length = receivedLength(m);
   uint8_t* const wh = frameOf(m);
@@ -911,7 +911,7 @@ uint32_t net80211_hostap_input(uint8_t* vif, void* m, int rssi, int nf) {
   return finish();
 }
 
-void freqcal_scan_done(void* /*argument*/, int /*status*/) { freqCalibrate(nullptr); }
+void freqcal_scan_done(void* /*argument*/, int32_t /*status*/) { freqCalibrate(nullptr); }
 
 void ieee80211_hostap_attach(uint8_t* ic) {
   uint8_t* const vif = field<uint8_t*>(ic, 0x14);
@@ -936,10 +936,10 @@ void ieee80211_hostap_attach(uint8_t* ic) {
     wDev_Reset_TBTT();
     beacon.intervalMs = wDev_Get_Next_TBTT();
   }
-  ets_timer_arm_new(&beacon.timer, static_cast<int>(beacon.intervalMs), 0, 1);
+  ets_timer_arm_new(&beacon.timer, static_cast<int32_t>(beacon.intervalMs), 0, 1);
 }
 
-bool wifi_softap_start(int light) {
+bool wifi_softap_start(int32_t light) {
   uint8_t* const vif = softApVif();
   if(vif == nullptr) { return false; }
   if((field<uint32_t>(vif, 0xd0) & started) != 0U) { return true; }
@@ -975,7 +975,7 @@ bool wifi_softap_start(int light) {
   return true;
 }
 
-bool wifi_softap_stop(int light) {
+bool wifi_softap_stop(int32_t light) {
   uint8_t* const vif = softApVif();
   if(vif == nullptr) { return false; }
   if((field<uint32_t>(vif, 0xd0) & started) == 0U) { return true; }

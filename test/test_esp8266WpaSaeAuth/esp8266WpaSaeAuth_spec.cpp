@@ -270,7 +270,7 @@ bool test_retransmits_then_gives_up() {
   uint8_t element[Sae::pointLength];
   pwe(element);
   IS_TRUE(auth.start(element, false) == SaeAuth::Outcome::Sent);
-  for(int i = 0; i < 5; i++) {
+  for(int32_t i = 0; i < 5; i++) {
     IS_TRUE(auth.timeout() == SaeAuth::Outcome::Sent);
     IS_TRUE(sent.back() == sent.front());
   }

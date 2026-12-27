@@ -44,7 +44,7 @@ uint32_t* wifi_get_user_ie(uint8_t type);
 void wifi_enable_6m_rate(uint8_t enable);
 bool wifi_adjust_ap_chan();
 
-int pbkdf2_sha1(const char* passphrase, const uint8_t* ssid, size_t ssidLength, int iterations, uint8_t* buffer, size_t length);
+int32_t pbkdf2_sha1(const char* passphrase, const uint8_t* ssid, size_t ssidLength, int32_t iterations, uint8_t* buffer, size_t length);
 }
 
 void sdkDhcpsStart(ip_info* info) asm("dhcps_start");
@@ -160,10 +160,10 @@ namespace {
   constexpr uint16_t maximumBeaconInterval = 60000U;
   constexpr uint8_t maximumConnections = 8U;
   constexpr uint8_t defaultSsidLength = 10U;
-  constexpr int pskIterations = 4096;
+  constexpr int32_t pskIterations = 4096;
   constexpr uint8_t maximumUserIe = 247U;
-  constexpr int deauthenticate = 0xc0;
-  constexpr int reasonLeaving = 2;
+  constexpr int32_t deauthenticate = 0xc0;
+  constexpr int32_t reasonLeaving = 2;
 
   alignas(4) const char errorParameterText[] PROGMEM = "error parameter\n";
   alignas(4) const char currentRouterText[] PROGMEM = "current_router_id is %d\n";
@@ -184,7 +184,7 @@ namespace {
   bool hasAccessPoint(uint8_t mode) { return mode == SOFTAP_MODE || mode == STATIONAP_MODE; }
 
   // The saved parameters, read into a heap copy; nullptr without the memory for it.
-  uint8_t* loadParams(int line) {
+  uint8_t* loadParams(int32_t line) {
     uint8_t* const params = static_cast<uint8_t*>(pvPortMalloc(sysParamSize, sourceFile, line));
     if(params != nullptr) { system_param_load(paramSector(), 0U, params, sysParamSize); }
     return params;
@@ -192,15 +192,15 @@ namespace {
 
   void saveParams(uint8_t* params) { system_param_save_with_protect(paramSector(), params, sysParamSize); }
 
-  void freeParams(uint8_t* params, int line) { vPortFree(params, sourceFile, line); }
+  void freeParams(uint8_t* params, int32_t line) { vPortFree(params, sourceFile, line); }
 
   // Posts an event to the event task, which frees it after the user's callback.
-  void postEvent(uint32_t* event, uint32_t type, int line) {
+  void postEvent(uint32_t* event, uint32_t type, int32_t line) {
     event[0] = type;
     if(etsPost(eventTaskPriority, type, reinterpret_cast<uint32_t>(event)) != 0U) { vPortFree(event, sourceFile, line); }
   }
 
-  uint32_t* allocEvent(int line) { return static_cast<uint32_t*>(pvPortZalloc(sizeof(System_Event_t), sourceFile, line)); }
+  uint32_t* allocEvent(int32_t line) { return static_cast<uint32_t*>(pvPortZalloc(sizeof(System_Event_t), sourceFile, line)); }
 
   void* stationNetif() { return *reinterpret_cast<void**>(stationVif()); }
 
@@ -413,7 +413,7 @@ namespace {
     const bool derive = change == AccessPointChange::derivePsk;
     const char* const password = reinterpret_cast<const char*>(config->password);
     if(static_cast<uint32_t>(config->authmode) >= AUTH_WPA_PSK) {
-      const int length = ets_strlen(password);
+      const int32_t length = ets_strlen(password);
       if(length < 8) { return false; }
       if(length >= 64) {
         uint8_t psk[32];  // NOLINT(cppcoreguidelines-pro-type-member-init): filled by hexstr2bin
@@ -895,7 +895,7 @@ const char* wifi_station_get_hostname() { return hasStation(wifi_get_opmode()) ?
 
 bool wifi_station_set_hostname(const char* name) {
   if(name == nullptr) { return false; }
-  const int length = ets_strlen(name);
+  const int32_t length = ets_strlen(name);
   if(length > 32 || !hasStation(wifi_get_opmode())) { return false; }
   wifi_station_default_hostname = 0U;
   if(wifi_station_hostname != nullptr) {
@@ -1059,7 +1059,7 @@ bool wifi_softap_set_beacon_only_mode(bool enable) {
   return true;
 }
 
-int wifi_register_user_ie_manufacturer_recv_cb(user_ie_manufacturer_recv_cb_t cb) {
+int32_t wifi_register_user_ie_manufacturer_recv_cb(user_ie_manufacturer_recv_cb_t cb) {
   if(cb == nullptr) { return -1; }
   field<user_ie_manufacturer_recv_cb_t>(g_ic, gUserIeCallback) = cb;
   return 0;
@@ -1302,7 +1302,7 @@ bool wifi_set_macaddr(uint8_t if_index, uint8_t* macaddr) {
   ets_memcpy(info.accessPointMac, macaddr, 6U);
   if(netif != nullptr) {
     ets_memcpy(netif + netifMac, macaddr, 6U);
-    const int restart = (g_ic[gSpecialMode] == 2U) ? 1 : 0;
+    const int32_t restart = (g_ic[gSpecialMode] == 2U) ? 1 : 0;
     wifi_softap_stop(restart);
     wifi_softap_start(restart);
   }
@@ -1311,14 +1311,14 @@ bool wifi_set_macaddr(uint8_t if_index, uint8_t* macaddr) {
 
 void wifi_enable_6m_rate(uint8_t enable) { g_ic[g6mRate] = enable; }
 
-int wifi_get_user_fixed_rate(uint8_t* enable_mask, uint8_t* rate) {
+int32_t wifi_get_user_fixed_rate(uint8_t* enable_mask, uint8_t* rate) {
   if(enable_mask == nullptr || rate == nullptr) { return -1; }
   *rate = g_ic[gFixedRate];
   *enable_mask = g_ic[gFixedRateMask];
   return 0;
 }
 
-int wifi_set_user_fixed_rate(uint8_t enable_mask, uint8_t rate) {
+int32_t wifi_set_user_fixed_rate(uint8_t enable_mask, uint8_t rate) {
   if(rate >= 32U) { return -1; }
   if(enable_mask >= 4U) { return -2; }
   g_ic[gFixedRate] = rate;
@@ -1326,7 +1326,7 @@ int wifi_set_user_fixed_rate(uint8_t enable_mask, uint8_t rate) {
   return 0;
 }
 
-int wifi_set_user_sup_rate(uint8_t min, uint8_t max) {
+int32_t wifi_set_user_sup_rate(uint8_t min, uint8_t max) {
   const phy_mode_t phy = wifi_get_phy_mode();
   if(max < min || max > ((phy == PHY_MODE_11B) ? RATE_11B2M : RATE_11G36M)) { return -1; }
   g_ic[gSupRateMin] = min;
@@ -1347,7 +1347,7 @@ bool wifi_set_user_limit_rate_mask(uint8_t enable_mask) {
   return true;
 }
 
-int wifi_register_send_pkt_freedom_cb(freedom_outside_cb_t cb) {
+int32_t wifi_register_send_pkt_freedom_cb(freedom_outside_cb_t cb) {
   if(cb == nullptr) { return -1; }
   field<freedom_outside_cb_t>(g_ic, gFreedomCallback) = cb;
   return 0;
@@ -1357,7 +1357,7 @@ void wifi_unregister_send_pkt_freedom_cb() { field<freedom_outside_cb_t>(g_ic, g
 
 // Sends a raw 802.11 frame on the station's interface, or in soft AP modes on the soft AP's.
 // cppcheck-suppress constParameterPointer ; the SDK's prototype
-int wifi_send_pkt_freedom(uint8_t* buf, int len, bool sys_seq) {
+int32_t wifi_send_pkt_freedom(uint8_t* buf, int32_t len, bool sys_seq) {
   const uint8_t mode = wifi_get_opmode();
   const uint8_t* vif = nullptr;
   if(mode == STATION_MODE) {
@@ -1369,11 +1369,11 @@ int wifi_send_pkt_freedom(uint8_t* buf, int len, bool sys_seq) {
   return (ieee80211_freedom_output(vif, buf, static_cast<uint32_t>(len), sys_seq ? 1 : 0) != 0) ? -1 : 0;
 }
 
-int wifi_rfid_locp_recv_open() { return ieee80211_rfid_locp_recv_open(); }
+int32_t wifi_rfid_locp_recv_open() { return ieee80211_rfid_locp_recv_open(); }
 
 void wifi_rfid_locp_recv_close() { ieee80211_rfid_locp_recv_close(); }
 
-int wifi_register_rfid_locp_recv_cb(rfid_locp_cb_t cb) { return register_ieee80211_rfid_locp_recv_cb(cb); }
+int32_t wifi_register_rfid_locp_recv_cb(rfid_locp_cb_t cb) { return register_ieee80211_rfid_locp_recv_cb(cb); }
 
 void wifi_unregister_rfid_locp_recv_cb() { unregister_ieee80211_rfid_locp_recv_cb(); }
 
@@ -1392,7 +1392,7 @@ void wifi_status_led_uninstall() {
   ets_timer_disarm(&sta_con_timer);
 }
 
-void wifi_set_status_led_output_level(int level) { status_led_output_level = (level == 1) ? 1U : 0U; }
+void wifi_set_status_led_output_level(int32_t level) { status_led_output_level = (level == 1) ? 1U : 0U; }
 
 // The first call starts the event task the SDK posts System_Event_t to.
 void wifi_set_event_handler_cb(wifi_event_handler_cb_t cb) {

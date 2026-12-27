@@ -21,11 +21,11 @@ static_assert(offsetof(ScanIe::Data, pmkid) == 24U, "the SDK's struct wpa_ie_dat
 // these here too, the firmware links without libwpa (scripts/esp8266_drop_libwpa.py).
 extern "C" {
 
-int wpa_parse_wpa_ie(const uint8_t* element, size_t length, ScanIe::Data* data) { return ScanIe::parse(element, length, *data); }
+int32_t wpa_parse_wpa_ie(const uint8_t* element, size_t length, ScanIe::Data* data) { return ScanIe::parse(element, length, *data); }
 
 char* wpa_config_parse_string(const char* text, size_t* length) { return reinterpret_cast<char*>(ScanIe::wepKey(text, length)); }
 
-int hexstr2bin(const char* hex, uint8_t* out, size_t length) { return ScanIe::hexToBytes(hex, out, length) ? 0 : -1; }
+int32_t hexstr2bin(const char* hex, uint8_t* out, size_t length) { return ScanIe::hexToBytes(hex, out, length) ? 0 : -1; }
 
 uint32_t r_rand() { return phy_get_rand(); }
 
