@@ -283,9 +283,7 @@ bool Connectivity::connectToMqttServer() {
   Logger::get()->printf_P(PSTR("  Connection: %s\r\n  State: %s\r\n"), Str::getStateStr(mqttConResult), getMqttStatusStr(mqttClient.state()));
   if(!mqttConResult) {
 #ifdef ESP8266
-    char sslErr[64] = { '\0' };
-    const int sslErrCode = tcpClient.getLastSSLError(sslErr, sizeof(sslErr));
-    Logger::get()->printf_P(PSTR("  SSL error: %s (code: %d)\r\n"), sslErr, sslErrCode);
+    Logger::get()->printf_P(PSTR("  SSL error: %s (code: %d)\r\n"), tcpClient.getConnectErrorText(), tcpClient.getConnectError());
 #elif defined ESP32
     char sslErr[64] = { '\0' };
     tcpClient.lastError(sslErr, sizeof(sslErr));
@@ -293,6 +291,9 @@ bool Connectivity::connectToMqttServer() {
 #endif
     return false;
   }
+#ifdef ESP8266
+  Logger::get()->printf_P(PSTR("  TLS receive buffer: %s\r\n"), tcpClient.usesFullBuffer() ? PSTR("full") : PSTR("small"));
+#endif
   BootProgress::set(BootStage::Subscribe);
   const bool subResult = mqttClient.subscribe(mqttCredentials.receiverTopic, 1U);
   Logger::get()->printf_P(PSTR("[MQTT] Subscription: %s\r\n"), Str::getStateStr(subResult));
