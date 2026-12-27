@@ -3,13 +3,14 @@
 
 What these read comes off the air from anyone in range, so each of the five targets in
 test/fuzz/fuzz_wifi.cpp hands them libFuzzer's frames under ASan and UBSan. The build and the runs
-happen in a container (podman or docker) without a network; the corpus, which later runs start
-from, and the findings stay in .pio/fuzz. A bench tool, not part of the gate:
+happen in a container (podman or docker) without a network, or with --here on this machine, which
+then needs clang with libFuzzer; the corpus, which later runs start from, and the findings stay in
+.pio/fuzz. Not part of the gate; .github/workflows/fuzz.yml runs it weekly:
 
     python scripts/fuzz_wifi.py [--seconds 60] [--target N ...]
     python scripts/fuzz_wifi.py --target 1 --replay .pio/fuzz/crashes/t1-crash-...
 
-BearSSL comes from the native tests' dependencies: run those once first. Exits 1 on a finding.
+BearSSL is the commit the native tests pin, fetched on the first run. Exits 1 on a finding.
 """
 
 import argparse
@@ -18,17 +19,20 @@ import subprocess
 import sys
 from pathlib import Path
 
+from bearssl_pin import native_pin
+
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 SOURCE_DIR = PROJECT_DIR / "test" / "fuzz"
 WORK_DIR = PROJECT_DIR / ".pio" / "fuzz"
-BEARSSL_DIR = PROJECT_DIR / ".pio" / "libdeps" / "native_test" / "bearssl"
+BEARSSL_DIR = WORK_DIR / "bearssl"
+BEARSSL_URL = "https://github.com/MrNoname3/bearssl-esp8266.git"
 IMAGE = "localhost/cansystems-fuzz"
 TARGETS = (1, 2, 3, 4, 5)
 
 BUILD = """
-B=/s/.pio/libdeps/native_test/bearssl; W=/s/lib/esp8266Wpa/src; N=/s/lib/esp8266Net80211/src
+B=bearssl; W=$S/lib/esp8266Wpa/src; N=$S/lib/esp8266Net80211/src
 BR="-g -O2 -DBR_LE_UNALIGNED=0 -DBR_BE_UNALIGNED=0 -I$B/inc"
-F="$BR -std=c++17 -fsanitize=address,undefined,fuzzer-no-link -fno-sanitize-recover=all -I/s/test/_shims/src -I$W -I$N"
+F="$BR -std=c++17 -fsanitize=address,undefined,fuzzer-no-link -fno-sanitize-recover=all -I$S/test/_shims/src -I$W -I$N"
 rm -rf obj; mkdir -p obj/br obj/wifi bin
 find $B/src -name '*.c' | xargs -P"$(nproc)" -I{} sh -c "clang -w $BR -fsanitize=address -I$B/src -c {} -o obj/br/\\$(echo {} | tr / _).o"
 llvm-ar rc obj/br.a obj/br/*.o
@@ -36,7 +40,7 @@ llvm-ar rc obj/br.a obj/br/*.o
     echo $W/esp8266Wpa$m.cpp; done; ls $N/*Rules.cpp $N/*ScanIe.cpp; } |
   xargs -P"$(nproc)" -I{} sh -c "clang++ $F -c {} -o obj/wifi/\\$(basename {}).o"
 for t in "$@"; do echo $t; done | xargs -P"$(nproc)" -I{} \\
-  clang++ $F -fsanitize=fuzzer -DFUZZ_TARGET={} /s/test/fuzz/fuzz_wifi.cpp obj/wifi/*.o obj/br.a -o bin/t{}
+  clang++ $F -fsanitize=fuzzer -DFUZZ_TARGET={} $S/test/fuzz/fuzz_wifi.cpp obj/wifi/*.o obj/br.a -o bin/t{}
 """
 
 RUN = """
@@ -56,18 +60,33 @@ def container_command() -> list[str]:
     sys.exit("fuzz: needs podman or docker")
 
 
+def fetch_bearssl() -> None:
+    """Checks out the BearSSL commit platformio.ini pins for the native tests, unless it is there already."""
+    pin = native_pin((PROJECT_DIR / "platformio.ini").read_text(encoding="utf-8"))
+    if pin is None:
+        sys.exit("fuzz: platformio.ini pins no BearSSL commit")
+    git = ["git", "-C", str(BEARSSL_DIR)]
+    subprocess.run(["git", "init", "-q", str(BEARSSL_DIR)], check=True)
+    if subprocess.run([*git, "rev-parse", "-q", "--verify", "HEAD"], capture_output=True, text=True, check=False).stdout.strip() != pin:
+        subprocess.run([*git, "fetch", "-q", "--depth=1", BEARSSL_URL, pin], check=True)
+        subprocess.run([*git, "checkout", "-q", "--force", pin], check=True)
+
+
 def shell_command(engine: list[str], script: str, *arguments: str) -> list[str]:
-    """`script` in the container: the repository read-only at /s, the work directory at /f."""
+    """`script` in the work directory, the repository's path in $S: in the container, where the
+    repository is read-only, or on this machine when there is no engine."""
+    if not engine:
+        return ["env", "-C", str(WORK_DIR), f"S={PROJECT_DIR}", "sh", "-ec", script, "sh", *arguments]
     return [*engine, "run", "--rm", "--network=none", "--security-opt", "label=disable",
-            "-v", f"{PROJECT_DIR}:/s:ro", "-v", f"{WORK_DIR}:/f", "-w", "/f",
+            "-v", f"{PROJECT_DIR}:/s:ro", "-v", f"{WORK_DIR}:/f", "-w", "/f", "-e", "S=/s",
             IMAGE, "sh", "-ec", script, "sh", *arguments]
 
 
 def summary(log: str) -> str:
-    """The last coverage line of a libFuzzer log, and what it found, if anything."""
+    """The last coverage line of a libFuzzer log, and what it found, if anything, with the input that does it."""
     lines = log.splitlines()
     coverage = [line for line in lines if "cov:" in line]
-    findings = [line for line in lines if line.startswith(("INVARIANT", "SUMMARY")) or "runtime error" in line]
+    findings = [line for line in lines if line.startswith(("INVARIANT", "SUMMARY", "Base64:")) or "runtime error" in line]
     return "\n  ".join([coverage[-1].strip() if coverage else "no coverage line", *findings])
 
 
@@ -76,16 +95,17 @@ def main() -> int:
     parser.add_argument("--seconds", type=int, default=60, help="how long each target runs (default 60)")
     parser.add_argument("--target", type=int, choices=TARGETS, action="append", help="only this one; repeatable")
     parser.add_argument("--replay", type=Path, help="run one target on this input alone")
+    parser.add_argument("--here", action="store_true", help="build and run without a container")
     args = parser.parse_args()
     targets: list[int] = args.target or list(TARGETS)
     if args.replay and len(targets) != 1:
         parser.error("--replay needs one --target")
-    if not BEARSSL_DIR.is_dir():
-        sys.exit("fuzz: no BearSSL source; run the native tests once first")
 
-    engine = container_command()
     WORK_DIR.mkdir(parents=True, exist_ok=True)
-    subprocess.run([*engine, "build", "-q", "-t", IMAGE, str(SOURCE_DIR)], check=True, stdout=subprocess.DEVNULL)
+    fetch_bearssl()
+    engine = [] if args.here else container_command()
+    if engine:
+        subprocess.run([*engine, "build", "-q", "-t", IMAGE, str(SOURCE_DIR)], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(shell_command(engine, BUILD, *map(str, targets)), check=True)
 
     if args.replay:

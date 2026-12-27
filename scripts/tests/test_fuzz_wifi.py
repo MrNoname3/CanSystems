@@ -12,9 +12,9 @@ def test_summary_gives_the_last_coverage_line() -> None:
 
 
 def test_summary_lists_the_findings() -> None:
-    log = "#9 NEW cov: 20\nINVARIANT a.cpp:3 x\nb.cpp:4: runtime error: shift\nSUMMARY: AddressSanitizer: x\n"
+    log = "#9 NEW cov: 20\nINVARIANT a.cpp:3 x\nb.cpp:4: runtime error: shift\nSUMMARY: AddressSanitizer: x\nBase64: AAE=\n"
     assert fuzz_wifi.summary(log).splitlines()[1:] == [
-        "  INVARIANT a.cpp:3 x", "  b.cpp:4: runtime error: shift", "  SUMMARY: AddressSanitizer: x"]
+        "  INVARIANT a.cpp:3 x", "  b.cpp:4: runtime error: shift", "  SUMMARY: AddressSanitizer: x", "  Base64: AAE="]
 
 
 def test_the_container_has_no_network_and_cannot_write_the_repository() -> None:
@@ -22,6 +22,11 @@ def test_the_container_has_no_network_and_cannot_write_the_repository() -> None:
     assert "--network=none" in command
     assert f"{fuzz_wifi.PROJECT_DIR}:/s:ro" in command
     assert command[-2:] == ["sh", "1"]
+
+
+def test_without_an_engine_it_runs_in_the_work_directory() -> None:
+    command = fuzz_wifi.shell_command([], "true", "1")
+    assert command[:4] == ["env", "-C", str(fuzz_wifi.WORK_DIR), f"S={fuzz_wifi.PROJECT_DIR}"]
 
 
 def test_a_missing_engine_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
