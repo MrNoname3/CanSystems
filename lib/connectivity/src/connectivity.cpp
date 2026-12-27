@@ -288,7 +288,7 @@ bool Connectivity::connectToMqttServer() {
   Logger::get()->printf_P(PSTR("  Connection: %s\r\n  State: %s\r\n"), Str::getStateStr(mqttConResult), getMqttStatusStr(mqttClient.state()));
   if(!mqttConResult) {
 #ifdef ESP8266
-    Logger::get()->printf_P(PSTR("  SSL error: %s (code: %d)\r\n"), tcpClient.getConnectErrorText(), tcpClient.getConnectError());
+    Logger::get()->printf_P(PSTR("  SSL error: %s (code: %" PRId32 ")\r\n"), tcpClient.getConnectErrorText(), tcpClient.getConnectError());
 #elif defined ESP32
     char sslErr[64] = { '\0' };
     tcpClient.lastError(sslErr, sizeof(sslErr));
@@ -297,9 +297,10 @@ bool Connectivity::connectToMqttServer() {
     return false;
   }
 #ifdef ESP8266
-  const unsigned tlsVersion = tcpClient.getTLSVersion();            // 0x0301 + x for TLS 1.x, 0 when the link has already dropped.
+  // 0x0301 + x for TLS 1.x, 0 when the link has already dropped.
+  const uint16_t tlsVersion = static_cast<uint16_t>(tcpClient.getTLSVersion());
   if(tlsVersion != 0U) {
-    Logger::get()->printf_P(PSTR("  TLS: 1.%u, suite: 0x%04x, receive buffer: %s\r\n"), tlsVersion - BR_TLS10,
+    Logger::get()->printf_P(PSTR("  TLS: 1.%hu, suite: 0x%04hx, receive buffer: %s\r\n"), static_cast<uint16_t>(tlsVersion - BR_TLS10),
                             tcpClient.getCipherSuite(), tcpClient.usesFullBuffer() ? PSTR("full") : PSTR("small"));
   }
 #endif
