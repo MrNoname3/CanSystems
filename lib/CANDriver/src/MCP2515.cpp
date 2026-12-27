@@ -259,7 +259,7 @@ uint8_t MCP2515::parsePacket() {
   return rxDlc;
 }
 
-void MCP2515::onReceive(void (*callback)(int)) {
+void MCP2515::onReceive(void (*callback)(uint8_t)) {
   setReceiveCallback(callback);
 
   // No line to attach to, so nothing is wired up and the stored callback stays unreachable. A

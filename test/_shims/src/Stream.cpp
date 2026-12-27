@@ -17,12 +17,12 @@ Stream::~Stream() {
 size_t Stream::write(uint8_t b) {
   captured.push_back(b);
   this->_written++;
-  TRACE(std::hex << static_cast<unsigned int>(b));
+  TRACE(std::hex << static_cast<uint32_t>(b));
   if(this->expectBuffer->available()) {
     uint8_t expected = this->expectBuffer->next();
     if(expected != b) {
       this->_error = true;
-      TRACE("!=" << static_cast<unsigned int>(expected));
+      TRACE("!=" << static_cast<uint32_t>(expected));
     }
   } else {
     this->_error = true;
@@ -51,7 +51,7 @@ void Stream::flush() {}
 size_t Stream::readBytes(uint8_t* buffer, size_t size) {
   size_t count = 0U;
   while(count < size) {
-    const int value = read();
+    const int32_t value = read();
     if(value < 0) { break; }
     buffer[count++] = static_cast<uint8_t>(value);
   }

@@ -380,13 +380,13 @@ PubSubClient::RxResult PubSubClient::advanceHeader() {
 
 PubSubClient::RxResult PubSubClient::advancePayload() {
   while(rxPayloadDone < rxRemaining) {
-    const int ready = tcpClient.available();
+    const int32_t ready = tcpClient.available();
     if(ready <= 0) { return RxResult::Incomplete; }
     const uint32_t left = rxRemaining - rxPayloadDone;
     const uint32_t take = (static_cast<uint32_t>(ready) < left) ? static_cast<uint32_t>(ready) : left;
     // What the client hands over is what was taken: counting the request instead would walk the
     // parse position past bytes still on the socket, and every packet after it would be misread.
-    const int got = tcpClient.read(&this->buffer[rxLen], take);
+    const int32_t got = tcpClient.read(&this->buffer[rxLen], take);
     if(got <= 0) { return RxResult::Incomplete; }
     rxLen = static_cast<uint16_t>(rxLen + static_cast<uint32_t>(got));
     rxPayloadDone += static_cast<uint32_t>(got);

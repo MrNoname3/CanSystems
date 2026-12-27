@@ -7,7 +7,7 @@ class ResetHandler {
 public:
   static void restartMCU() { ++restartCount; }
 
-  static inline int restartCount = 0;
+  static inline int32_t restartCount = 0;
   static void resetState() { restartCount = 0; }
 
   ResetHandler() = delete;

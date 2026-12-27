@@ -6,7 +6,7 @@
 
 uint8_t server[] = { 172U, 16U, 0U, 2U };
 
-void callback([[maybe_unused]] char* topic, [[maybe_unused]] uint8_t* payload, [[maybe_unused]] unsigned int length) {
+void callback([[maybe_unused]] char* topic, [[maybe_unused]] uint8_t* payload, [[maybe_unused]] uint32_t length) {
   // handle message arrived
 }
 

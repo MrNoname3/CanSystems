@@ -87,7 +87,7 @@ private:
   static bool equalsIgnoreCase(const std::string& a, const std::string& b) {
     if(a.size() != b.size()) { return false; }
     for(size_t i = 0U; i < a.size(); ++i) {
-      if(std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) {
+      if(std::tolower(static_cast<uint8_t>(a[i])) != std::tolower(static_cast<uint8_t>(b[i]))) {
         return false;
       }
     }

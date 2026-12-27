@@ -40,14 +40,14 @@ public:
   // NOLINTNEXTLINE(readability-non-const-parameter) snprintf writes through buf; mirrors the real signature
   [[nodiscard]] bool romHex(uint8_t index, char* buf, size_t bufSize) const {
     if((index >= sensorCount) || (buf == nullptr) || (bufSize < romHexSize)) { return false; }
-    const int written = snprintf(buf, bufSize, "28ff0000000000%02x", index);
+    const int32_t written = snprintf(buf, bufSize, "28ff0000000000%02x", index);
     return written == 16;
   }
 
   // ---- test hooks (static so tests can set them without a handle) ----
   static inline uint8_t fakeSensorCount = 0U;                      // Sensors "found" by the next begin().
   static inline float fakeTempsC[MaxSensors] = {};                 // Per-sensor temperature returned by readTempC().
-  static inline int requestCount = 0;                              // Number of requestConversion() calls.
+  static inline int32_t requestCount = 0;                          // Number of requestConversion() calls.
   static void resetState() {
     fakeSensorCount = 0U;
     std::fill(std::begin(fakeTempsC), std::end(fakeTempsC), 0.0F);

@@ -258,7 +258,7 @@ void CanMqttGateway::buildCanTopics() {
   static constexpr uint8_t mac3Offset = 9U + MqttTopics::getMacHexLen() / 2U;
   uint8_t i = 0U;
   while((i < sizeof(canDeviceName) - 8U) && (sub[i] != '\0')) {
-    canDeviceName[i] = static_cast<char>(toupper(static_cast<unsigned char>(sub[i])));
+    canDeviceName[i] = static_cast<char>(toupper(static_cast<uint8_t>(sub[i])));
     ++i;
   }
   if(i < sizeof(canDeviceName) - 1U) {

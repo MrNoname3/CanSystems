@@ -117,7 +117,7 @@ static OTA::OtaState streamThroughDevice(OTA& ota, const uint8_t* fw, uint32_t f
     offset += pieceLength;
   }
 
-  for(int i = 0; i < 256; i++) {
+  for(int32_t i = 0; i < 256; i++) {
     const OTA::OtaState state = ota.run();
     if(state == OTA::OtaState::VALID || state == OTA::OtaState::INVALID) { return state; }
   }

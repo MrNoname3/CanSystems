@@ -43,7 +43,7 @@ public:
 
   int read() {                                       // single byte, -1 at EOF (ArduinoJson default reader)
     if(pos_ >= buf_.size()) { return -1; }
-    return static_cast<unsigned char>(buf_[pos_++]);
+    return static_cast<uint8_t>(buf_[pos_++]);
   }
 
   size_t readBytes(char* dst, size_t length) {       // ArduinoJson default reader

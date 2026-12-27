@@ -41,13 +41,13 @@ public:
   size_t write(const uint8_t* buffer, size_t size);
 
   /// @brief Bytes of the received packet not read yet.
-  [[nodiscard]] int available() const;
+  [[nodiscard]] uint8_t available() const;
 
   /// @brief Takes the next byte of the received packet, or -1 when there is none.
-  int read();
+  int16_t read();
 
   /// @brief Returns the next byte of the received packet without taking it, or -1.
-  [[nodiscard]] int peek() const;
+  [[nodiscard]] int16_t peek() const;
 
   /// @brief Copies up to `length` unread bytes of the received packet into `buffer`.
   /// @return How many bytes were copied; less than `length` when the packet holds fewer.
@@ -68,7 +68,7 @@ protected:
 
   /// @brief Stores the receive callback, which a driver calls with what available() reports for
   /// the frame just parsed: its unread payload length in bytes, not a count of frames waiting.
-  void setReceiveCallback(void (*callback)(int));
+  void setReceiveCallback(void (*callback)(uint8_t));
 
   /// @brief Puts the receive state back to "no frame": packetId() reads `noId`, packetDlc() and
   /// available() read 0.
@@ -76,7 +76,7 @@ protected:
   /// packetId() keeps answering with the previous frame's identifier.
   void clearRxState();
 
-  void (*onReceiveCb)(int) = nullptr;
+  void (*onReceiveCb)(uint8_t) = nullptr;
 
   bool packetBegun = false;
 

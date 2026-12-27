@@ -205,7 +205,7 @@ bool Connectivity::restrictTlsOffer() {
     BR_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
   };
   // setCiphers() copies the list to the heap, which is the one way it can fail.
-  const bool restricted = tcpClient.setCiphers(suites, static_cast<int>(sizeof(suites) / sizeof(suites[0]))) &&
+  const bool restricted = tcpClient.setCiphers(suites, static_cast<int32_t>(sizeof(suites) / sizeof(suites[0]))) &&
                           tcpClient.setSSLVersion(BR_TLS12, BR_TLS12);
   // The range above is what an older server gets; one that speaks TLS 1.3 gets that.
   tcpClient.setTLS13OrOlder();

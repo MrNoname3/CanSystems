@@ -46,7 +46,7 @@ static const char* kMd5_empty  = "d41d8cd98f00b204e9800998ecf8427e";  // MD5("")
 // clang-format on
 
 // ---- checkOk callback capture ----
-static int g_cbCount;
+static int32_t g_cbCount;
 static bool g_lastValid;
 static void onCheckOk(bool valid) {
   g_lastValid = valid;

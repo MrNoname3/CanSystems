@@ -24,7 +24,7 @@ bool message_arrived = false;
 char arrivedTopic[256] = { '\0' };
 
 // cppcheck-suppress constParameterCallback ; the signature is PubSubClient's MqttCallback
-void callback(char* topic, [[maybe_unused]] uint8_t* payload, [[maybe_unused]] unsigned int length) {
+void callback(char* topic, [[maybe_unused]] uint8_t* payload, [[maybe_unused]] uint32_t length) {
   message_arrived = true;
   strncpy(arrivedTopic, topic, sizeof(arrivedTopic) - 1U);
   arrivedTopic[sizeof(arrivedTopic) - 1U] = '\0';

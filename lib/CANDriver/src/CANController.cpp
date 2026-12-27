@@ -86,27 +86,27 @@ size_t CANController::write(const uint8_t* buffer, size_t size) {
   return size;
 }
 
-int CANController::available() const { return static_cast<int>(rxLength) - rxIndex; }
+uint8_t CANController::available() const { return static_cast<uint8_t>(rxLength - rxIndex); }
 
-int CANController::read() { // NOLINT(readability-make-member-function-const) rxIndex advances with every byte taken
-  if(available() == 0) { return -1; }
+int16_t CANController::read() { // NOLINT(readability-make-member-function-const) rxIndex advances with every byte taken
+  if(available() == 0U) { return -1; }
   return rxData[rxIndex++];
 }
 
-int CANController::peek() const {
-  if(available() == 0) { return -1; }
+int16_t CANController::peek() const {
+  if(available() == 0U) { return -1; }
   return rxData[rxIndex];
 }
 
 size_t CANController::readBytes(uint8_t* buffer, size_t length) {
   size_t count = 0U;
-  while((count < length) && (available() > 0)) {
+  while((count < length) && (available() > 0U)) {
     buffer[count] = rxData[rxIndex++];
     count++;
   }
   return count;
 }
 
-void CANController::setReceiveCallback(void (*callback)(int)) {
+void CANController::setReceiveCallback(void (*callback)(uint8_t)) {
   onReceiveCb = callback;
 }

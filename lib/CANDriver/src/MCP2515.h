@@ -33,7 +33,7 @@ public:
   /// @note Attaches a handler only when setPins() was given a real interrupt pin; with
   /// `noIntPin` the callback is stored but nothing fires it. The handler runs in interrupt
   /// context and reaches the controller over SPI.
-  void onReceive(void (*callback)(int));
+  void onReceive(void (*callback)(uint8_t));
 
   /// @brief Installs an acceptance filter for standard 11-bit identifiers.
   /// @param id Identifier the filter accepts.

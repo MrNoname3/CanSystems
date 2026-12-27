@@ -90,7 +90,7 @@ private:
   /// @param payloadBytes Payload length of the frame the controller has just parsed, as
   /// the driver's onReceive() callback receives it. A frame with none is dropped here; see the
   /// definition for why.
-  static void rxInterrupt(int payloadBytes);
+  static void rxInterrupt(uint8_t payloadBytes);
 
   /// @brief Hands one received frame to the device registered for its sender id.
   /// @param frameIn Frame taken from the receive queue.

@@ -202,7 +202,7 @@ bool test_queue_capacity_drops_sixth_track() {
     player.play(track, 10U, 1U, 1U, 1U);
   }
   uint32_t now = 0U;
-  for(int i = 0; i < 60; ++i) {                     // generous pump: every wait state elapses
+  for(int32_t i = 0; i < 60; ++i) {                 // generous pump: every wait state elapses
     triggerInterrupt(BUSY_PIN);
     step(task, now, 1100U);
   }
@@ -319,7 +319,7 @@ bool test_a_deaf_module_is_power_cycled() {
   Task& task = player;
   player.play(7U, 20U, 0U, 0U, 0U);
   uint32_t now = walkToPlay(task);
-  for(int attempt = 0; attempt < 2; ++attempt) {    // both re-sends go unanswered
+  for(int32_t attempt = 0; attempt < 2; ++attempt) {  // both re-sends go unanswered
     step(task, now, 501U);
     step(task, now, 0U);
   }
@@ -342,7 +342,7 @@ bool test_a_module_that_never_answers_gives_the_track_up() {
   uint32_t now = 0U;
   setFakeMillis(now);
   setBusy(false);
-  for(int i = 0; i < 40; ++i) { step(task, now, 1001U); }   // every wait state elapses, nothing plays
+  for(int32_t i = 0; i < 40; ++i) { step(task, now, 1001U); }   // every wait state elapses, nothing plays
 
   // Three attempts on each side of the one power cycle: waiting the track out instead would
   // have sent the command once.
@@ -353,7 +353,7 @@ bool test_a_module_that_never_answers_gives_the_track_up() {
   IS_EQUAL(playCount, 6U);
   IS_EQUAL(getDigitalWriteValue(EN_PIN), LOW);              // powered off, not stuck
   const size_t settled = packetCount();
-  for(int i = 0; i < 10; ++i) { step(task, now, 1001U); }
+  for(int32_t i = 0; i < 10; ++i) { step(task, now, 1001U); }
   IS_EQUAL(packetCount(), settled);                         // and it stopped trying
   END_IT
 }
@@ -393,10 +393,10 @@ bool test_an_abandoned_track_is_reported_once() {
   uint32_t now = 0U;
   setFakeMillis(now);
   setBusy(false);
-  for(int i = 0; i < 40; ++i) { step(task, now, 1001U); }
+  for(int32_t i = 0; i < 40; ++i) { step(task, now, 1001U); }
   IS_EQUAL(reportCount, 1U);                        // once the whole ladder is spent, not per attempt
   IS_EQUAL(reportedTrack, 7U);
-  for(int i = 0; i < 10; ++i) { step(task, now, 1001U); }
+  for(int32_t i = 0; i < 10; ++i) { step(task, now, 1001U); }
   IS_EQUAL(reportCount, 1U);                        // and not again afterwards
   END_IT
 }

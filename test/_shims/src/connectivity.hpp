@@ -95,12 +95,12 @@ public:
   // ---- test inspection (static so tests can read them without a handle) ----
   static inline Response lastResponse = Response::NACK;
   static inline uint32_t lastErrCode = 0U;
-  static inline int responseCount = 0;
-  static inline int messageCount = 0;
-  static inline int shutdownCount = 0;
+  static inline int32_t responseCount = 0;
+  static inline int32_t messageCount = 0;
+  static inline int32_t shutdownCount = 0;
   static inline bool sendResult = true;
   static inline std::string lastReply;                                          // Last sendReply payload.
-  static inline int replyCount = 0;
+  static inline int32_t replyCount = 0;
   static inline std::string lastMessage;                                        // Last sendMessage payload.
   static inline std::vector<std::pair<std::string, std::string>> retainedMessages;   // (subSubTopic, payload) pairs.
   static inline std::vector<std::pair<std::string, std::string>> subtopicMessages;   // (subSubTopic, payload) pairs.

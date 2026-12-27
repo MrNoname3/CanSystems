@@ -96,7 +96,7 @@ bool test_load_json_ok() {
   LittleFS.setFile("/ok.json", R"({"a":42})");
   JsonDocument doc;
   IS_TRUE(ConfigHandler::loadJsonFile("/ok.json", doc) == ConfigHandler::JsonLoadResult::Ok);
-  IS_EQUAL(doc["a"].as<int>(), 42);
+  IS_EQUAL(doc["a"].as<int32_t>(), 42);
   END_IT
 }
 

@@ -42,7 +42,7 @@ public:
   /// @brief Set the receive interrupt callback.
   /// @param callback Called with the unread payload length in bytes of the frame just parsed.
   /// @note The callback runs in interrupt context.
-  void onReceive(void (*callback)(int));
+  void onReceive(void (*callback)(uint8_t));
 
   /// @brief Installs an acceptance filter for standard 11-bit identifiers.
   /// @param id Identifier the filter accepts.

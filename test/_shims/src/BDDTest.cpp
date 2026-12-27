@@ -20,7 +20,7 @@ bool bddtest_test(const char* file, uint32_t line, const char* assertion, bool r
   if(!result) {
     LOG("✗\n");
     std::ostringstream os;
-    os << "   ! " << testDescription << "\n      " << file << ":" << line << " : " << assertion << " [" << static_cast<int>(result) << "]";
+    os << "   ! " << testDescription << "\n      " << file << ":" << line << " : " << assertion << " [" << static_cast<int32_t>(result) << "]";
     failureList.push_back(os.str());
   }
   return result;

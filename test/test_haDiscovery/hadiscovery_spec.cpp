@@ -49,7 +49,7 @@ public:
   }
   int read(uint8_t* buf, size_t size) override { // NOLINT(readability-non-const-parameter)
     for(size_t i = 0U; i < size; ++i) {
-      const int c = read();
+      const int32_t c = read();
       if(c < 0) { return static_cast<int>(i); }
       buf[i] = static_cast<uint8_t>(c);
     }
