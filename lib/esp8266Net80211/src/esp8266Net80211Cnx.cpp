@@ -95,27 +95,27 @@ uint8_t no_ap_found_index;
 
 void cnx_sta_connect_led_timer_cb(void* arg);
 void cnx_start_connect(uint32_t type);
-int cnx_traverse_rc_list(ScanDone done, int argument);
-void cnx_probe_rc(const void* candidate, int status);
+int32_t cnx_traverse_rc_list(ScanDone done, int32_t argument);
+void cnx_probe_rc(const void* candidate, int32_t status);
 void cnx_probe_rc_tx_cb(void* packet);
-void cnx_traverse_rc_lis_done(const void* argument, int status);
+void cnx_traverse_rc_lis_done(const void* argument, int32_t status);
 void cnx_handshake_timeout(void* arg);
-void cnx_start_handoff_cb(void* argument, int status);
-int cnx_do_handoff();
-int cnx_connect_to_bss(uint8_t* candidate);
-void cnx_connect_op(const void* candidate, int status);
+void cnx_start_handoff_cb(void* argument, int32_t status);
+int32_t cnx_do_handoff();
+int32_t cnx_connect_to_bss(uint8_t* candidate);
+void cnx_connect_op(const void* candidate, int32_t status);
 uint8_t* cnx_choose_rc();
 uint32_t cnx_cal_rc_util(const uint8_t* candidate);
 uint8_t* cnx_get_next_rc();
 void cnx_remove_rc_except(uint8_t* candidate);
-int ieee80211_is_11b_rate(const Input::Beacon* params);
+int32_t ieee80211_is_11b_rate(const Input::Beacon* params);
 void send_ap_probe();
 void mgd_probe_send_timeout(void* arg);
 void cnx_node_remove(uint8_t* node);
-bool wifi_softap_staconnected_event_policy(int post);
+bool wifi_softap_staconnected_event_policy(int32_t post);
 bool wifi_softap_toomany_deny();
 void cnx_process_tim(uint8_t* candidate);
-void cnx_process_handoff_trigger(uint8_t* candidate, int reason);
+void cnx_process_handoff_trigger(uint8_t* candidate, int32_t reason);
 }
 
 static_assert(offsetof(CnxState, list) == 0x350U && offsetof(CnxState, weights) == 0x35cU, "the SDK's connection manager");
@@ -127,9 +127,9 @@ static_assert(sizeof(System_Event_t) == 0x2cU, "the SDK's event");
 namespace {
 
   constexpr uint32_t nodeQos = 2U;                // node + 8: the station associated with WMM
-  constexpr int lockRefused = 3;
-  constexpr int requesterConnect = 2;
-  constexpr int requesterChannel = 3;
+  constexpr int32_t lockRefused = 3;
+  constexpr int32_t requesterConnect = 2;
+  constexpr int32_t requesterChannel = 3;
   constexpr uint32_t typeConnect = 0x10fU;        // scan_start() types: every channel, once
   constexpr uint32_t typeDesiredOnly = 0x8000U;
   constexpr uint32_t typeNoProbeSsid = 0xc000U;
@@ -146,11 +146,11 @@ namespace {
   constexpr uint8_t keyMgmtWps = 4U;
   constexpr uint8_t cipherWep40 = 7U;
   constexpr uint8_t cipherWep104 = 8U;
-  constexpr int stationKeyEntry = 4;
-  constexpr int statusUnspecified = 17;           // an association refused: no room
-  constexpr int noApFoundLimit = 5;
+  constexpr int32_t stationKeyEntry = 4;
+  constexpr int32_t statusUnspecified = 17;       // an association refused: no room
+  constexpr int32_t noApFoundLimit = 5;
   constexpr uint8_t noApFoundReason = 201U;
-  constexpr int eventTask = 0x15;
+  constexpr int32_t eventTask = 0x15;
   constexpr uint32_t handshakeMs = 10000U;
   constexpr uint32_t enterpriseMs = 40000U;
   constexpr uint32_t wpsMs = 30000U;
@@ -213,7 +213,7 @@ namespace {
   void armOnce(ETSTimer* timer, ETSTimerFunc* fn, void* arg, uint32_t ms) {
     ets_timer_disarm(timer);
     ets_timer_setfn(timer, fn, arg);
-    ets_timer_arm_new(timer, static_cast<int>(ms), 0, 1);
+    ets_timer_arm_new(timer, static_cast<int32_t>(ms), 0, 1);
   }
 
   bool reconnectPolicy() { return wifi_station_get_reconnect_policy(); }
@@ -222,11 +222,11 @@ namespace {
 
   // Hands an event to the application through the event task; it is freed if the task's queue
   // refuses it.
-  void postEvent(uint32_t id, System_Event_t* event, int line) {
+  void postEvent(uint32_t id, System_Event_t* event, int32_t line) {
     if(ets_post(eventTask, id, reinterpret_cast<ETSParam>(event))) { vPortFree(event, sourceFile, line); }
   }
 
-  System_Event_t* newEvent(uint32_t id, int line) {
+  System_Event_t* newEvent(uint32_t id, int32_t line) {
     if(event_cb == nullptr) { return nullptr; }
     System_Event_t* const event = static_cast<System_Event_t*>(pvPortZalloc(sizeof(System_Event_t), sourceFile, line));
     if(event != nullptr) { event->event = id; }
@@ -248,7 +248,7 @@ namespace {
     send_ap_probe();
   }
 
-  void softApStationEvent(uint32_t id, const uint8_t* node, int line) {
+  void softApStationEvent(uint32_t id, const uint8_t* node, int32_t line) {
     System_Event_t* const event = newEvent(id, line);
     if(event == nullptr) { return; }
     memcpy(event->event_info.sta_connected.mac, node, 6);
@@ -307,7 +307,7 @@ void cnx_sta_connect_cmd(const uint8_t* config, uint8_t channel) {
   if(g_ic[0x215] == 1U && g_ic[0x214] == 1U) {
     ets_timer_disarm(&sta_con_timer);
     ets_timer_setfn(&sta_con_timer, cnx_sta_connect_led_timer_cb, nullptr);
-    ets_timer_arm_new(&sta_con_timer, static_cast<int>(ledPeriodMs), 1, 1);
+    ets_timer_arm_new(&sta_con_timer, static_cast<int32_t>(ledPeriodMs), 1, 1);
   }
   scanRegister() |= scanRegisterBit;
   if(config[0xa9] != 0U) {
@@ -389,7 +389,7 @@ void cnx_start_connect(uint32_t type) {
   }
 }
 
-int cnx_traverse_rc_list(ScanDone done, int /*argument*/) {
+int32_t cnx_traverse_rc_list(ScanDone done, int32_t /*argument*/) {
   g_cnx_probe_rc_list_cb = done;
   if(chm_acquire_lock(requesterConnect, cnx_traverse_rc_lis_done, nullptr) != 0) { return 1; }
   const uint8_t* const candidate = cnx_get_next_rc();
@@ -401,7 +401,7 @@ int cnx_traverse_rc_list(ScanDone done, int /*argument*/) {
   return 2;
 }
 
-void cnx_probe_rc(const void* candidateArg, int /*status*/) {
+void cnx_probe_rc(const void* candidateArg, int32_t /*status*/) {
   const uint8_t* const candidate = static_cast<const uint8_t*>(candidateArg);
   const uint8_t* const netif = field<const uint8_t*>(stationVif(), 0);
   if(chm_get_current_channel() == channelOf(candidate)) {
@@ -431,7 +431,7 @@ void cnx_probe_rc_tx_cb(void* packet) {
   }
 }
 
-void cnx_traverse_rc_lis_done(const void* /*argument*/, int status) {
+void cnx_traverse_rc_lis_done(const void* /*argument*/, int32_t status) {
   state.next = 0U;
   const ScanDone done = g_cnx_probe_rc_list_cb;
   chm_return_home_channel();
@@ -472,11 +472,11 @@ void cnx_handshake_timeout(void* /*arg*/) {
   if(reconnectPolicy()) { cnx_connect_timeout(nullptr); }
 }
 
-void cnx_start_handoff_cb(void* /*argument*/, int status) {
+void cnx_start_handoff_cb(void* /*argument*/, int32_t status) {
   if(status == 0) { (void)cnx_do_handoff(); }
 }
 
-int cnx_do_handoff() {
+int32_t cnx_do_handoff() {
   uint8_t* const vif = stationVif();
   state.flags |= flagConnecting;
   uint8_t* const candidate = cnx_choose_rc();
@@ -515,7 +515,7 @@ int cnx_do_handoff() {
     vif[0xd2] = 1U;
     vif[0xd1] = 0U;
   }
-  const int result = cnx_connect_to_bss(candidate);
+  const int32_t result = cnx_connect_to_bss(candidate);
   if(result == 0) {
     state.flags &= ~flagConnecting;
   } else if(result == 1) {
@@ -537,7 +537,7 @@ void cnx_csa_fn(void* candidate) {
   g_ic[0x208] = 0U;
 }
 
-int cnx_connect_to_bss(uint8_t* candidate) {
+int32_t cnx_connect_to_bss(uint8_t* candidate) {
   if(state.current != nullptr && candidate == state.current && channelOf(candidate) == chm_get_current_channel()) {
     state.joinFlags |= joinedFlags;
     stationVif()[0xd2] = backup_ni_connect_status;
@@ -572,18 +572,18 @@ int cnx_connect_to_bss(uint8_t* candidate) {
   return 2;
 }
 
-void cnx_connect_op(const void* candidateArg, int status) {
+void cnx_connect_op(const void* candidateArg, int32_t status) {
   uint8_t* const candidate = static_cast<uint8_t*>(const_cast<void*>(candidateArg));
   const uint8_t sequence[8] = {};
   chm_release_lock();
   if(status != 0) { return; }
-  constexpr int keyEntries[] = { 2, 3, 6, 7, 8, 9 };
-  for(const int entry : keyEntries) { wDev_remove_KeyEntry(entry); }
+  constexpr int32_t keyEntries[] = { 2, 3, 6, 7, 8, 9 };
+  for(const int32_t entry : keyEntries) { wDev_remove_KeyEntry(entry); }
   if(g_ic[0x23d] == keyMgmtWep) {
     const uint8_t cipher = g_ic[0x23e];
     if(cipher == cipherWep40 || cipher == cipherWep104) {
-      const int algorithm = (cipher == cipherWep40) ? 1 : 5;
-      const int length = (cipher == cipherWep40) ? 5 : 13;
+      const int32_t algorithm = (cipher == cipherWep40) ? 1 : 5;
+      const int32_t length = (cipher == cipherWep40) ? 5 : 13;
       (void)ppInstallKey(algorithm, candidate, 0, 1, sequence, sizeof(sequence), g_ic + 0x2a5, length, 5);
       (void)ppInstallKey(algorithm, candidate, 1, 1, sequence, sizeof(sequence), g_ic + 0x2a5, length, 6);
       candidate[0xe9] = 4U;
@@ -607,7 +607,7 @@ uint8_t* cnx_choose_rc() {
     bssidMatches[i] = g_ic[0x2b5] != 0U && memcmp(g_ic + 0x2b6, state.list[i], 6) == 0;
     utilities[i] = cnx_cal_rc_util(state.list[i]);
   }
-  const int chosen = Cnx::choose(utilities, bssidMatches, count);
+  const int32_t chosen = Cnx::choose(utilities, bssidMatches, count);
   return (chosen < 0) ? nullptr : state.list[chosen];
 }
 
@@ -615,7 +615,7 @@ uint32_t cnx_cal_rc_util(const uint8_t* candidate) {
   return Cnx::utility(state.weights, static_cast<int8_t>(candidate[0x6e]), static_cast<int8_t>(candidate[0x6f]), static_cast<int8_t>(candidate[0x71]), candidate[0x74]);
 }
 
-uint8_t* cnx_bss_alloc(const uint8_t* /*bssid*/, int rssi, int security) {
+uint8_t* cnx_bss_alloc(const uint8_t* /*bssid*/, int32_t rssi, int32_t security) {
   if(rssi < static_cast<int8_t>(g_ic[0x6a4]) || static_cast<uint32_t>(security) < g_ic[0x6a5]) { return nullptr; }
   bool free[Cnx::candidateSlots] = {};
   bool current[Cnx::candidateSlots] = {};
@@ -626,7 +626,7 @@ uint8_t* cnx_bss_alloc(const uint8_t* /*bssid*/, int rssi, int security) {
     current[i] = slot == state.current;
     utilities[i] = cnx_cal_rc_util(slot);
   }
-  const int chosen = Cnx::evict(free, current, utilities, Cnx::candidateSlots);
+  const int32_t chosen = Cnx::evict(free, current, utilities, Cnx::candidateSlots);
   if(chosen < 0) { return nullptr; }
   uint8_t* const slot = state.slots[chosen];
   if(!isZeroAddress(slot)) { cnx_remove_rc(slot); }
@@ -650,10 +650,10 @@ uint8_t* cnx_get_next_rc() {
   return nullptr;
 }
 
-int cnx_add_rc(uint8_t* candidate) {
+int32_t cnx_add_rc(uint8_t* candidate) {
   const void* channels[Cnx::candidateSlots] = {};
   for(size_t i = 0U; i < state.count && i < Cnx::candidateSlots; i++) { channels[i] = channelOf(state.list[i]); }
-  const int position = Cnx::insertPosition(channels, state.count, channelOf(candidate));
+  const int32_t position = Cnx::insertPosition(channels, state.count, channelOf(candidate));
   if(position < 0) { return -1; }
   for(size_t i = state.count; i > static_cast<size_t>(position); i--) { state.list[i] = state.list[i - 1U]; }
   state.list[position] = candidate;
@@ -693,7 +693,7 @@ void cnx_remove_rc_except(uint8_t* candidate) {
   state.count = 1U;
 }
 
-void cnx_rc_update_rssi(uint8_t* candidate, int rssi, int average) {
+void cnx_rc_update_rssi(uint8_t* candidate, int32_t rssi, int32_t average) {
   candidate[0x70] = static_cast<uint8_t>(rssi);
   int8_t smoothed = static_cast<int8_t>(candidate[0x6e]);
   int8_t trend = static_cast<int8_t>(candidate[0x6f]);
@@ -704,7 +704,7 @@ void cnx_rc_update_rssi(uint8_t* candidate, int rssi, int average) {
   if(trend < 0) { cnx_process_handoff_trigger(candidate, 8); }
 }
 
-void cnx_rc_update_state_metric(uint8_t* candidate, int metric, int mode) {
+void cnx_rc_update_state_metric(uint8_t* candidate, int32_t metric, int32_t mode) {
   const bool current = candidate == state.current;
   const int8_t value = Cnx::nextStateMetric(static_cast<int8_t>(candidate[0x71]), metric, mode, current);
   candidate[0x71] = static_cast<uint8_t>(value);
@@ -716,7 +716,7 @@ void cnx_rc_update_state_metric(uint8_t* candidate, int metric, int mode) {
   }
 }
 
-void cnx_rc_update_age(uint8_t* candidate, int age, int mode) {
+void cnx_rc_update_age(uint8_t* candidate, int32_t age, int32_t mode) {
   const int8_t value = Cnx::nextAge(static_cast<int8_t>(candidate[0x73]), age, mode);
   candidate[0x73] = static_cast<uint8_t>(value);
   if(value == 0) { cnx_process_handoff_trigger(candidate, 1); }
@@ -727,9 +727,9 @@ void cnx_update_bss(uint8_t* candidate, const Input::Beacon* params, const uint8
   ieee80211_setup_rateset(candidate + 0x45, params->rates, params->xrates, 0xf);
 }
 
-int ieee80211_is_11b_rate(const Input::Beacon* params) { return Input::only11bRates(params->rates, params->xrates) ? 1 : 0; }
+int32_t ieee80211_is_11b_rate(const Input::Beacon* params) { return Input::only11bRates(params->rates, params->xrates) ? 1 : 0; }
 
-void cnx_update_bss_more(uint8_t* candidate, const Input::Beacon* params, int probeResponse) {
+void cnx_update_bss_more(uint8_t* candidate, const Input::Beacon* params, int32_t probeResponse) {
   const bool current = state.current == candidate;
   field<uint16_t>(candidate, 0x1c) = params->interval;
   if(probeResponse == 0 && params->tim != nullptr) {
@@ -803,7 +803,7 @@ void send_ap_probe() {
   }
   vif[0x40]++;
   ets_timer_disarm(beaconTimer(vif));
-  ets_timer_arm_new(beaconTimer(vif), static_cast<int>(apProbeMs), 0, 1);
+  ets_timer_arm_new(beaconTimer(vif), static_cast<int32_t>(apProbeMs), 0, 1);
 }
 
 void mgd_probe_send_timeout(void* /*arg*/) {
@@ -844,19 +844,19 @@ void cnx_sta_associated(uint8_t* vif, uint8_t* node, bool /*reassociated*/) {
   ets_timer_setfn(handshake, cnx_handshake_timeout, nullptr);
   const uint8_t* const wpsHooks = field<const uint8_t*>(g_ic, 0x1e4);
   if(field<uint32_t>(g_ic, 0x57c) != 0U && field<uint32_t>(g_ic, 0x580) == 1U) {
-    ets_timer_arm_new(handshake, static_cast<int>(enterpriseMs), 0, 1);
+    ets_timer_arm_new(handshake, static_cast<int32_t>(enterpriseMs), 0, 1);
     const uint8_t* const hooks = field<const uint8_t*>(g_ic, 0x1e8);
     if(hooks != nullptr && field<void (*)()>(hooks, 0xc) != nullptr) { field<void (*)()>(hooks, 0xc)(); }
   } else if(g_ic[0x23d] == keyMgmtWps) {
-    if(wpsHooks == nullptr || field<int (*)()>(wpsHooks, 0xc) == nullptr) { return; }
-    if(field<int (*)()>(wpsHooks, 0xc)() != 0) {
-      ets_timer_arm_new(handshake, static_cast<int>(retryMs), 0, 1);
+    if(wpsHooks == nullptr || field<int32_t (*)()>(wpsHooks, 0xc) == nullptr) { return; }
+    if(field<int32_t (*)()>(wpsHooks, 0xc)() != 0) {
+      ets_timer_arm_new(handshake, static_cast<int32_t>(retryMs), 0, 1);
       return;
     }
-    ets_timer_arm_new(handshake, static_cast<int>(wpsMs), 0, 1);
+    ets_timer_arm_new(handshake, static_cast<int32_t>(wpsMs), 0, 1);
     if(field<void (*)()>(wpsHooks, 4) != nullptr) { field<void (*)()>(wpsHooks, 4)(); }
   } else {
-    ets_timer_arm_new(handshake, static_cast<int>(handshakeMs), 0, 1);
+    ets_timer_arm_new(handshake, static_cast<int32_t>(handshakeMs), 0, 1);
   }
 }
 
@@ -916,7 +916,7 @@ void cnx_node_leave(uint8_t* vif, uint8_t* node) {
   cnx_node_remove(node);
 }
 
-bool wifi_softap_staconnected_event_policy(int post) {
+bool wifi_softap_staconnected_event_policy(int32_t post) {
   if(post == 1) {
     softApEvents |= eventPost;
   } else if(post == 0) {
@@ -936,7 +936,7 @@ bool wifi_softap_toomany_deny() {
   return false;
 }
 
-void Esp8266Net80211::Cnx::joinStation(uint8_t* vif, uint8_t* node, int subtype, const uint8_t* element, size_t length, int dbm) {
+void Esp8266Net80211::Cnx::joinStation(uint8_t* vif, uint8_t* node, int32_t subtype, const uint8_t* element, size_t length, int32_t dbm) {
   auto refuse = [vif, node, subtype]() -> void {
     (void)ieee80211_send_mgmt(vif, subtype, statusUnspecified);
     cnx_node_leave(vif, node);
@@ -1012,10 +1012,10 @@ void Esp8266Net80211::Cnx::joinStation(uint8_t* vif, uint8_t* node, int subtype,
   node[0x18] = 1U;                                // EAPOL only until the 4-way handshake
 }
 
-void cnx_node_join(uint8_t* vif, uint8_t* node, int subtype) { Esp8266Net80211::Cnx::joinStation(vif, node, subtype, node + 0x25, node[0x24], Cnx::noiseFloor); }
+void cnx_node_join(uint8_t* vif, uint8_t* node, int32_t subtype) { Esp8266Net80211::Cnx::joinStation(vif, node, subtype, node + 0x25, node[0x24], Cnx::noiseFloor); }
 
 void cnx_process_tim(uint8_t* /*candidate*/) {}
 
-void cnx_process_handoff_trigger(uint8_t* /*candidate*/, int /*reason*/) {}
+void cnx_process_handoff_trigger(uint8_t* /*candidate*/, int32_t /*reason*/) {}
 
 #endif // ARDUINO_ARCH_ESP8266

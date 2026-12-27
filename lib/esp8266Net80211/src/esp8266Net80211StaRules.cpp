@@ -72,7 +72,7 @@ namespace Esp8266Net80211::StaRules {
     return xrates == nullptr || xrates[1] <= InputRules::maxRates - rates[1];
   }
 
-  int parseWmeParams(uint8_t* node, const uint8_t* ie) {
+  int32_t parseWmeParams(uint8_t* node, const uint8_t* ie) {
     if(ie[1] < wmeMinLength) { return -1; }
     const uint8_t qosInfo = ie[8];
     const uint8_t count = qosInfo & 0x0fU;

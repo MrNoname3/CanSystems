@@ -28,16 +28,16 @@ namespace {
   struct ApRecord {
     std::deque<Bytes> toStation;
     std::vector<Bytes> sent;
-    int pairwiseInstalls = 0;
+    int32_t pairwiseInstalls = 0;
     Bytes pairwiseTk;
-    int groupInstalls = 0;
+    int32_t groupInstalls = 0;
     uint8_t groupKeyId = 0U;
     Bytes gtk;
-    int authorizations = 0;
-    int deauths = 0;
+    int32_t authorizations = 0;
+    int32_t deauths = 0;
     uint16_t reason = 0U;
     bool failGroupInstall = false;
-    int integrityInstalls = 0;
+    int32_t integrityInstalls = 0;
     uint16_t integrityKeyId = 0U;
     Bytes igtk;
     bool saeAccepted = true;                        // what saePmk() answers
@@ -118,7 +118,7 @@ namespace {
   // --- What the station did --------------------------------------------------------------
   struct StaRecord {
     std::deque<Bytes> toAp;
-    int groupInstalls = 0;
+    int32_t groupInstalls = 0;
     bool installAfter = false;
     Bytes tk;
     Bytes gtk;
@@ -127,8 +127,8 @@ namespace {
     Bytes igtk;
     uint16_t igtkId = 0U;
     Bytes ipn;
-    int completions = 0;
-    int deauths = 0;
+    int32_t completions = 0;
+    int32_t deauths = 0;
   };
   StaRecord sta;
   StaRecord staB;                                   // the second station, where a test has one

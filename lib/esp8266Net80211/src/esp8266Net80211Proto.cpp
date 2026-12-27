@@ -41,8 +41,8 @@ namespace {
     uint32_t header;                              // the IV and key id the frame body starts with
     uint32_t trailer;                             // the MIC and ICV it ends with
     uint32_t mic;
-    int (*encap)(uint8_t* key, uint8_t* m, uint32_t keyId);
-    int (*decap)(uint8_t* key, uint8_t* m, uint32_t headerLength);
+    int32_t (*encap)(uint8_t* key, uint8_t* m, uint32_t keyId);
+    int32_t (*decap)(uint8_t* key, uint8_t* m, uint32_t headerLength);
   };
 
   constexpr uint32_t flagShortSlot = 0x400U;
@@ -50,14 +50,14 @@ namespace {
   constexpr uint32_t flagCountermeasures = 0x4000000U;
   constexpr uint32_t nodePowerSave = 0x10U;
   constexpr uint32_t psqDefaultLength = 10U;
-  constexpr int mgmtCallbackId = Esp8266Pp::txCallbackManagement;
+  constexpr int32_t mgmtCallbackId = Esp8266Pp::txCallbackManagement;
   constexpr uint32_t extIv = 0x20U;
   constexpr uint32_t nonQosTid = 16U;
   constexpr uint32_t authTimeoutMs = 1000U;
-  constexpr int subtypeDisassoc = 0xa0;
-  constexpr int subtypeDeauth = 0xc0;
-  constexpr int stateAuth = 2;
-  constexpr int stateAssoc = 3;
+  constexpr int32_t subtypeDisassoc = 0xa0;
+  constexpr int32_t subtypeDeauth = 0xc0;
+  constexpr int32_t stateAuth = 2;
+  constexpr int32_t stateAssoc = 3;
   volatile uint32_t* const macClock = reinterpret_cast<volatile uint32_t*>(0x3ff20c00U);
   // The rates an ERP rate set has all of, in 500 kbit/s, in increasing order.
   alignas(4) const uint32_t erpRates[] PROGMEM = { 2U, 4U, 11U, 22U, 12U, 24U, 48U };
@@ -303,7 +303,7 @@ uint8_t* ieee80211_crypto_decap(uint8_t* vif, void* packet, uint32_t headerLengt
 
 namespace {
 
-  int ccmpEncap(uint8_t* key, uint8_t* m, uint32_t keyId) {
+  int32_t ccmpEncap(uint8_t* key, uint8_t* m, uint32_t keyId) {
     uint8_t* const iv = pushHeader(m, 8U);
     nextSequence(key);
     const uint32_t low = field<uint32_t>(key, 0x90);
@@ -320,7 +320,7 @@ namespace {
   }
 
   // A frame whose packet number repeats the TID's last one is refused.
-  int ccmpDecap(uint8_t* key, uint8_t* m, uint32_t headerLength) {
+  int32_t ccmpDecap(uint8_t* key, uint8_t* m, uint32_t headerLength) {
     const uint8_t* const wh = descriptorBuffer(m);
     const uint8_t* const iv = wh + headerLength;
     if((iv[3] & extIv) == 0U) { return 0; }
@@ -334,7 +334,7 @@ namespace {
     return 1;
   }
 
-  int tkipEncap(uint8_t* key, uint8_t* m, uint32_t keyId) {
+  int32_t tkipEncap(uint8_t* key, uint8_t* m, uint32_t keyId) {
     if((field<uint32_t>(g_ic, 0x1c) & flagCountermeasures) != 0U) { return 0; }
     uint8_t* const iv = pushHeader(m, 8U);
     const uint32_t low = field<uint32_t>(key, 0x90);
@@ -352,7 +352,7 @@ namespace {
   }
 
   // A frame whose sequence counter is not past the TID's last one is refused.
-  int tkipDecap(uint8_t* key, uint8_t* m, uint32_t headerLength) {
+  int32_t tkipDecap(uint8_t* key, uint8_t* m, uint32_t headerLength) {
     const uint8_t* const wh = descriptorBuffer(m);
     const uint8_t* const iv = wh + headerLength;
     if((iv[3] & extIv) == 0U) { return 0; }
@@ -369,7 +369,7 @@ namespace {
     return 1;
   }
 
-  int wepEncap(uint8_t* key, uint8_t* m, uint32_t keyId) {
+  int32_t wepEncap(uint8_t* key, uint8_t* m, uint32_t keyId) {
     if(m == nullptr) { return 0; }
     uint8_t* const iv = pushHeader(m, 4U);
     nextSequence(key);
@@ -381,7 +381,7 @@ namespace {
     return 1;
   }
 
-  int wepDecap(uint8_t* key, uint8_t* m, uint32_t headerLength) {
+  int32_t wepDecap(uint8_t* key, uint8_t* m, uint32_t headerLength) {
     pullHeader(key, m, headerLength);
     return 1;
   }

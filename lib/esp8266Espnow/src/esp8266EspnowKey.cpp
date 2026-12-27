@@ -32,7 +32,7 @@ namespace Espnow::VendorKey {
   Result install(uint8_t*& block, uint8_t interface, const uint8_t* mac, const uint8_t key[keyLength]) {
     block = static_cast<uint8_t*>(pvPortZalloc(blockSize, sourceFile, __LINE__));
     if(block == nullptr) { return Result::noMemory; }
-    const int entry = ieee80211_avs_fetch_key_idx();
+    const int32_t entry = ieee80211_avs_fetch_key_idx();
     if(entry < 0) {
       vPortFree(block, sourceFile, __LINE__);
       block = nullptr;

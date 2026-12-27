@@ -70,7 +70,7 @@ namespace {
   constexpr size_t keyEntryCipher = 0x98U;
   constexpr size_t keyEntryPacketNumber = 0x90U;
   constexpr uint32_t wpaRsn = 2U;                 // config wpa bit: RSN (WPA2)
-  constexpr int invalidElement = 1;               // WPA_INVALID_IE
+  constexpr int32_t invalidElement = 1;           // WPA_INVALID_IE
   constexpr uint16_t reasonInvalidElement = 13U;
   constexpr uint16_t reasonNoLongerValid = 2U;
   constexpr size_t headerLength = 24U;
@@ -136,7 +136,7 @@ namespace {
 
   // What the SDK's wifi_softap_deauth() does, with the reason given rather than always 2.
   void sendAway(const uint8_t* address, uint16_t reason) {
-    constexpr int subtypeDeauthentication = 0xc0;
+    constexpr int32_t subtypeDeauthentication = 0xc0;
     uint8_t* const vif = *reinterpret_cast<uint8_t**>(g_ic + 0x14);
     if(vif == nullptr || wifi_get_opmode() < SOFTAP_MODE || g_ic[0x1de] != 0U) { return; }
     uint8_t** const sender = reinterpret_cast<uint8_t**>(vif + 144);
@@ -154,7 +154,7 @@ namespace {
 
   void armTick(uint32_t ms) {
     ets_timer_disarm(&resend_eapol);
-    ets_timer_arm_new(&resend_eapol, static_cast<int>(ms), 0, 1);
+    ets_timer_arm_new(&resend_eapol, static_cast<int32_t>(ms), 0, 1);
   }
 
   // A queued SAE commit is computed one step per timer run, so that the SDK gets to run between
@@ -300,7 +300,7 @@ namespace {
   struct EntryPoints {
     bool (*start)(Placeholder& placeholder);
     void* (*stationInit)(uint8_t* node);
-    int (*validate)(void* machine, const uint8_t* element, size_t length);
+    int32_t (*validate)(void* machine, const uint8_t* element, size_t length);
     void (*associated)(void* machine);
     void (*stationDeinit)(void* machine);
     void (*receive)(void* machine, uint8_t* data, size_t length);
@@ -379,7 +379,7 @@ namespace {
     ets_timer_setfn(&saeWorkTimer, saeWork, nullptr);
     ets_timer_disarm(&rekeyTimer);
     ets_timer_setfn(&rekeyTimer, rekeyCheck, nullptr);
-    if(settings.groupRekeyMinutes > 0U) { ets_timer_arm_new(&rekeyTimer, static_cast<int>(rekeyCheckMs), 1, 1); }
+    if(settings.groupRekeyMinutes > 0U) { ets_timer_arm_new(&rekeyTimer, static_cast<int32_t>(rekeyCheckMs), 1, 1); }
     return true;
   }
 
@@ -388,7 +388,7 @@ namespace {
     return new(std::nothrow) Authenticator::Station(node, node);
   }
 
-  int validate(void* machine, const uint8_t* element, size_t length) {
+  int32_t validate(void* machine, const uint8_t* element, size_t length) {
     Authenticator::Station* const station = static_cast<Authenticator::Station*>(machine);
     if((server == nullptr) || (station == nullptr)) { return invalidElement; }
     if(server->authenticator.admit(*station, element, length)) { return 0; }
@@ -560,7 +560,7 @@ void* wpa_init(const uint8_t* address, const void* config, void* /*callbacks*/) 
 }
 
 // The SDK derived the PMK when the access point was configured (g_ic + 0x321).
-int hostapd_setup_wpa_psk(const void* /*config*/) {
+int32_t hostapd_setup_wpa_psk(const void* /*config*/) {
   return 0;
 }
 
@@ -569,11 +569,11 @@ void* wpa_auth_sta_init(void* /*authenticator*/, uint8_t* node) {
   return (entryPoints != nullptr) ? entryPoints->stationInit(node) : nullptr;
 }
 
-int wpa_validate_wpa_ie(void* /*authenticator*/, void* machine, const uint8_t* element, size_t length) {
+int32_t wpa_validate_wpa_ie(void* /*authenticator*/, void* machine, const uint8_t* element, size_t length) {
   return (entryPoints != nullptr) ? entryPoints->validate(machine, element, length) : invalidElement;
 }
 
-int wpa_auth_sta_associated(void* /*authenticator*/, void* machine) {
+int32_t wpa_auth_sta_associated(void* /*authenticator*/, void* machine) {
   if(entryPoints != nullptr) { entryPoints->associated(machine); }
   return 0;
 }

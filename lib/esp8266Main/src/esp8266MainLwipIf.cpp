@@ -25,19 +25,19 @@ extern "C" {
 char* wifi_station_hostname;
 uint8_t wifi_station_default_hostname = 1U;
 
-int wifi_station_dhcpc_status();
+int32_t wifi_station_dhcpc_status();
 void dhcps_start(const uint32_t* info);
 void dhcps_stop();
 }
 
-using NetifInit = int (*)(void* netif);
-using NetifInput = int (*)(void* p, void* netif);
-int sdkEtharpOutput(void* netif, void* p, const void* address) asm("etharp_output");
-int sdkEthernetInput(void* p, void* netif) asm("ethernet_input");
+using NetifInit = int32_t (*)(void* netif);
+using NetifInput = int32_t (*)(void* p, void* netif);
+int32_t sdkEtharpOutput(void* netif, void* p, const void* address) asm("etharp_output");
+int32_t sdkEthernetInput(void* p, void* netif) asm("ethernet_input");
 void* sdkNetifAdd(void* netif, const uint32_t* address, const uint32_t* netmask, const uint32_t* gateway, void* state, NetifInit init, NetifInput input) asm("netif_add");
 void sdkNetifSetAddr(void* netif, const uint32_t* address, const uint32_t* netmask, const uint32_t* gateway) asm("netif_set_addr");
 void sdkNetifRemove(void* netif) asm("netif_remove");
-int sdkPbufCopy(void* to, const void* from) asm("pbuf_copy");
+int32_t sdkPbufCopy(void* to, const void* from) asm("pbuf_copy");
 
 namespace {
 
@@ -51,7 +51,7 @@ namespace {
   constexpr uint8_t stationTaskPriority = 28U;
   constexpr uint8_t accessPointTaskPriority = 29U;
   constexpr uint8_t queueLength = 10U;
-  constexpr int dhcpcStarted = 1;
+  constexpr int32_t dhcpcStarted = 1;
 
   alignas(4) const char sourceFile[] PROGMEM = "eagle_lwip_if.c";
   alignas(4) const char dhcpServerText[] PROGMEM = "dhcp server start:(";
@@ -78,7 +78,7 @@ namespace {
   void stationTask(ETSEvent* event) { deliver(eagle_lwip_getif(0U), event); }
   void accessPointTask(ETSEvent* event) { deliver(eagle_lwip_getif(1U), event); }
 
-  int initNetif(void* netif) {
+  int32_t initNetif(void* netif) {
     field<uint8_t>(netif, 0x32) = 6U;
     field<uint16_t>(netif, 0x30) = ethernetMtu;
     field<uint8_t>(netif, 0x39) = netifFlags;
@@ -86,17 +86,17 @@ namespace {
   }
 
   // A chained pbuf is copied into one before it goes out.
-  int IRAM_ATTR low_level_output(void* netif, void* p) {
+  int32_t IRAM_ATTR low_level_output(void* netif, void* p) {
     if(field<void*>(p, 0) == nullptr) { return ieee80211_output_pbuf(netif, p); }
     void* const flat = sdkPbufAlloc(0, field<uint16_t>(p, 8), 0);
     if(flat == nullptr) { return -1; }
     sdkPbufCopy(flat, p);
-    const int sent = ieee80211_output_pbuf(netif, flat);
+    const int32_t sent = ieee80211_output_pbuf(netif, flat);
     sdkPbufFree(flat);
     return sent;
   }
 
-  ETSEvent* queueFor(ETSEvent*& queue, int line) {
+  ETSEvent* queueFor(ETSEvent*& queue, int32_t line) {
     if(queue == nullptr) { queue = static_cast<ETSEvent*>(pvPortMalloc(sizeof(ETSEvent) * queueLength, sourceFile, line)); }
     return queue;
   }

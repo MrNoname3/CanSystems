@@ -21,8 +21,8 @@ extern "C" {
 // pair's functions, + 0x1f8 "ESP-NOW is running", + 0x214 the operating mode.
 extern uint8_t ccmp[];                            // the CCMP cipher's operations
 
-void* pvPortZalloc(size_t size, const char* file, int line);
-void vPortFree(void* pointer, const char* file, int line);  // NOLINT(readability-redundant-declaration): some SDK headers have it, the host none
+void* pvPortZalloc(size_t size, const char* file, int32_t line);
+void vPortFree(void* pointer, const char* file, int32_t line);  // NOLINT(readability-redundant-declaration): some SDK headers have it, the host none
 void ets_delay_us(uint32_t microseconds);
 }
 
@@ -53,7 +53,7 @@ namespace Espnow {
   inline uint8_t* interfaceOf(uint8_t interface) { return field<uint8_t*>(g_ic, (interface == accessPointInterface) ? 0x14U : 0x10U); }
 
   /// @brief Whether a packet the transmit callback got was acknowledged; -1 without control words.
-  inline int acknowledged(const void* m) {
+  inline int32_t acknowledged(const void* m) {
     const uint8_t* const control = (m == nullptr) ? nullptr : field<const uint8_t*>(m, 0x24);
     if(control == nullptr) { return -1; }
     return (control[15] == 1U) ? 1 : 0;

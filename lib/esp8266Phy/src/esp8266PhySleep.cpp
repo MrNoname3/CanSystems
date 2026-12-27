@@ -265,7 +265,7 @@ void pm_wait4wakeup(uint32_t mode) {
   refusedByHardware = static_cast<uint8_t>(reg(rtcCause) & 2U);
 }
 
-void IRAM_ATTR clockgate_watchdog(int enable) {
+void IRAM_ATTR clockgate_watchdog(int32_t enable) {
   if(enable != 0) {
     clearBits(systemClockGate, gateWatchdog);
   } else {

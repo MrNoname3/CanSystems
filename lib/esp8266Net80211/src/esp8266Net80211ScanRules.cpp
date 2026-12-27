@@ -51,7 +51,7 @@ namespace Esp8266Net80211::ScanRules {
     filter.probes[slot].length = 0U;
   }
 
-  int takeProbe(Filter& filter) {
+  int32_t takeProbe(Filter& filter) {
     while(filter.nextProbe < probeSlots) {
       const uint8_t slot = filter.nextProbe;
       if(filter.probeMode[slot] != probeOff) {
@@ -164,9 +164,9 @@ namespace Esp8266Net80211::ScanRules {
     return (length < espElementSize) ? length : espElementSize;
   }
 
-  int nextChannel(const uint8_t* table, uint8_t& index, uint32_t type, int current, int desired, ChannelAllowed allowed) {
+  int32_t nextChannel(const uint8_t* table, uint8_t& index, uint32_t type, int32_t current, int32_t desired, ChannelAllowed allowed) {
     while(index < channelCount) {
-      const int candidate = index;
+      const int32_t candidate = index;
       index = static_cast<uint8_t>(index + 1U);
       const uint8_t* const entry = table + (static_cast<size_t>(candidate) * channelEntrySize);
       if(allowed != nullptr && !allowed(entry[6])) { continue; }

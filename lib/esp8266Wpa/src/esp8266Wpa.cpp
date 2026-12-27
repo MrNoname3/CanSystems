@@ -16,6 +16,7 @@
 #include "esp8266Wpa.hpp"
 
 #include <Arduino.h>
+#include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -170,12 +171,12 @@ namespace Esp8266Wpa {
     constexpr uint16_t statusUnspecified = 1U;
     constexpr uint16_t algorithmOpen = 0U;
 
-    constexpr int pairwiseSlot = 5;               // ppInstallKey() slot of the pairwise key
-    constexpr int algorithmCcmp = 3;
-    constexpr int algorithmTkip = 2;
+    constexpr int32_t pairwiseSlot = 5;           // ppInstallKey() slot of the pairwise key
+    constexpr int32_t algorithmCcmp = 3;
+    constexpr int32_t algorithmTkip = 2;
     constexpr uint32_t pbufFlagMessage4 = 0x40U;
     constexpr uint32_t pbufFlagProtect = 0x80U;   // read by ieee80211_output_pbuf()
-    constexpr int eapolTxCallbackId = Esp8266Pp::txCallbackEapol;
+    constexpr int32_t eapolTxCallbackId = Esp8266Pp::txCallbackEapol;
     constexpr uint32_t txControlHardwareEncrypt = 0x40U;   // word 0
     constexpr uint32_t txControlKeyMask = 0xfffU;           // word 3: key and cipher
     constexpr uint32_t txControlStationKey0 = 0U;
@@ -371,7 +372,7 @@ namespace Esp8266Wpa {
       const uint32_t startedUs = system_get_time();
 #endif
       esp8266WpaRunOnStack(fn, arg, top);
-      SECURITY_LOG("sae step %lu us\n", static_cast<unsigned long>(system_get_time() - startedUs));
+      SECURITY_LOG("sae step %" PRIu32 " us\n", system_get_time() - startedUs);
     }
 
     // --- Configuration --------------------------------------------------------------------
@@ -398,7 +399,7 @@ namespace Esp8266Wpa {
       return (length == otherLength) && (memcmp(ssid, other, length) == 0);
     }
 
-    int hexValue(uint8_t c) {
+    int32_t hexValue(uint8_t c) {
       if((c >= '0') && (c <= '9')) { return c - '0'; }
       if((c >= 'a') && (c <= 'f')) { return c - 'a' + 10; }
       if((c >= 'A') && (c <= 'F')) { return c - 'A' + 10; }
@@ -564,7 +565,7 @@ namespace Esp8266Wpa {
       // Straight to the SDK: the wrap passes a deauthentication through, and a call to the wrapped
       // name from this file, which defines the wrap, is linked to a wrong address.
       (void)net80211_send_mgmt(vif(), subtypeDeauth, reason);
-      (void)ieee80211_sta_new_state(g_ic, 2, static_cast<int>((static_cast<uint32_t>(reason) << 8) | subtypeDeauth));
+      (void)ieee80211_sta_new_state(g_ic, 2, static_cast<int32_t>((static_cast<uint32_t>(reason) << 8) | subtypeDeauth));
     }
 
     // --- Supplicant callbacks -------------------------------------------------------------
@@ -603,7 +604,7 @@ namespace Esp8266Wpa {
 
     bool installPairwise(void* /*context*/, const uint8_t tk[16]) {
       const uint8_t sequence[8] = { 0U };
-      const int installed = ppInstallKey(algorithmCcmp, link.bssid, 0, 1, sequence, sizeof(sequence), tk, 16, pairwiseSlot);
+      const int32_t installed = ppInstallKey(algorithmCcmp, link.bssid, 0, 1, sequence, sizeof(sequence), tk, 16, pairwiseSlot);
       SECURITY_LOG("pairwise key -> %d\n", installed);
       if(installed < 0) { return false; }   // a key entry on success, as the SDK checks it
       managementCryptoToSoftware();
@@ -630,8 +631,8 @@ namespace Esp8266Wpa {
 
     bool installGroup(void* /*context*/, uint8_t cipher, uint8_t keyId, bool tx, const uint8_t* key, size_t keyLength, const uint8_t rsc[6]) {
       if(keyId > 3U) { return false; }
-      const int algorithm = (cipher == Ie::cipherTkip) ? algorithmTkip : algorithmCcmp;
-      const int installed = ppInstallKey(algorithm, link.bssid, keyId, tx ? 1 : 0, rsc, 6, key, static_cast<int>(keyLength), keyId);
+      const int32_t algorithm = (cipher == Ie::cipherTkip) ? algorithmTkip : algorithmCcmp;
+      const int32_t installed = ppInstallKey(algorithm, link.bssid, keyId, tx ? 1 : 0, rsc, 6, key, static_cast<int32_t>(keyLength), keyId);
       SECURITY_LOG("group key %u tx %d rsc %02x%02x -> %d\n", keyId, tx, rsc[1], rsc[0], installed);
       if(installed < 0) { return false; }   // a key entry on success, as the SDK checks it
       managementCryptoToSoftware();
@@ -692,7 +693,7 @@ namespace Esp8266Wpa {
       memcpy(actionBody, body, length);
       actionLength = length;
       actionPending = true;
-      const int sent = net80211_send_mgmt(vif(), subtypeDisassoc, 1U);
+      const int32_t sent = net80211_send_mgmt(vif(), subtypeDisassoc, 1U);
       actionPending = false;
       SECURITY_LOG("action out %u -> %d\n", length, sent);
       return sent == 0;
@@ -721,8 +722,8 @@ namespace Esp8266Wpa {
       }
       if(config.passwordLength == 64U) {
         for(size_t i = 0U; i < 32U; i++) {
-          const int high = hexValue(config.password[2U * i]);
-          const int low = hexValue(config.password[2U * i + 1U]);
+          const int32_t high = hexValue(config.password[2U * i]);
+          const int32_t low = hexValue(config.password[2U * i + 1U]);
           if((high < 0) || (low < 0)) {
             Crypto::secureZero(out, 32U);
             return false;
@@ -753,7 +754,7 @@ namespace Esp8266Wpa {
     void holdJoinTimer(uint32_t ms) {
       void* const timer = vifTimer(vif());
       ets_timer_disarm(static_cast<ETSTimer*>(timer));
-      ets_timer_arm_new(static_cast<ETSTimer*>(timer), static_cast<int>(ms), 0, 1);
+      ets_timer_arm_new(static_cast<ETSTimer*>(timer), static_cast<int32_t>(ms), 0, 1);
     }
 
     bool saeSending() { return (sae != nullptr) && sae->sending; }
@@ -1187,7 +1188,7 @@ namespace Esp8266Wpa {
         return Delivery::Drop;
       }
       if(pn <= *counter) {
-        SECURITY_LOG("replay key %u group %d pn %u <= %u\n", keyId, group, static_cast<unsigned>(pn), static_cast<unsigned>(*counter));
+        SECURITY_LOG("replay key %u group %d pn %u <= %u\n", keyId, group, static_cast<uint32_t>(pn), static_cast<uint32_t>(*counter));
         counters.droppedReplays++;
         return Delivery::Drop;
       }
@@ -1320,7 +1321,7 @@ namespace Esp8266Wpa {
       }
       if(newLength == 0U) {
         free(copy);
-        SECURITY_LOG("ap tx %02x%02x %u not encrypted\n", frame[0], frame[1], static_cast<unsigned>(length));
+        SECURITY_LOG("ap tx %02x%02x %u not encrypted\n", frame[0], frame[1], static_cast<uint32_t>(length));
         frame[0] = 0x48U;
         frame[1] = static_cast<uint8_t>(frame[1] & ~static_cast<uint32_t>(flagProtected));
         setTxLength(m, length, headerLength);
@@ -1471,7 +1472,7 @@ namespace Esp8266Wpa {
     apAuth.length = length;
     apAuth.subtype = subtype;
     apAuth.sending = true;
-    const int sent = net80211_send_mgmt(apVif, subtypeAuth, le16(body + 2));
+    const int32_t sent = net80211_send_mgmt(apVif, subtypeAuth, le16(body + 2));
     apAuth.sending = false;
     apAuth.body = nullptr;
     *sender = saved;
@@ -1535,7 +1536,7 @@ namespace Esp8266Wpa {
     frame[headerLength] = 7U;
     size_t length = sizeof(frame);
     const Pmf::Rx verdict = pmf()->receive(frame, length, millis());
-    SECURITY_LOG("debug deauth -> %u, query %d\n", static_cast<unsigned>(verdict), pmf()->saQueryRunning());
+    SECURITY_LOG("debug deauth -> %u, query %d\n", static_cast<uint32_t>(verdict), pmf()->saQueryRunning());
   }
 
   void debugHuntingAndPecking(bool on) { debugNoH2e = on; }
@@ -1549,7 +1550,7 @@ using namespace Esp8266Wpa;
 extern "C" {
 
 // The SDK's own names for the filters.
-uint32_t sta_input(uint8_t* vifArg, void* m, int rssi, int nf) {
+uint32_t sta_input(uint8_t* vifArg, void* m, int32_t rssi, int32_t nf) {
   if(m == nullptr) { return net80211_sta_input(vifArg, m, rssi, nf); }
   uint8_t* const frame = rxFrame(m);
   const size_t received = rxLength(m);
@@ -1574,7 +1575,7 @@ uint32_t sta_input(uint8_t* vifArg, void* m, int rssi, int nf) {
   return result;
 }
 
-int ieee80211_send_mgmt(uint8_t* vifArg, int subtype, uint32_t argument) {
+int32_t ieee80211_send_mgmt(uint8_t* vifArg, int32_t subtype, uint32_t argument) {
   if((subtype == subtypeAuth) && ((argument & 0xffffU) == 1U) && !saeSending()) {
     // A new connection attempt: whatever ran before is over.
     endLink();
@@ -1596,10 +1597,10 @@ int ieee80211_send_mgmt(uint8_t* vifArg, int subtype, uint32_t argument) {
   return net80211_send_mgmt(vifArg, subtype, argument);
 }
 
-void* ieee80211_getmgtframe(uint8_t** body, int headroom, int length) {
-  int size = length + static_cast<int>(frameSlack);
-  if(saeSending() && (size < static_cast<int>(sae->bodyLength))) { size = static_cast<int>(sae->bodyLength); }
-  if(apAuth.sending && (size < static_cast<int>(apAuth.length + frameSlack))) { size = static_cast<int>(apAuth.length + frameSlack); }
+void* ieee80211_getmgtframe(uint8_t** body, int32_t headroom, int32_t length) {
+  int32_t size = length + static_cast<int32_t>(frameSlack);
+  if(saeSending() && (size < static_cast<int32_t>(sae->bodyLength))) { size = static_cast<int32_t>(sae->bodyLength); }
+  if(apAuth.sending && (size < static_cast<int32_t>(apAuth.length + frameSlack))) { size = static_cast<int32_t>(apAuth.length + frameSlack); }
   void* const m = net80211_getmgtframe(body, headroom, size);
   if(m != nullptr) {
     ownFrames[ownFrameNext] = m;
@@ -1610,7 +1611,7 @@ void* ieee80211_getmgtframe(uint8_t** body, int headroom, int length) {
 
 // The access point's protected frames from its stations, decrypted here; and their plaintext
 // data, dropped once the station has its key.
-uint32_t hostap_input(uint8_t* vifArg, void* m, int rssi, int nf) {
+uint32_t hostap_input(uint8_t* vifArg, void* m, int32_t rssi, int32_t nf) {
   if((m == nullptr) || (softApCipher == nullptr)) { return net80211_hostap_input(vifArg, m, rssi, nf); }
   uint8_t* const frame = rxFrame(m);
   const size_t received = rxLength(m);
@@ -1649,7 +1650,7 @@ uint32_t hostap_input(uint8_t* vifArg, void* m, int rssi, int nf) {
   return net80211_hostap_input(vifArg, m, rssi, nf);
 }
 
-int ppTxPkt(void* m) {
+int32_t ppTxPkt(void* m) {
   uint32_t* const descriptor = *reinterpret_cast<uint32_t**>(static_cast<uint8_t*>(m) + 4);
   uint8_t* const frame = reinterpret_cast<uint8_t*>(descriptor[1]);
   if((frame[0] & typeMask) != typeManagement) {
@@ -1702,7 +1703,7 @@ int ppTxPkt(void* m) {
   }
   if(newLength != length) { setTxLength(m, length, newLength); }
   if(protectedHere) { sendWithoutHardwareKey(m); }
-  const int result = ppSendPkt(m);
+  const int32_t result = ppSendPkt(m);
   if(teardown) { endLink(); }
   return result;
 }
@@ -1714,12 +1715,12 @@ int ppTxPkt(void* m) {
 
 namespace {
 
-  constexpr int hardwareKeyEntries = 4;           // ppInstallKey() entries below this are group keys
+  constexpr int32_t hardwareKeyEntries = 4;       // ppInstallKey() entries below this are group keys
   constexpr uint32_t dhcpCheckMs = 15000U;
   constexpr size_t keyEntrySize = 160U;
   constexpr size_t keyEntryPn = 0x90U;
   constexpr size_t keyEntryCipher = 0x98U;
-  constexpr int eventTaskPriority = 21;
+  constexpr int32_t eventTaskPriority = 21;
   constexpr size_t eventSize = 44U;
 
   // RSN element of the association request, as g_ic + 0x14c points at it: 16-bit length first,
@@ -1738,7 +1739,7 @@ namespace {
 
 }  // namespace
 
-int ppInstallKey(int algorithm, const uint8_t* address, int keyIndex, int /*setTx*/, const uint8_t* sequence, int sequenceLength, const uint8_t* key, int keyLength, int entry) {
+int32_t ppInstallKey(int32_t algorithm, const uint8_t* address, int32_t keyIndex, int32_t /*setTx*/, const uint8_t* sequence, int32_t sequenceLength, const uint8_t* key, int32_t keyLength, int32_t entry) {
   uint8_t** slot = nullptr;
   if(entry < hardwareKeyEntries) {
     // Group keys alternate between two hardware entries, so the old key stays usable until the
@@ -1776,7 +1777,7 @@ int ppInstallKey(int algorithm, const uint8_t* address, int keyIndex, int /*setT
   // The address of the packet number, as the SDK's returned it: non-zero on success. Pointers
   // and int are both 32 bits wide on the ESP8266.
   // cppcheck-suppress CastAddressToIntegerAtReturn
-  return static_cast<int>(reinterpret_cast<uintptr_t>(keyEntry + keyEntryPn));
+  return static_cast<int32_t>(reinterpret_cast<uintptr_t>(keyEntry + keyEntryPn));
 }
 
 void dhcp_bind_check() {
@@ -1859,10 +1860,10 @@ void wpa_config_bss(uint8_t* /*ic*/, const uint8_t* bssid) {
   *reinterpret_cast<uint8_t**>(g_ic + 0x14c) = assocRsn;
 }
 
-int wpa_sm_rx_eapol(const uint8_t* source, uint8_t* frame, size_t length) {
+int32_t wpa_sm_rx_eapol(const uint8_t* source, uint8_t* frame, size_t length) {
   if(link.active) {
     const Supplicant::Outcome outcome = supplicant()->receive(source, frame, length, link.eapolProtected);
-    SECURITY_LOG("eapol in %u -> %u\n", length, static_cast<unsigned>(outcome));
+    SECURITY_LOG("eapol in %u -> %u\n", length, static_cast<uint32_t>(outcome));
     (void)outcome;
   }
   return 0;

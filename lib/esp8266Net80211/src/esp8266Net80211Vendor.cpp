@@ -158,7 +158,7 @@ uint8_t* ieee80211_add_ie_vendor_esp_manufacturer(uint8_t* frm, const uint8_t* o
 
 // The mesh element, to the broadcast address, the bytes at + 16 and + 18 32 and every other
 // setting 0: 1 when there is one already, -1 when there is no memory for it.
-int ieee80211_mesh_quick_init() {
+int32_t ieee80211_mesh_quick_init() {
   if(field<uint8_t*>(g_ic, 0x158) != nullptr) { return 1; }
   uint8_t* const mesh = static_cast<uint8_t*>(pvPortZalloc(meshElementLength + 2U, sourceFile, __LINE__));
   if(mesh == nullptr) {
@@ -180,7 +180,7 @@ void ieee80211_mesh_quick_deinit() {
 
 // Writes setting `which` of a mesh element; the beacon is rebuilt when it is the soft AP's. -1
 // with no mesh element, -2 without an element or a value, -3 for a setting there is not.
-int ieee80211_mesh_quick_set(uint8_t* settings, uint32_t which, const void* value) {
+int32_t ieee80211_mesh_quick_set(uint8_t* settings, uint32_t which, const void* value) {
   uint8_t* const mesh = field<uint8_t*>(g_ic, 0x158);
   if(mesh == nullptr) { return -1; }
   if(settings == nullptr || value == nullptr) { return -2; }
@@ -197,7 +197,7 @@ int ieee80211_mesh_quick_set(uint8_t* settings, uint32_t which, const void* valu
   return 0;
 }
 
-int ieee80211_mesh_quick_get(const uint8_t* settings, uint32_t which, void* value) {
+int32_t ieee80211_mesh_quick_get(const uint8_t* settings, uint32_t which, void* value) {
   if(field<uint8_t*>(g_ic, 0x158) == nullptr) { return -1; }
   if(settings == nullptr || value == nullptr) { return -2; }
   if(which >= meshSettings) { return -3; }
@@ -225,7 +225,7 @@ uint8_t* ieee80211_mesh_quick_ie_add(uint8_t* frm) {
 // --- ieee80211_rfid.o ------------------------------------------------------------------------
 
 // Turns the locator's receive on; -1 while g_ic + 0x214 is 0 or 1.
-int ieee80211_rfid_locp_recv_open() {
+int32_t ieee80211_rfid_locp_recv_open() {
   const uint8_t mode = g_ic[0x214];
   if(mode < 2U) { return -1; }
   *locatorControl |= locatorEnable;
@@ -240,12 +240,12 @@ void ieee80211_rfid_locp_recv_reset() {
 }
 
 // Hands a received group-addressed frame to the locator's callback.
-void ieee80211_rfid_locp_recv(uint8_t* frame, int length, int rssi) {
+void ieee80211_rfid_locp_recv(uint8_t* frame, int32_t length, int32_t rssi) {
   const LocatorReceive callback = field<LocatorReceive>(g_ic, 0x1f0);
   if((frame[4] & 1U) != 0U && callback != nullptr) { callback(frame, length, rssi); }
 }
 
-int register_ieee80211_rfid_locp_recv_cb(LocatorReceive callback) {
+int32_t register_ieee80211_rfid_locp_recv_cb(LocatorReceive callback) {
   if(callback == nullptr) { return -1; }
   field<LocatorReceive>(g_ic, 0x1f0) = callback;
   return 0;

@@ -60,27 +60,27 @@ extern void* event_cb;
 
 namespace {
 
-  constexpr int stateInit = 0;
-  constexpr int stateAuth = 2;
-  constexpr int stateAssoc = 3;
-  constexpr int stateRun = 5;
-  constexpr int stateRunPowerSave = 7;
+  constexpr int32_t stateInit = 0;
+  constexpr int32_t stateAuth = 2;
+  constexpr int32_t stateAssoc = 3;
+  constexpr int32_t stateRun = 5;
+  constexpr int32_t stateRunPowerSave = 7;
 
-  constexpr int subtypeAssocRequest = 0x00;
-  constexpr int subtypeAssocResponse = 0x10;
-  constexpr int subtypeReassocRequest = 0x20;
-  constexpr int subtypeReassocResponse = 0x30;
-  constexpr int subtypeProbeResponse = 0x50;
-  constexpr int subtypeBeacon = 0x80;
-  constexpr int subtypeDisassoc = 0xa0;
-  constexpr int subtypeAuth = 0xb0;
-  constexpr int subtypeDeauth = 0xc0;
-  constexpr int subtypeAction = 0xd0;
+  constexpr int32_t subtypeAssocRequest = 0x00;
+  constexpr int32_t subtypeAssocResponse = 0x10;
+  constexpr int32_t subtypeReassocRequest = 0x20;
+  constexpr int32_t subtypeReassocResponse = 0x30;
+  constexpr int32_t subtypeProbeResponse = 0x50;
+  constexpr int32_t subtypeBeacon = 0x80;
+  constexpr int32_t subtypeDisassoc = 0xa0;
+  constexpr int32_t subtypeAuth = 0xb0;
+  constexpr int32_t subtypeDeauth = 0xc0;
+  constexpr int32_t subtypeAction = 0xd0;
 
   constexpr uint8_t statusWrongPassword = 2U;
   constexpr uint8_t statusNoAp = 4U;
   constexpr uint32_t connectTimeoutMs = 1000U;
-  constexpr int eventTaskPriority = 21;
+  constexpr int32_t eventTaskPriority = 21;
   constexpr size_t eventSize = 44U;
   constexpr uint8_t profileSharedKey = 2U;
 
@@ -101,7 +101,7 @@ namespace {
   void armOnce(ETSTimer* timer, ETSTimerFunc* fn, uint32_t ms) {
     ets_timer_disarm(timer);
     ets_timer_setfn(timer, fn, nullptr);
-    ets_timer_arm_new(timer, static_cast<int>(ms), 0, 1);
+    ets_timer_arm_new(timer, static_cast<int32_t>(ms), 0, 1);
   }
 
   void stopTimers(uint8_t* vif) {
@@ -115,7 +115,7 @@ namespace {
   }
 
   // argument: what the state machine makes the disconnect reason of (an association status).
-  void failAttempt(uint8_t* vif, int argument = 0) {
+  void failAttempt(uint8_t* vif, int32_t argument = 0) {
     (void)ieee80211_sta_new_state(g_ic, stateInit, argument);
     retryLater(vif);
   }
@@ -156,7 +156,7 @@ namespace {
     return reason;
   }
 
-  int stateInitFrom(uint8_t* vif, int previous, uint32_t argument, uint8_t* node) {
+  int32_t stateInitFrom(uint8_t* vif, int32_t previous, uint32_t argument, uint8_t* node) {
     uint8_t reason = 0U;
     if(previous == stateAuth) {
       if(stationVif()[0xd0] != statusWrongPassword) { sta_status_set(statusNoAp); }
@@ -199,7 +199,7 @@ namespace {
     if(status == 0 || status == 4 || (status >= 6 && status <= 9) || status == 16) { (void)ieee80211_send_mgmt(vif, subtypeAuth, 1U); }
   }
 
-  void stateAuthFrom(uint8_t* vif, int previous, uint32_t argument, uint8_t* node) {
+  void stateAuthFrom(uint8_t* vif, int32_t previous, uint32_t argument, uint8_t* node) {
     const uint32_t subtype = argument & 0xffU;
     if(previous < stateAuth) {
       (void)ieee80211_send_mgmt(vif, subtypeAuth, 1U);
@@ -219,7 +219,7 @@ namespace {
     }
   }
 
-  void stateRunFrom(const uint8_t* ic, uint8_t* vif, int previous, uint32_t argument, uint8_t* node) {
+  void stateRunFrom(const uint8_t* ic, uint8_t* vif, int32_t previous, uint32_t argument, uint8_t* node) {
     if(previous != stateAuth && previous != stateAssoc) { return; }
     uint8_t* const station = stationVif();
     if(station[0xd2] == statusNoAp) {
@@ -300,7 +300,7 @@ namespace {
   }
 
   // HT protection is on when the channel is an HT40 one and the node announces 40 MHz.
-  void receiveAssoc(uint8_t* vif, const uint8_t* wh, const uint8_t* efrm, int subtype, int rssi) {
+  void receiveAssoc(uint8_t* vif, const uint8_t* wh, const uint8_t* efrm, int32_t subtype, int32_t rssi) {
     uint8_t* const node = vifNode(vif);
     if(node == nullptr) { return; }
     const uint16_t status = le16(wh + 26);
@@ -327,7 +327,7 @@ namespace {
       (void)ieee80211_setup_htrates(vif, elements.htcap, 48);
       ieee80211_setup_basic_htrates(vif, elements.htinfo);
     }
-    ieee80211_set_shortslottime(g_ic, static_cast<int>(field<uint16_t>(node, 0x1e) & 0x400U));
+    ieee80211_set_shortslottime(g_ic, static_cast<int32_t>(field<uint16_t>(node, 0x1e) & 0x400U));
     const uint32_t channelFlags = *field<uint32_t*>(node, 0x78);
     const bool ht40 = (channelFlags & 0xc0U) == 0xc0U || (channelFlags & 0x480U) == 0x480U;
     if(ht40 && (field<uint16_t>(node, 0x20) & 2U) != 0U) {
@@ -342,7 +342,7 @@ namespace {
 
   // A beacon of the current access point: the receiver's gain follows its strength, and it rearms
   // the beacon-loss timer for 60 intervals.
-  void receiveBeacon(uint8_t* vif, void* m, const uint8_t* wh, bool probeResponse, int rssi) {
+  void receiveBeacon(uint8_t* vif, void* m, const uint8_t* wh, bool probeResponse, int32_t rssi) {
     uint8_t* node = vifNode(vif);
     if(!probeResponse && node != nullptr && memcmp(wh + 10, node, 6) == 0) {
       const int32_t level = rssi - 96;
@@ -369,19 +369,19 @@ namespace {
     uint16_t& interval = field<uint16_t>(node, 0x1c);
     if(interval < 100U || interval > 60000U) { interval = 100U; }
     ets_timer_disarm(beaconTimer(vif));
-    ets_timer_arm_new(beaconTimer(vif), static_cast<int>(interval * 60U), 0, 1);
+    ets_timer_arm_new(beaconTimer(vif), static_cast<int32_t>(interval * 60U), 0, 1);
   }
 
   // The state machine's argument for a deauthentication or disassociation: the reason code over
   // the subtype.
-  int withReason(const uint8_t* wh, int subtype) { return static_cast<int>((static_cast<uint32_t>(le16(wh + 24)) << 8U) | static_cast<uint32_t>(subtype)); }
+  int32_t withReason(const uint8_t* wh, int32_t subtype) { return static_cast<int32_t>((static_cast<uint32_t>(le16(wh + 24)) << 8U) | static_cast<uint32_t>(subtype)); }
 
   // m stays the caller's.
-  void receiveManagement(uint8_t* vif, void* m, int subtype, int rssi) {
+  void receiveManagement(uint8_t* vif, void* m, int32_t subtype, int32_t rssi) {
     const uint8_t* const wh = frameOf(m);
     const uint8_t* const efrm = wh + 24 + bodyLengthOf(m);
     const ptrdiff_t length = efrm - wh;
-    const int state = vifState(vif);
+    const int32_t state = vifState(vif);
     switch(subtype) {
       case subtypeAssocResponse:
       case subtypeReassocResponse:
@@ -414,16 +414,16 @@ namespace {
 
   // The WPS registrar's hooks, a table of functions at g_ic + 0x1e4: [0] takes an EAPOL frame,
   // [2] says how the exchange ended (1 credentials, 2 done), [4] runs after it.
-  using WpsReceive = void (*)(const uint8_t* source, uint8_t* frame, int length);
-  using WpsCall = int (*)();
+  using WpsReceive = void (*)(const uint8_t* source, uint8_t* frame, int32_t length);
+  using WpsCall = int32_t (*)();
 
-  void receiveWps(const uint8_t* bss, uint8_t* eh, int length) {
+  void receiveWps(const uint8_t* bss, uint8_t* eh, int32_t length) {
     void** hooks = field<void**>(g_ic, 0x1e4);
     if(hooks == nullptr || hooks[0] == nullptr) { return; }
     reinterpret_cast<WpsReceive>(hooks[0])(eh + 6, eh + 14, length);
     hooks = field<void**>(g_ic, 0x1e4);
     if(hooks == nullptr || hooks[2] == nullptr) { return; }
-    const int result = reinterpret_cast<WpsCall>(hooks[2])();
+    const int32_t result = reinterpret_cast<WpsCall>(hooks[2])();
     if(result == 1) {
       wpa_config_bss(g_ic, bss);
     } else if(result != 2) {
@@ -434,7 +434,7 @@ namespace {
     if(hooks != nullptr && hooks[4] != nullptr) { reinterpret_cast<WpsCall>(hooks[4])(); }
   }
 
-  void receiveEapol(const uint8_t* bss, uint8_t* eh, int length) {
+  void receiveEapol(const uint8_t* bss, uint8_t* eh, int32_t length) {
     if(g_ic[0x23d] == 4U && g_ic[0x1de] == 4U) {
       receiveWps(bss, eh, length);
     } else {
@@ -480,7 +480,7 @@ namespace {
     m = ieee80211_decap(m, wh, length, header);
     if(m == nullptr) { return false; }
     uint8_t* const eh = frameOf(m);
-    const int payload = bodyLengthOf(m) - 14;
+    const int32_t payload = bodyLengthOf(m) - 14;
     if(field<int32_t>(g_ic, 0x57c) != 0 && field<int32_t>(g_ic, 0x580) == 1) {
       void** const hooks = field<void**>(g_ic, 0x1e8);
       if(hooks != nullptr && hooks[2] != nullptr) { reinterpret_cast<WpsReceive>(hooks[2])(eh + 6, eh + 14, payload); }
@@ -500,13 +500,13 @@ namespace {
 
 }  // namespace
 
-int ieee80211_parse_wmeparams(uint8_t* node, const uint8_t* ie) { return Sta::parseWmeParams(node, ie); }
+int32_t ieee80211_parse_wmeparams(uint8_t* node, const uint8_t* ie) { return Sta::parseWmeParams(node, ie); }
 
 void sta_status_set(uint8_t status) { Sta::setStatus(stationVif() + 0xd0, status); }
 
-int ieee80211_sta_new_state(uint8_t* ic, int state, int argument) {
+int32_t ieee80211_sta_new_state(uint8_t* ic, int32_t state, int32_t argument) {
   uint8_t* const vif = field<uint8_t*>(ic, 0x10);
-  const int previous = vifState(vif);
+  const int32_t previous = vifState(vif);
   sdkPrintf(stateFormat, previous, state, argument);
   vifState(vif) = state;
   uint8_t* const node = currentNode(ic);
@@ -529,7 +529,7 @@ int ieee80211_sta_new_state(uint8_t* ic, int state, int argument) {
 
 // The station's receive path. Returns the frame's type bits (0xff when it got no further than
 // the version check), 8 for a data frame handed on; every other frame is dropped here.
-uint32_t net80211_sta_input(uint8_t* vif, void* m, int rssi, int nf) {
+uint32_t net80211_sta_input(uint8_t* vif, void* m, int32_t rssi, int32_t nf) {
   uint32_t type = 0xffU;
   const uint16_t length = (m != nullptr) ? receivedLength(m) : 0U;
   const uint8_t* const wh = (m != nullptr) ? frameOf(m) : nullptr;
@@ -538,7 +538,7 @@ uint32_t net80211_sta_input(uint8_t* vif, void* m, int rssi, int nf) {
     return type;
   }
   type = wh[0] & 0x0cU;
-  const int subtype = wh[0] & 0xf0;
+  const int32_t subtype = wh[0] & 0xf0;
   const uint8_t* const bss = vifNode(vif);
   const bool action = type == 0U && subtype == subtypeAction;
   if(bss != nullptr && (gScanStruct[0x46] & 1U) == 0U && memcmp(wh + 10, bss, 6) != 0 && !action) {

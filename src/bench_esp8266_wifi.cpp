@@ -6,6 +6,7 @@
 #include <ESP8266WiFi.h>
 #include <LittleFS.h>
 #include <WiFiUdp.h>
+#include <inttypes.h>
 
 #include "esp8266Wpa.hpp"
 
@@ -94,16 +95,16 @@ namespace {
 
   void report() {
     const Esp8266Wpa::Status s = Esp8266Wpa::status();
-    Serial.printf("t=%lu wifi %d ip %s akm %u pmf %d h2e %d done %d sae %lums/%u deauth %u drop plain %lu replay %lu frag %lu rejected %lu stack %u heap %lu\n",
-                  static_cast<unsigned long>(millis() / 1000U), static_cast<int>(WiFi.status()), WiFi.localIP().toString().c_str(), s.akm, s.pmf ? 1 : 0, s.h2e ? 1 : 0,
-                  s.completed ? 1 : 0, static_cast<unsigned long>(s.saeMs), s.lastSaeStatus, s.lastDeauthReason, static_cast<unsigned long>(s.droppedUnprotected),
-                  static_cast<unsigned long>(s.droppedReplays), static_cast<unsigned long>(s.droppedFragments), static_cast<unsigned long>(s.rejectedBss),
-                  s.altStackPeak, static_cast<unsigned long>(ESP.getFreeHeap()));
-    Serial.printf("bench: loop gap %lu ms\n", static_cast<unsigned long>(longestGapMs));
+    Serial.printf("t=%" PRIu32 " wifi %d ip %s akm %u pmf %d h2e %d done %d sae %" PRIu32 "ms/%u deauth %u drop plain %" PRIu32 " replay %" PRIu32 " frag %" PRIu32 " rejected %" PRIu32 " stack %u heap %" PRIu32 "\n",
+                  static_cast<uint32_t>(millis() / 1000U), static_cast<int32_t>(WiFi.status()), WiFi.localIP().toString().c_str(), s.akm, s.pmf ? 1 : 0, s.h2e ? 1 : 0,
+                  s.completed ? 1 : 0, s.saeMs, s.lastSaeStatus, s.lastDeauthReason, s.droppedUnprotected,
+                  s.droppedReplays, s.droppedFragments, s.rejectedBss,
+                  s.altStackPeak, ESP.getFreeHeap());
+    Serial.printf("bench: loop gap %" PRIu32 " ms\n", longestGapMs);
     longestGapMs = 0U;
   }
 
-  void command(int key) {
+  void command(int32_t key) {
     switch(key) {
       case 'q':
         Serial.println("bench: SA Query");
@@ -117,9 +118,9 @@ namespace {
         break;
       }
       case 'n': {
-        const int found = WiFi.scanNetworks();
-        for(int i = 0; i < found; i++) {
-          Serial.printf("bench: scan %s ch %d enc %u\n", WiFi.SSID(i).c_str(), static_cast<int>(WiFi.channel(i)), static_cast<unsigned>(WiFi.encryptionType(i)));
+        const int32_t found = WiFi.scanNetworks();
+        for(int32_t i = 0; i < found; i++) {
+          Serial.printf("bench: scan %s ch %d enc %u\n", WiFi.SSID(i).c_str(), static_cast<int32_t>(WiFi.channel(i)), static_cast<uint32_t>(WiFi.encryptionType(i)));
         }
         WiFi.scanDelete();
         break;
@@ -163,10 +164,10 @@ namespace {
       case 'f':
         rawBeacons = 300U;
         rawBeaconsSent = 0U;
-        Serial.printf("bench: raw beacons on channel %u\n", static_cast<unsigned>(wifi_get_channel()));
+        Serial.printf("bench: raw beacons on channel %u\n", static_cast<uint32_t>(wifi_get_channel()));
         break;
       case 'm':
-        Serial.printf("bench: mode %d stations %d\n", static_cast<int>(WiFi.getMode()), WiFi.softAPgetStationNum());
+        Serial.printf("bench: mode %d stations %d\n", static_cast<int32_t>(WiFi.getMode()), WiFi.softAPgetStationNum());
         break;
       default:
         break;
@@ -208,7 +209,7 @@ void loop() {
   if(rawBeacons > 0U && millis() - lastBeacon >= 100U) {
     lastBeacon = millis();
     sendRawBeacon();
-    if(--rawBeacons == 0U) { Serial.printf("bench: raw beacons sent %lu of 300\n", static_cast<unsigned long>(rawBeaconsSent)); }
+    if(--rawBeacons == 0U) { Serial.printf("bench: raw beacons sent %" PRIu32 " of 300\n", rawBeaconsSent); }
   }
   static uint32_t last = 0U;
   if(millis() - last < reportIntervalMs) { return; }

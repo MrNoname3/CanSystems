@@ -22,7 +22,7 @@ namespace {
 
   Bytes filled(size_t size, uint8_t value) { return Bytes(size, value); }
 
-  void countVendor(const uint8_t* /*element*/, void* context) { (*static_cast<int*>(context))++; }
+  void countVendor(const uint8_t* /*element*/, void* context) { (*static_cast<int32_t*>(context))++; }
 
   const Bytes ssid = element(0, { 'w', 's' });
   const Bytes rates = element(1, { 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24 });
@@ -37,7 +37,7 @@ bool test_parse_association() {
   const Bytes esp = element(221, { 0x18, 0xfe, 0x34, 0xdd, 0, 0, 0, 0 });
   const Bytes body = join({ ssid, rates, xrates, element(45, filled(26, 0)), rsn, esp });
   Hostap::Elements found;
-  int vendors = 0;
+  int32_t vendors = 0;
   IS_TRUE(Hostap::parseAssociation(body.data(), body.size(), found, countVendor, &vendors));
   IS_TRUE(found.ssid == body.data());
   IS_TRUE(found.rates == body.data() + ssid.size());
@@ -61,7 +61,7 @@ bool test_vendor_visitor() {
   const Bytes body = join({ element(221, { 0x18, 0xfe, 0x34, 0xdd }), element(221, { 0x18, 0xfe, 0x34, 0xdd, 0, 0, 0 }),
                             element(221, { 0x18, 0xfe, 0x34, 0xdd, 0, 0, 0, 0 }) });
   Hostap::Elements found;
-  int vendors = 0;
+  int32_t vendors = 0;
   IS_TRUE(Hostap::parseAssociation(body.data(), body.size(), found, countVendor, &vendors));
   IS_EQUAL(vendors, 1);
   vendors = 0;

@@ -14,11 +14,11 @@ bool test_since_wraps() {
 
 bool test_smoothed() {
   IT("starts the RSSI average at the first sample and folds later ones in by a quarter");
-  IS_EQUAL(static_cast<int>(Rate::smoothed(Rate::noRssi, 40)), 40);
-  IS_EQUAL(static_cast<int>(Rate::smoothed(40, 20)), 35);
-  IS_EQUAL(static_cast<int>(Rate::smoothed(-40, -20)), -35);
+  IS_EQUAL(static_cast<int32_t>(Rate::smoothed(Rate::noRssi, 40)), 40);
+  IS_EQUAL(static_cast<int32_t>(Rate::smoothed(40, 20)), 35);
+  IS_EQUAL(static_cast<int32_t>(Rate::smoothed(-40, -20)), -35);
   int8_t average = 10;
-  for(int i = 0; i < 40; i++) { average = Rate::smoothed(average, 60); }
+  for(int32_t i = 0; i < 40; i++) { average = Rate::smoothed(average, 60); }
   IS_TRUE(average > 55 && average <= 60);
   END_IT
 }
@@ -76,7 +76,7 @@ bool test_interval_after_lowering() {
   IS_EQUAL(interval, 2U * Rate::initialProbeInterval);
   interval = Rate::intervalAfterLowering(interval, true, Rate::probeHold - 1U);
   IS_EQUAL(interval, 4U * Rate::initialProbeInterval);
-  for(int i = 0; i < 5; i++) { interval = Rate::intervalAfterLowering(interval, true, 100000U); }
+  for(int32_t i = 0; i < 5; i++) { interval = Rate::intervalAfterLowering(interval, true, 100000U); }
   IS_EQUAL(interval, Rate::longestProbeInterval);
   IS_EQUAL(Rate::intervalAfterLowering(interval, true, Rate::probeHold), Rate::initialProbeInterval);
   IS_EQUAL(Rate::intervalAfterLowering(interval, false, 100000U), Rate::initialProbeInterval);
@@ -85,10 +85,10 @@ bool test_interval_after_lowering() {
 
 bool test_first_average() {
   IT("starts the average at the threshold's share, or halfway to a better measurement");
-  IS_EQUAL(static_cast<int>(Rate::firstAverage(0x40U, 0U)), 80);
-  IS_EQUAL(static_cast<int>(Rate::firstAverage(0x40U, 128U)), 104);
-  IS_EQUAL(static_cast<int>(Rate::firstAverage(0U, 128U)), 80);
-  IS_EQUAL(static_cast<int>(Rate::firstAverage(0x72U, 128U)), 122);
+  IS_EQUAL(static_cast<int32_t>(Rate::firstAverage(0x40U, 0U)), 80);
+  IS_EQUAL(static_cast<int32_t>(Rate::firstAverage(0x40U, 128U)), 104);
+  IS_EQUAL(static_cast<int32_t>(Rate::firstAverage(0U, 128U)), 80);
+  IS_EQUAL(static_cast<int32_t>(Rate::firstAverage(0x72U, 128U)), 122);
   END_IT
 }
 

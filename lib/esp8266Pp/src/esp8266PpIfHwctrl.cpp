@@ -46,7 +46,7 @@ uint8_t ic_get_gtk_alg(uint32_t interface);
 void ic_set_ptk_alg(uint32_t interface, uint32_t algorithm);
 void ic_set_gtk_alg(uint32_t interface, uint32_t algorithm);
 uint8_t ic_interface_is_p2p(uint32_t interface);
-int ic_get_key(uint8_t* interface, uint32_t* algorithm, uint32_t* keyIndex, uint8_t* address, uint32_t entry, uint8_t* key, uint8_t keyLength);
+int32_t ic_get_key(uint8_t* interface, uint32_t* algorithm, uint32_t* keyIndex, uint8_t* address, uint32_t entry, uint8_t* key, uint8_t keyLength);
 }
 
 namespace {
@@ -250,8 +250,8 @@ void ic_bss_info_update(uint32_t interface, const uint8_t* bssid, uint32_t state
 
 // Installs a key in hardware entry entry; entries from 6 up are pairwise, and below that an
 // algorithm of 0 clears both ciphers.
-int ic_set_key(uint32_t interface, uint32_t algorithm, uint32_t keyIndex, const uint8_t* address, uint32_t entry, const uint8_t* key,
-               uint8_t keyLength) {
+int32_t ic_set_key(uint32_t interface, uint32_t algorithm, uint32_t keyIndex, const uint8_t* address, uint32_t entry, const uint8_t* key,
+                   uint8_t keyLength) {
   if(entry >= 6U) {
     ic_set_ptk_alg(interface, algorithm);
   } else if(algorithm == 0U) {
@@ -265,7 +265,7 @@ int ic_set_key(uint32_t interface, uint32_t algorithm, uint32_t keyIndex, const 
   return 0;
 }
 
-int ic_get_key(uint8_t* interface, uint32_t* algorithm, uint32_t* keyIndex, uint8_t* address, uint32_t entry, uint8_t* key, uint8_t keyLength) {
+int32_t ic_get_key(uint8_t* interface, uint32_t* algorithm, uint32_t* keyIndex, uint8_t* address, uint32_t entry, uint8_t* key, uint8_t keyLength) {
   return wDev_Get_KeyEntry(algorithm, interface, keyIndex, address, entry, key, keyLength);
 }
 

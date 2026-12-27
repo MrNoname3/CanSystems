@@ -34,7 +34,7 @@ void register_phy_ops(const PhyOperations* table) {
 // Takes the table alone, for a PHY that is up already.
 void register_get_phy_addr(const PhyOperations* table) { operations = table; }
 
-int phy_change_channel(uint32_t frequency, int calibrate, int unused) {
+int32_t phy_change_channel(uint32_t frequency, int32_t calibrate, int32_t unused) {
   (void)operations->changeChannel(frequency, calibrate, unused);
   return 0;
 }
@@ -49,7 +49,7 @@ void phy_initialize_bb(uint32_t /*argument*/) { (void)operations->initBaseband()
 
 void RFChannelSel(int8_t channel) { operations->selectChannel(channel); }
 
-int phy_delete_channel() { return operations->deleteChannel(); }
+int32_t phy_delete_channel() { return operations->deleteChannel(); }
 
 void phy_enable_agc() { operations->enableAgc(); }
 

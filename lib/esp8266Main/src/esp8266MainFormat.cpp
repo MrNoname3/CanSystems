@@ -57,7 +57,7 @@ namespace Esp8266Main::Format {
     }
 
     // The width a * takes from the arguments: a negative one left-aligns.
-    int argumentWidth(int width, uint32_t& flags) {
+    int32_t argumentWidth(int32_t width, uint32_t& flags) {
       if(width >= 0) { return width; }
       flags |= left;
       return -width;
@@ -70,7 +70,7 @@ namespace Esp8266Main::Format {
     }
 
     // The base of a number's conversion character, whose own flags are added; 0 for any other.
-    int numberBase(char conversion, uint32_t& flags) {
+    int32_t numberBase(char conversion, uint32_t& flags) {
       switch(conversion) {
         case 'o': return 8;
         case 'X': flags |= large; return 16;
@@ -83,7 +83,7 @@ namespace Esp8266Main::Format {
     }
 
     // A %c field: the character padded with spaces to width, on the left unless flags say left.
-    char* charField(char* str, const char* end, char c, int width, uint32_t flags) {
+    char* charField(char* str, const char* end, char c, int32_t width, uint32_t flags) {
       if((flags & left) == 0U) {
         while(--width > 0) { put(str++, end, ' '); }
       }
@@ -93,14 +93,14 @@ namespace Esp8266Main::Format {
     }
 
     // A %s field: the string, or "<NULL>" for a null one, padded with spaces to width.
-    char* stringField(char* str, const char* end, const char* s, int width, uint32_t flags) {
+    char* stringField(char* str, const char* end, const char* s, int32_t width, uint32_t flags) {
       if(s == nullptr) { s = nullString; }
-      int len = 0;
+      int32_t len = 0;
       while(s[len] != '\0') { ++len; }
       if((flags & left) == 0U) {
         while(len < width--) { put(str++, end, ' '); }
       }
-      for(int i = 0; i < len; ++i) { put(str++, end, *s++); }
+      for(int32_t i = 0; i < len; ++i) { put(str++, end, *s++); }
       while(len < width) {
         put(str++, end, ' ');
         --width;
@@ -109,11 +109,11 @@ namespace Esp8266Main::Format {
     }
 
     // A %d, %u, %x or %p field: the number in base, padded to size.
-    char* number(char* str, const char* end, uint32_t num, int base, int size, uint32_t type) {
+    char* number(char* str, const char* end, uint32_t num, int32_t base, int32_t size, uint32_t type) {
       if((type & left) != 0U) { type &= ~zeroPad; }
       const char signChar = takeSign(num, type);
       char tmp[16];
-      int count = 0;
+      int32_t count = 0;
       do {
         tmp[count++] = digit(divide(&num, base), type);
       } while(num != 0U);
@@ -139,13 +139,13 @@ namespace Esp8266Main::Format {
     }
 
     // A %p field: hex, in eight digits when no width is given.
-    char* pointerField(char* str, const char* end, uint32_t address, int width, uint32_t flags) {
+    char* pointerField(char* str, const char* end, uint32_t address, int32_t width, uint32_t flags) {
       return (width == -1) ? number(str, end, address, 16, 8, flags | zeroPad) : number(str, end, address, 16, width, flags);
     }
 
   }  // namespace
 
-  uint32_t divide(uint32_t* n, int base) {
+  uint32_t divide(uint32_t* n, int32_t base) {
     uint32_t remainder = 0U;
     if(base == 10) {
       remainder = *n % 10U;
@@ -157,13 +157,13 @@ namespace Esp8266Main::Format {
     return remainder;
   }
 
-  int skipAtoi(const char** s) {
-    int value = 0;
+  int32_t skipAtoi(const char** s) {
+    int32_t value = 0;
     while(**s >= '0' && **s <= '9') { value = value * 10 + *((*s)++) - '0'; }
     return value;
   }
 
-  int print(char* buf, size_t size, const char* fmt, va_list args) {
+  int32_t print(char* buf, size_t size, const char* fmt, va_list args) {
     char* str = buf;
     // Past the last place; a size that reaches past the address space bounds nothing.
     const uintptr_t room = UINTPTR_MAX - reinterpret_cast<uintptr_t>(buf);
@@ -175,19 +175,19 @@ namespace Esp8266Main::Format {
       }
       ++fmt;
       uint32_t flags = parseFlags(fmt);
-      int fieldWidth = -1;                          // none given
+      int32_t fieldWidth = -1;                      // none given
       if(*fmt >= '0' && *fmt <= '9') {
         fieldWidth = skipAtoi(&fmt);
       } else if(*fmt == '*') {
         ++fmt;
-        fieldWidth = argumentWidth(va_arg(args, int), flags);
+        fieldWidth = argumentWidth(va_arg(args, int32_t), flags);
       }
       char qualifier = '\0';
       if(*fmt == 'h' || *fmt == 'l') { qualifier = *fmt++; }
 
       switch(*fmt) {
         case 'c':
-          str = charField(str, end, static_cast<char>(va_arg(args, int)), fieldWidth, flags);
+          str = charField(str, end, static_cast<char>(va_arg(args, int32_t)), fieldWidth, flags);
           continue;
         case 's':
           str = stringField(str, end, va_arg(args, const char*), fieldWidth, flags);
@@ -201,7 +201,7 @@ namespace Esp8266Main::Format {
         default:
           break;
       }
-      const int base = numberBase(*fmt, flags);
+      const int32_t base = numberBase(*fmt, flags);
       if(base == 0) {
         put(str++, end, '%');
         if(*fmt == '\0') { break; }
@@ -213,7 +213,7 @@ namespace Esp8266Main::Format {
       str = number(str, end, num, base, fieldWidth, flags);
     }
     if(size != 0U) { *((str < end) ? str : buf + size - 1) = '\0'; }  // NOLINT(clang-analyzer-optin.core.FixedAddressDereference): the caller's buffer
-    return static_cast<int>(str - buf);
+    return static_cast<int32_t>(str - buf);
   }
 
 }  // namespace Esp8266Main::Format

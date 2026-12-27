@@ -39,10 +39,10 @@ namespace {
     return table;
   }
 
-  std::vector<int> walk(const std::vector<uint8_t>& table, uint32_t type, int current, int desired, Scan::ChannelAllowed allowed) {
-    std::vector<int> channels;
+  std::vector<int32_t> walk(const std::vector<uint8_t>& table, uint32_t type, int32_t current, int32_t desired, Scan::ChannelAllowed allowed) {
+    std::vector<int32_t> channels;
     uint8_t index = 0U;
-    for(int next = Scan::nextChannel(table.data(), index, type, current, desired, allowed); next >= 0; next = Scan::nextChannel(table.data(), index, type, current, desired, allowed)) {
+    for(int32_t next = Scan::nextChannel(table.data(), index, type, current, desired, allowed); next >= 0; next = Scan::nextChannel(table.data(), index, type, current, desired, allowed)) {
       channels.push_back(next);
     }
     return channels;
@@ -220,17 +220,17 @@ bool test_next_channel() {
   IT("walks the channels the scan type and the regulatory domain allow");
   const std::vector<uint8_t> table = channelTable();
   IS_EQUAL(walk(table, 0, -1, -1, nullptr).size(), 14U);
-  const std::vector<int> skipCurrent = walk(table, Scan::typeSkipCurrent, 5, -1, nullptr);
+  const std::vector<int32_t> skipCurrent = walk(table, Scan::typeSkipCurrent, 5, -1, nullptr);
   IS_EQUAL(skipCurrent.size(), 13U);
   IS_EQUAL(skipCurrent[5], 6);
-  const std::vector<int> desired = walk(table, Scan::typeDesiredOnly, -1, 7, nullptr);
+  const std::vector<int32_t> desired = walk(table, Scan::typeDesiredOnly, -1, 7, nullptr);
   IS_EQUAL(desired.size(), 1U);
   IS_EQUAL(desired[0], 7);
   IS_EQUAL(walk(table, Scan::typeDesiredOnly, -1, -1, nullptr).size(), 0U);
-  const std::vector<int> active = walk(table, Scan::typeActiveOnly, -1, -1, nullptr);
+  const std::vector<int32_t> active = walk(table, Scan::typeActiveOnly, -1, -1, nullptr);
   IS_EQUAL(active.size(), 13U);
   IS_EQUAL(active[2], 3);
-  const std::vector<int> allowed = walk(table, 0, -1, -1, [](uint8_t ieee) -> bool { return ieee <= 11U; });
+  const std::vector<int32_t> allowed = walk(table, 0, -1, -1, [](uint8_t ieee) -> bool { return ieee <= 11U; });
   IS_EQUAL(allowed.size(), 11U);
   std::vector<uint8_t> cleared = table;
   cleared[4U * Scan::channelEntrySize] = static_cast<uint8_t>(Scan::channelValid);

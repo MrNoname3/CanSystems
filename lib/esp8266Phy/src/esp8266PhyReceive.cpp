@@ -33,8 +33,8 @@ namespace {
 
   constexpr size_t dcEntries = 30U;
   constexpr size_t gainWords = 64U;
-  constexpr int noiseLowest = -392;               // in 0.25 dBm
-  constexpr int noiseHighest = -340;
+  constexpr int32_t noiseLowest = -392;           // in 0.25 dBm
+  constexpr int32_t noiseHighest = -340;
   constexpr uint8_t noiseTries = 10U;
 
   // The DC offsets of one gain: 9 bits of I and Q for each of the two amplifiers.
@@ -93,8 +93,8 @@ namespace {
       rom(Rom::enableReceiveClock, 1U);
 
       int8_t attenuation = attenuations[i];
-      for(int n = 0; n < 2; n++) {
-        rom(Rom::startTone, 1U, toneFrequency, static_cast<int>(attenuation), 0U, 0U, 0U, 0U, 0U, 0U);
+      for(int32_t n = 0; n < 2; n++) {
+        rom(Rom::startTone, 1U, toneFrequency, static_cast<int32_t>(attenuation), 0U, 0U, 0U, 0U, 0U, 0U);
         rom(Rom::enableIqEstimate, 1U, 0x400U);
         const int32_t power = static_cast<int32_t>(reg(0x600005e4U));
         rom(Rom::disableIqEstimate);
@@ -105,15 +105,15 @@ namespace {
 
       // Two results in a row that agree, or the mean of four.
       int8_t mismatch[2] = {};
-      int last[2] = {};
-      int sum[2] = {};
-      int found[2] = {};
+      int32_t last[2] = {};
+      int32_t sum[2] = {};
+      int32_t found[2] = {};
       bool agree = false;
       for(uint32_t n = 0U; n < 4U && !agree; n++) {
         ram_rfcal_rxiq(13U, toneFrequency, attenuation, &mismatch[0], 0U, 0U);
         agree = n != 0U && abs(last[0] - mismatch[0]) < 2 && abs(last[1] - mismatch[1]) < 2;
         for(uint32_t k = 0U; k < 2U; k++) {
-          const int value = signedByte(mismatch[k]);
+          const int32_t value = signedByte(mismatch[k]);
           found[k] = halfUp(value + last[k]);
           last[k] = value;
           sum[k] += value;
@@ -133,24 +133,24 @@ namespace {
   uint32_t gainAt(const uint32_t* gains, uint32_t index) { return gains[index >> 1U] >> ((index & 1U) * 16U); }
 
   // As in the SDK, the step after the last one is the first receiveLevel, which follows in the settings.
-  int nextStep(const int8_t (&steps)[15], size_t step) { return (step + 1U < std::size(steps)) ? steps[step + 1U] : chip6_phy_init_ctrl.receiveLevel[0]; }
+  int32_t nextStep(const int8_t (&steps)[15], size_t step) { return (step + 1U < std::size(steps)) ? steps[step + 1U] : chip6_phy_init_ctrl.receiveLevel[0]; }
 
   // The hardware's gain table, two 15-bit entries a word: an RF gain out of `rfGains`, moved on by
   // `steps`, the baseband amplifier's stages and its fine gain.
   void makeGainTable(uint32_t* gains, const int8_t (&steps)[15]) {
     static constexpr uint16_t rfGains[16] = { 0x0000U, 0x0400U, 0x2000U, 0x2400U, 0x2800U, 0x2c00U, 0x3000U, 0x3400U, 0x4000U, 0x6000U, 0x6400U, 0x6800U, 0x7000U, 0x7400U, 0x7800U, 0x7c00U };
-    constexpr int entries = 127;
-    int base = 0;
+    constexpr int32_t entries = 127;
+    int32_t base = 0;
     size_t step = 0U;
-    for(int i = 0; i < entries; i++) {
-      int rest = signedByte(i - base);
+    for(int32_t i = 0; i < entries; i++) {
+      int32_t rest = signedByte(i - base);
       while(step < std::size(steps) && steps[step] <= rest && (steps[step] != 0 || rest >= nextStep(steps, step))) {
         base += static_cast<uint8_t>(steps[step]);
         step = static_cast<uint8_t>(step + 1U);
         rest = signedByte(i - base);
       }
       const uint32_t stages = (rest < 24) ? ((1U << (static_cast<uint32_t>(rest / 6) & 31U)) - 1U) : 15U;
-      const int fine = std::min((rest < 24) ? (rest % 6) : (rest - 24), 5);
+      const int32_t fine = std::min((rest < 24) ? (rest % 6) : (rest - 24), 5);
       const uint32_t gain = (static_cast<uint32_t>(fine) & 0xffffU) + (stages & 0xffffU) * 8U + rfGains[step];
       uint32_t& word = gains[static_cast<size_t>(i) >> 1U];
       word = ((static_cast<uint32_t>(i) & 1U) == 0U) ? gain : (word + (gain << 16U));
@@ -217,13 +217,13 @@ namespace {
   }
 
   // Moves the mean three quarters of the way down, 3 dB at the most, but only a quarter up.
-  int16_t noiseMean(int mean, int noise) {
+  int16_t noiseMean(int32_t mean, int32_t noise) {
     if(mean < noise) { return static_cast<int16_t>((noise + mean * 3 - 2) / 4); }
     if(noise < mean - 16) { return static_cast<int16_t>(mean - 12); }
     return static_cast<int16_t>((noise < mean) ? ((mean + noise * 3 - 2) / 4) : mean);
   }
 
-  int limitedNoise(int noise) { return limited(noise, noiseLowest, noiseHighest); }
+  int32_t limitedNoise(int32_t noise) { return limited(noise, noiseLowest, noiseHighest); }
 
   // One measurement; false when it does not end within `timeout` microseconds of `start`.
   bool measureNoise(uint32_t delay, uint32_t start, uint32_t timeout) {
@@ -240,22 +240,22 @@ namespace {
 
   // The nearest multiple of frequency / divider MHz within 10 MHz of the channel, as its distance
   // in 0.1 MHz; 0 when there is none.
-  int spurDistance(int channel, uint32_t frequency, uint32_t divider) {
+  int32_t spurDistance(int32_t channel, uint32_t frequency, uint32_t divider) {
     if(divider == 0U || frequency == 0U) { return 0; }
-    const int scaled = static_cast<int>(divider * (static_cast<uint32_t>(channel) & 0xffffU));
-    const int range = static_cast<int>(divider * 10U);
-    const int modulus = static_cast<int>(frequency);
-    const int rest = scaled % modulus;
-    int multiple = scaled / modulus;
+    const int32_t scaled = static_cast<int32_t>(divider * (static_cast<uint32_t>(channel) & 0xffffU));
+    const int32_t range = static_cast<int32_t>(divider * 10U);
+    const int32_t modulus = static_cast<int32_t>(frequency);
+    const int32_t rest = scaled % modulus;
+    int32_t multiple = scaled / modulus;
     if(rest >= range) {
       if(modulus - rest >= range) { return 0; }
       multiple++;
     }
     const float period = static_cast<float>(modulus) / static_cast<float>(divider);
-    return channel * -10 + static_cast<int>(static_cast<float>(multiple) * period * 10.0F);
+    return channel * -10 + static_cast<int32_t>(static_cast<float>(multiple) * period * 10.0F);
   }
 
-  bool onChannel(uint32_t channels, int channel) { return ((channels >> (static_cast<uint32_t>(channel - 1) & 31U)) & 1U) != 0U; }
+  bool onChannel(uint32_t channels, int32_t channel) { return ((channels >> (static_cast<uint32_t>(channel - 1) & 31U)) & 1U) != 0U; }
 
   uint32_t carriersFor(bool lower, bool upper) {
     if(lower) { return 1U; }
@@ -263,7 +263,7 @@ namespace {
   }
 
   // A mask of 128 carriers over four registers; two bits each, so the pattern goes up by twice the position.
-  void setCarrierMask(int position, uint32_t pattern, uint32_t upper, uint32_t lower, uint32_t below, uint32_t lowest) {
+  void setCarrierMask(int32_t position, uint32_t pattern, uint32_t upper, uint32_t lower, uint32_t below, uint32_t lowest) {
     const uint32_t shift = static_cast<uint32_t>(position * 2);
     reg(upper) = (position < 16) ? 0U : (pattern << ((shift - 32U) & 31U));
     if(position > 0 && position < 16) {
@@ -276,7 +276,7 @@ namespace {
   }
 
   // The value set for channels 1, 6 and 11, at `channel`.
-  int levelAt(int channel, const int8_t (&levels)[3]) {
+  int32_t levelAt(int32_t channel, const int8_t (&levels)[3]) {
     if(channel < 7) { return levels[0] + ((channel - 1) * (levels[1] - levels[0])) / 5; }
     return levels[1] + ((levels[2] - levels[1]) * (channel - ((channel < 14) ? 6 : 2))) / 5;
   }
@@ -285,7 +285,7 @@ namespace {
 
 extern "C" {
 // Which filter 802.11b is received and sent through: 1 is channel 14's, 2 the others'.
-void dig_11b_filt_sel(int filter) {
+void dig_11b_filt_sel(int32_t filter) {
   constexpr uint32_t filters = 0x60009c04U;
   clearBits(filters, 0x3010U);
   if(filter == 1) {
@@ -317,11 +317,11 @@ void phy_after_init_enrx() {
   ets_delay_us(5U);
 }
 
-int ram_get_noisefloor() { return static_cast<int16_t>((((reg(noiseLevel) >> 20U) + 1U) >> 1U) - 0x800U); }
+int32_t ram_get_noisefloor() { return static_cast<int16_t>((((reg(noiseLevel) >> 20U) + 1U) >> 1U) - 0x800U); }
 
-int get_noisefloor_sat() { return limitedNoise(rom<int>(Rom::getNoiseFloor)); }
+int32_t get_noisefloor_sat() { return limitedNoise(rom<int32_t>(Rom::getNoiseFloor)); }
 
-void ram_set_noise_floor(int noise) {
+void ram_set_noise_floor(int32_t noise) {
   const uint32_t level = static_cast<uint32_t>((noise + 1) / 2) + 0x200U;
   clearBits(noiseControl, noiseRunning);
   setField(noiseLevel, 0x1ffU, level & 0x1ffU);
@@ -334,15 +334,15 @@ void ram_start_noisefloor(uint32_t samples) {
   setBits(noiseControl, 0x28000U | noiseRunning);
 }
 
-int read_hw_noisefloor() { return static_cast<int16_t>(((reg(0x60009824U) & 0xfffU) - 0xfffU) >> 1U); }
+int32_t read_hw_noisefloor() { return static_cast<int16_t>(((reg(0x60009824U) & 0xfffU) - 0xfffU) >> 1U); }
 
 // Follows the noise floor: takes the last measurement into the mean and starts the next one.
-void noise_check_loop(uint32_t samples, int apply) {
+void noise_check_loop(uint32_t samples, int32_t apply) {
   setField(noiseLevel, 0xe00U, 0x200U);
   if(((reg(noiseControl) >> 15U) & 5U) == 5U) {
-    int noise = -336;                             // what a measurement that does not end counts as
+    int32_t noise = -336;                         // what a measurement that does not end counts as
     if((reg(noiseControl) & noiseRunning) == 0U) {
-      if(noiseWaits < noiseTries) { noise = rom<int>(Rom::getNoiseFloor); }
+      if(noiseWaits < noiseTries) { noise = rom<int32_t>(Rom::getNoiseFloor); }
     } else if(noiseWaits < noiseTries) {
       noiseWaits++;
       saveCalibrationChanges();
@@ -354,7 +354,7 @@ void noise_check_loop(uint32_t samples, int apply) {
       state.noiseAverage = noiseMean(state.noiseAverage, noise);
       if(state.noiseFloor + 8 < state.noiseAverage || state.noiseAverage < state.noiseFloor - 8) {
         state.noiseFloor = state.noiseAverage;
-        if(apply != 0) { rom(Rom::setNoiseFloor, static_cast<int>(state.noiseFloor)); }
+        if(apply != 0) { rom(Rom::setNoiseFloor, static_cast<int32_t>(state.noiseFloor)); }
       }
     }
     rom(Rom::startNoiseFloor, samples);
@@ -366,12 +366,12 @@ void noise_check_loop(uint32_t samples, int apply) {
 }
 
 // Compensates the receiver's sensitivity for the channel at the level chip_v6_rxmax_ext takes.
-void chip_v6_set_chan_rx_cmp(int channel, int level) {
+void chip_v6_set_chan_rx_cmp(int32_t channel, int32_t level) {
   static constexpr int8_t none[3] = {};
   static constexpr int8_t lower[3] = { -6, -6, -6 };
   const PhySettings& settings = chip6_phy_init_ctrl;
-  const int base = levelAt(channel, settings.receiveLevel);
-  int extra = 0;
+  const int32_t base = levelAt(channel, settings.receiveLevel);
+  int32_t extra = 0;
   if(level == 1) {
     extra = levelAt(channel, lower);
   } else if(level == 2) {
@@ -385,7 +385,7 @@ void chip_v6_set_chan_rx_cmp(int channel, int level) {
   pulse(radioReset);
 }
 
-void chip_v6_rxmax_ext_dig(int level) {
+void chip_v6_rxmax_ext_dig(int32_t level) {
   if(level == 0) {
     setBits(iqControl, iqBypass);
   } else {
@@ -394,34 +394,34 @@ void chip_v6_rxmax_ext_dig(int level) {
   chip_v6_set_chan_rx_cmp(chip6_sleep_params.channel, static_cast<int8_t>(level));
 }
 
-void chip_v6_rxmax_ext(int level) {
+void chip_v6_rxmax_ext(int32_t level) {
   chip_v6_rxmax_ext_ana(level);
   chip_v6_rxmax_ext_dig(level);
 }
 
 // Points the notch filter at the strongest spur in the channel, whose frequency is in MHz: a harmonic
 // of a clock the settings name, a fixed frequency, or a harmonic of the crystal.
-int phy_dig_spur_set(int channel, int frequency) {
+int32_t phy_dig_spur_set(int32_t channel, int32_t frequency) {
   const PhySettings& settings = chip6_phy_init_ctrl;
-  int crystal = 40;
+  int32_t crystal = 40;
   if(settings.crystal == 1U) {
     crystal = 26;
   } else if(settings.crystal == 2U) {
     crystal = 24;
   }
-  int crystalSpur = 0;
-  const int rest = frequency % crystal;
+  int32_t crystalSpur = 0;
+  const int32_t rest = frequency % crystal;
   if(rest < 10) {
     crystalSpur = (frequency / crystal * crystal - frequency) * 10;
   } else if(crystal - rest < 10) {
     crystalSpur = ((frequency / crystal + 1) * crystal - frequency) * 10;
   }
 
-  const int first = spurDistance(frequency, static_cast<uint32_t>(settings.spurFrequencyHigh) << 8U | settings.spurFrequency, settings.spurDivider);
-  const int second = spurDistance(frequency, static_cast<uint32_t>(settings.spurFrequency2High) << 8U | settings.spurFrequency2, settings.spurDivider2);
-  const int third = frequency * -10 + settings.spurFrequency3 + 24000;
-  const int fourth = frequency * -10 + settings.spurFrequency4 + 24000;
-  int spur = crystalSpur;
+  const int32_t first = spurDistance(frequency, static_cast<uint32_t>(settings.spurFrequencyHigh) << 8U | settings.spurFrequency, settings.spurDivider);
+  const int32_t second = spurDistance(frequency, static_cast<uint32_t>(settings.spurFrequency2High) << 8U | settings.spurFrequency2, settings.spurDivider2);
+  const int32_t third = frequency * -10 + settings.spurFrequency3 + 24000;
+  const int32_t fourth = frequency * -10 + settings.spurFrequency4 + 24000;
+  int32_t spur = crystalSpur;
   if(onChannel(settings.spurChannels, channel) && first != 0) {
     spur = first;
   } else if(onChannel(settings.spurChannels2, channel) && second != 0) {
@@ -433,17 +433,17 @@ int phy_dig_spur_set(int channel, int frequency) {
   }
 
   const double position = static_cast<double>(spur);
-  const uint32_t coarse = static_cast<uint32_t>(static_cast<int>(position * 51.2 / 10.0));
-  const uint32_t fine = static_cast<uint32_t>(static_cast<int>(position * 52428.8 / 10.0));
+  const uint32_t coarse = static_cast<uint32_t>(static_cast<int32_t>(position * 51.2 / 10.0));
+  const uint32_t fine = static_cast<uint32_t>(static_cast<int32_t>(position * 52428.8 / 10.0));
   setField(0x600098a0U, 0x3fffffffU, ((coarse & 0x3ffU) << 20U) | (fine & 0xfffffU));
   return spur;
 }
 
 // Leaves the one or two carriers `spur`, in 0.1 MHz, falls on out of the channel's estimate.
-void phy_dig_spur_prot(int spur) {
-  const int scaled = static_cast<int>(static_cast<uint32_t>(spur) << 5U);
-  const int part = scaled / 10 % 10;
-  int position = 0;
+void phy_dig_spur_prot(int32_t spur) {
+  const int32_t scaled = static_cast<int32_t>(static_cast<uint32_t>(spur) << 5U);
+  const int32_t part = scaled / 10 % 10;
+  int32_t position = 0;
   uint32_t carriers = 0U;                         // bit 0 the lower one, bit 1 the upper one
   if(spur > 0) {
     position = signedByte(scaled / 100);
@@ -538,7 +538,7 @@ namespace Esp8266Phy {
     static constexpr uint8_t channels[] = { 1U, 6U, 11U, 14U };
     PhyCalibration& state = chip6_sleep_params;
     if((state.flags & PhyCalibration::noiseDone) != 0U) {
-      rom(Rom::setNoiseFloor, static_cast<int>(state.noiseFloor));
+      rom(Rom::setNoiseFloor, static_cast<int32_t>(state.noiseFloor));
       resetReceiver(0xc8U);
       return;
     }
@@ -550,7 +550,7 @@ namespace Esp8266Phy {
     const uint32_t saved3 = reg(0x60009d40U);
     clearBits(0x60009a2cU, 1U);
     clearBits(0x60009d20U, 1U << 30U);
-    int lowest = noiseHighest;
+    int32_t lowest = noiseHighest;
     for(const uint8_t channel : channels) {
       const uint32_t start = reg(macClock);
       chip_v6_set_chan(channel);

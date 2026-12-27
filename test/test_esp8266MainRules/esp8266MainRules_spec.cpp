@@ -14,20 +14,20 @@ namespace {
 
   char buffer[64];
 
-  int print(size_t size, const char* fmt, ...) {
+  int32_t print(size_t size, const char* fmt, ...) {
     memset(buffer, '#', sizeof(buffer));
     va_list args;
     va_start(args, fmt);
-    const int length = Format::print(buffer + 1, size, fmt, args);
+    const int32_t length = Format::print(buffer + 1, size, fmt, args);
     va_end(args);
     return length;
   }
 
   // The length alone, asked for without a buffer.
-  int measure(const char* fmt, ...) {
+  int32_t measure(const char* fmt, ...) {
     va_list args;
     va_start(args, fmt);
-    const int length = Format::print(nullptr, 0U, fmt, args);
+    const int32_t length = Format::print(nullptr, 0U, fmt, args);
     va_end(args);
     return length;
   }
@@ -41,7 +41,7 @@ namespace {
     return true;
   }
 
-  bool prints(const char* wanted, int length) { return strcmp(buffer + 1, wanted) == 0 && length == static_cast<int>(strlen(wanted)); }
+  bool prints(const char* wanted, int32_t length) { return strcmp(buffer + 1, wanted) == 0 && length == static_cast<int32_t>(strlen(wanted)); }
 
 }  // namespace
 

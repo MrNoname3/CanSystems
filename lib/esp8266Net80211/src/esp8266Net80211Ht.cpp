@@ -52,9 +52,9 @@ namespace {
   constexpr uint32_t capShortGi40 = 0x40U;
   constexpr uint32_t capLdpc = 1U;
   constexpr uint32_t pairwiseTkip = 1U;
-  constexpr int categoryBlockAck = 3;
-  constexpr int actionAddbaRequest = 0;
-  constexpr int actionAddbaResponse = 1;
+  constexpr int32_t categoryBlockAck = 3;
+  constexpr int32_t actionAddbaRequest = 0;
+  constexpr int32_t actionAddbaResponse = 1;
   constexpr uint8_t subtypeAction = 0xd0;
   constexpr uint32_t headerLength = 24U;
   volatile uint32_t* const macClock = reinterpret_cast<volatile uint32_t*>(0x3ff20c00U);
@@ -217,7 +217,7 @@ namespace {
 
   // Accepts a block ack agreement for the TID asked, with an immediate policy and no A-MSDU,
   // when the node has QoS and the radio A-MPDU receive; declines it otherwise.
-  int recvAddbaRequest(uint8_t* vif, const uint8_t* /*wh*/, const uint8_t* frm, const uint8_t* /*efrm*/) {
+  int32_t recvAddbaRequest(uint8_t* vif, const uint8_t* /*wh*/, const uint8_t* frm, const uint8_t* /*efrm*/) {
     if(vif == nullptr || field<uint8_t*>(vif, 0x90) == nullptr) { return 1; }
     const uint32_t parameters = frm[3] | (static_cast<uint32_t>(frm[4]) << 8);
     Addba answer = {};
@@ -229,11 +229,11 @@ namespace {
     return 0;
   }
 
-  int sendAddba(uint8_t* vif, int category, int action, const void* argument) {
+  int32_t sendAddba(uint8_t* vif, int32_t category, int32_t action, const void* argument) {
     if(vif == nullptr || field<uint8_t*>(vif, 0x90) == nullptr) { return 1; }
     const Addba* const addba = static_cast<const Addba*>(argument);
     uint8_t* frm = nullptr;
-    void* const m = ieee80211_getmgtframe(&frm, static_cast<int>(headerLength), 9);
+    void* const m = ieee80211_getmgtframe(&frm, static_cast<int32_t>(headerLength), 9);
     if(m == nullptr) {
       (void)sdkPrintf(noBuffer);
       return 1;
@@ -366,7 +366,7 @@ void ieee80211_ht_updateparams(uint8_t* vif, const uint8_t* htcap, const uint8_t
 
 // The MCS set in use: those of the peer's capabilities that the stream counts and enabled
 // features allow, at most 127.
-int ieee80211_setup_htrates(uint8_t* vif, const uint8_t* htcap, int /*flags*/) {
+int32_t ieee80211_setup_htrates(uint8_t* vif, const uint8_t* htcap, int32_t /*flags*/) {
   const uint32_t streams = g_ic[0x1d9];
   const int32_t highestEqual = static_cast<int32_t>(8U * streams) - 1;
   int32_t highestUnequal = 0;

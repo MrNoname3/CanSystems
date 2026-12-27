@@ -39,7 +39,7 @@ namespace {
   }
 
   // Tunes the PLL to the channel, `offset` / 1024 MHz beside it, and gives the frequency in MHz.
-  uint32_t tunePll(uint32_t channel, int offset, bool wait) {
+  uint32_t tunePll(uint32_t channel, int32_t offset, bool wait) {
     const PhySettings& settings = chip6_phy_init_ctrl;
     setBits(pbusControl, 0xf00000U);
     rom(Rom::resetPll);
@@ -55,20 +55,20 @@ namespace {
   }
 
   // The capacitor code moves by half its 16 steps when the receiver has to bear a stronger signal.
-  uint32_t receiveCapacitor(int value, bool strong) { return ((static_cast<uint32_t>(limited(value, 0, 15)) + (strong ? 8U : 0U)) & 0xfU) | 0x40U; }
+  uint32_t receiveCapacitor(int32_t value, bool strong) { return ((static_cast<uint32_t>(limited(value, 0, 15)) + (strong ? 8U : 0U)) & 0xfU) | 0x40U; }
 
   uint32_t moved(uint32_t value, uint32_t from, uint32_t to) { return ((value >> from) & 1U) << to; }
 
   // Collects a bit for each kind of result that is out of its range.
   struct Check {
     uint32_t flags = 0U;
-    void within(int value, int low, int high, uint32_t bit) {
+    void within(int32_t value, int32_t low, int32_t high, uint32_t bit) {
       if(value < low || value > high) { flags |= 1U << bit; }
     }
     // An IQ mismatch: 5 bits of gain and 6 of phase, both signed.
     void iq(uint32_t gain, uint32_t phase, uint32_t bit) {
-      within((gain > 15U) ? static_cast<int>(gain) - 32 : static_cast<int>(gain), -13, 13, bit);
-      within((phase > 31U) ? static_cast<int>(phase) - 64 : static_cast<int>(phase), -27, 27, bit);
+      within((gain > 15U) ? static_cast<int32_t>(gain) - 32 : static_cast<int32_t>(gain), -13, 13, bit);
+      within((phase > 31U) ? static_cast<int32_t>(phase) - 64 : static_cast<int32_t>(phase), -27, 27, bit);
     }
   };
 
@@ -80,7 +80,7 @@ namespace Esp8266Phy {
   void setChannel(uint32_t channel, bool wait) {
     const PhySettings& settings = chip6_phy_init_ctrl;
     const bool correct = (settings.frequencyCorrection & 1U) != 0U;
-    int offset = correct ? limited(phy_freq_offset, -300, 300) : 0;
+    int32_t offset = correct ? limited(phy_freq_offset, -300, 300) : 0;
     if((settings.frequencyCorrection & 2U) != 0U) { offset = std::min(offset, 0); }
     chip6_sleep_params.channel = static_cast<uint8_t>(channel);
     writeAnalog(pll, 1U, 1U, (lastCapacitor == 0U) ? 0x60U : lastCapacitor);
@@ -96,7 +96,7 @@ namespace Esp8266Phy {
       ets_delay_us(5U);
     }
     reg(0x60009b14U) = (reg(0x60009b14U) & 0x1fffU) | (carrierRatio(channel) << 17U) | 0x6000U;
-    phy_dig_spur_prot(phy_dig_spur_set(static_cast<int>(channel), static_cast<int>(frequency)));
+    phy_dig_spur_prot(phy_dig_spur_set(static_cast<int32_t>(channel), static_cast<int32_t>(frequency)));
   }
 
 }  // namespace Esp8266Phy
@@ -136,8 +136,8 @@ void ram_pbus_xpd_tx_on(uint32_t gain) {
 }
 
 // Tunes the receiver's input from the PLL's capacitor, which follows the frequency and the chip.
-void chip_v6_rxmax_ext_ana(int level) {
-  const int capacitor = static_cast<int>(readAnalogField(pll, 1U, 5U, 7U, 0U));
+void chip_v6_rxmax_ext_ana(int32_t level) {
+  const int32_t capacitor = static_cast<int32_t>(readAnalogField(pll, 1U, 5U, 7U, 0U));
   writeAnalog(0x64U, 0U, 4U, receiveCapacitor((capacitor * 24 - 340) / 227, level > 2));
   writeAnalog(0x64U, 0U, 7U, receiveCapacitor((capacitor * 23 + 29) / 207, level > 1));
   writeAnalog(0x61U, 1U, 5U, (level == 0) ? 0xe0U : 0xefU);
@@ -177,7 +177,7 @@ void ram_restart_cal() {
   writeAnalogField(pll, 1U, 0U, 6U, 6U, 0U);
 }
 
-void chip_v6_set_chan(int channel) {
+void chip_v6_set_chan(int32_t channel) {
   const bool started = (chip6_sleep_params.flags & PhyCalibration::started) != 0U;
   uint32_t receiving = 0U;
   if(started) {
@@ -202,9 +202,9 @@ void chip_v6_set_chan(int channel) {
 
 // Sets the channel again when the access point's frequency has moved; the init data can fix the
 // offset or add its own.
-void chip_v6_set_chan_offset(uint8_t channel, int offset) {
+void chip_v6_set_chan_offset(uint8_t channel, int32_t offset) {
   const PhySettings& settings = chip6_phy_init_ctrl;
-  const int own = settings.frequencyOffset * 8;
+  const int32_t own = settings.frequencyOffset * 8;
   if((settings.frequencyCorrection & 4U) != 0U) {
     phy_freq_offset = static_cast<int16_t>(own);
     return;
@@ -223,11 +223,11 @@ void chip_v6_set_chan_wakeup_exit(uint32_t channel) {
   tx_atten_set_interp(channel & 0xffU, &attenuation[0]);
   waitForPll();
   chip_v6_rxmax_ext(rxmax_ext_level);
-  rom(Rom::setNoiseFloor, static_cast<int>(state.noiseFloor));
+  rom(Rom::setNoiseFloor, static_cast<int32_t>(state.noiseFloor));
   clearBits(rfClock, rfClockHeld);
 }
 
-void chip_v6_rf_init(int /*channel*/, uint32_t /*argument*/) {
+void chip_v6_rf_init(int32_t /*channel*/, uint32_t /*argument*/) {
   const PhyCalibration& state = chip6_sleep_params;
   setBits(0x3ff00018U, 0xffff0000U);
   clearBits(0x600005e8U, 0x08000000U);
@@ -266,7 +266,7 @@ void chip_v6_rf_init(int /*channel*/, uint32_t /*argument*/) {
 }
 
 // Low power mode: every rate at the one `gain`, the attenuation moved from the last call's to this one's.
-void low_power_set(uint32_t on, uint32_t gain, int attenuation) {
+void low_power_set(uint32_t on, uint32_t gain, int32_t attenuation) {
   if(on == 0U) { return; }
   int8_t& change = chip6_sleep_params.attenuationChange;
   for(uint32_t i = 0U; i < attenuationEntries; i++) {
@@ -278,7 +278,7 @@ void low_power_set(uint32_t on, uint32_t gain, int attenuation) {
 
 // What the calibration measured out of its usual range, a bit for each kind, and above bit 15 how far
 // the power has been moved since, in eighths.
-uint32_t phy_get_check_flag(int /*unused*/) {
+uint32_t phy_get_check_flag(int32_t /*unused*/) {
   const PhyCalibration& state = chip6_sleep_params;
   Check check;
   for(const int16_t backoff : state.powerBackoff) { check.within(backoff, 0, 12, 0U); }

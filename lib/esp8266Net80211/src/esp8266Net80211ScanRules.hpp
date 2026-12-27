@@ -47,7 +47,7 @@ namespace Esp8266Net80211::ScanRules {
 
   /// @brief The next slot to send a probe request for, from nextProbe on, which then points past it.
   /// @return The slot, or -1 when no slot from nextProbe on is on.
-  int takeProbe(Filter& filter);
+  int32_t takeProbe(Filter& filter);
 
   /// @brief Whether a beacon of this SSID element and BSSID goes into the scan list: slot 1's SSID
   /// and the BSSID filter, where they are on, must match.
@@ -123,6 +123,6 @@ namespace Esp8266Net80211::ScanRules {
   /// allowed (when allowed is not nullptr), and as the type's bits ask. current and desired are
   /// channel indexes, -1 for none.
   /// @return The channel's index, or -1 when none is left.
-  int nextChannel(const uint8_t* table, uint8_t& index, uint32_t type, int current, int desired, ChannelAllowed allowed);
+  int32_t nextChannel(const uint8_t* table, uint8_t& index, uint32_t type, int32_t current, int32_t desired, ChannelAllowed allowed);
 
 } // namespace Esp8266Net80211::ScanRules

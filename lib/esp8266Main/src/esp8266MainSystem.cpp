@@ -692,11 +692,11 @@ uint8_t IRAM_ATTR system_get_os_print() { return osPrint; }
 
 // A format string in flash is copied to RAM first, since ets_vprintf reads it a byte at a time;
 // with too little heap for it, a 64-byte prefix on the stack is printed instead.
-int IRAM_ATTR os_printf_plus(const char* format, ...) {
+int32_t IRAM_ATTR os_printf_plus(const char* format, ...) {
   if(system_get_os_print() != 1U) { return 0; }
   va_list arguments;
   va_start(arguments, format);
-  int printed = 0;
+  int32_t printed = 0;
   if((reinterpret_cast<uint32_t>(format) & flashCodeBase) != flashCodeBase) {
     printed = ets_vprintf(ets_write_char, format, arguments);
   } else {

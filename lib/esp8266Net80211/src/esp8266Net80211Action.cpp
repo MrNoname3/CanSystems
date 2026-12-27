@@ -35,11 +35,11 @@ namespace {
     uint32_t trailer;
   };
 
-  constexpr int categoryBlockAck = 3;
-  constexpr int categoryHt = 7;
-  constexpr int categoryVendor = 127;
+  constexpr int32_t categoryBlockAck = 3;
+  constexpr int32_t categoryHt = 7;
+  constexpr int32_t categoryVendor = 127;
   constexpr uint8_t subtypeAction = 0xd0;
-  constexpr int nonQosTid = 0x10;
+  constexpr int32_t nonQosTid = 0x10;
   constexpr uint32_t headerLength = 24U;
   constexpr uint32_t vendorHeader = 8U;           // category, OUI and the 4-byte nonce
   constexpr uint32_t extIv = 0x20U;
@@ -52,8 +52,8 @@ namespace {
   alignas(4) const char typeMismatch[] PROGMEM = "VENDOR ACTION: type dismatch %d";
   alignas(4) const char attachError[] PROGMEM = "ieee80211_action_vendor_spec_attach register recv call back error\n";
 
-  int sendInvalid(uint8_t* /*vif*/, int /*category*/, int /*action*/, const void* /*argument*/) { return -1; }
-  int recvInvalid(uint8_t* /*vif*/, const uint8_t* /*wh*/, const uint8_t* /*frm*/, const uint8_t* /*efrm*/) { return -1; }
+  int32_t sendInvalid(uint8_t* /*vif*/, int32_t /*category*/, int32_t /*action*/, const void* /*argument*/) { return -1; }
+  int32_t recvInvalid(uint8_t* /*vif*/, const uint8_t* /*wh*/, const uint8_t* /*frm*/, const uint8_t* /*efrm*/) { return -1; }
 
   SendAction sendBlockAck[2] = { sendInvalid, sendInvalid };
   SendAction sendHt[1] = { sendInvalid };
@@ -68,14 +68,14 @@ namespace {
   VendorReceive vendorReceive[2];
 
   // The handler slot of a category and action; none for one that has no slot.
-  SendAction* sendSlot(int category, uint32_t action) {
+  SendAction* sendSlot(int32_t category, uint32_t action) {
     if(category == categoryBlockAck) { return (action < 2U) ? &sendBlockAck[action] : nullptr; }
     if(category == categoryHt) { return (action == 0U) ? &sendHt[0] : nullptr; }
     if(category == categoryVendor) { return (action == 0U) ? &sendVendor[0] : nullptr; }
     return nullptr;
   }
 
-  RecvAction* recvSlot(int category, uint32_t action) {
+  RecvAction* recvSlot(int32_t category, uint32_t action) {
     if(category == categoryBlockAck) { return (action == 0U) ? &recvBlockAck[0] : nullptr; }
     if(category == categoryHt) { return (action == 0U) ? &recvHt[0] : nullptr; }
     if(category == categoryVendor) { return (action == 0U) ? &recvVendor[0] : nullptr; }
@@ -96,44 +96,44 @@ uint8_t wifi_get_opmode();
 uint8_t* get_iav_key(const uint8_t* address, uint32_t index);
 uint8_t* ieee80211_add_action_vendor_spec_esp(uint8_t* frm);
 void* ieee80211_alloc_action_vendor_spec(uint8_t* vif, const uint8_t* da, const uint8_t* data, uint32_t length, uint8_t* key);
-int ieee80211_recv_action_vendor_spec(uint8_t* vif, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm);
+int32_t ieee80211_recv_action_vendor_spec(uint8_t* vif, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm);
 
 // --- ieee80211_action.o ----------------------------------------------------------------------
 
-int ieee80211_send_action_register(int category, uint32_t action, SendAction handler) {
+int32_t ieee80211_send_action_register(int32_t category, uint32_t action, SendAction handler) {
   SendAction* const slot = sendSlot(category, action);
   if(slot == nullptr) { return -1; }
   *slot = handler;
   return 0;
 }
 
-int ieee80211_send_action_unregister(int category, uint32_t action) {
+int32_t ieee80211_send_action_unregister(int32_t category, uint32_t action) {
   return ieee80211_send_action_register(category, action, sendInvalid);
 }
 
 // Hands the frame to the category's handler; one 0 when there is no node to send it to.
-int ieee80211_send_action(uint8_t* vif, int category, uint32_t action, const void* argument) {
+int32_t ieee80211_send_action(uint8_t* vif, int32_t category, uint32_t action, const void* argument) {
   SendAction* const slot = sendSlot(category, action);
   const SendAction handler = (slot == nullptr) ? sendInvalid : *slot;
   if(vif == nullptr) { return 1; }
-  return handler(vif, category, static_cast<int>(action), argument);
+  return handler(vif, category, static_cast<int32_t>(action), argument);
 }
 
-int ieee80211_recv_action_register(int category, uint32_t action, RecvAction handler) {
+int32_t ieee80211_recv_action_register(int32_t category, uint32_t action, RecvAction handler) {
   RecvAction* const slot = recvSlot(category, action);
   if(slot == nullptr) { return -1; }
   *slot = handler;
   return 0;
 }
 
-int ieee80211_recv_action_unregister(int category, uint32_t action) {
+int32_t ieee80211_recv_action_unregister(int32_t category, uint32_t action) {
   return ieee80211_recv_action_register(category, action, recvInvalid);
 }
 
 // The category is the body's first byte, behind the cipher header when the frame is protected; a
 // vendor frame goes to its handler whatever its action byte. The handlers read their fixed fields
 // unchecked, so a frame too short for them stops here.
-int ieee80211_recv_action(uint8_t* vif, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm) {
+int32_t ieee80211_recv_action(uint8_t* vif, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm) {
   if(efrm < frm || Esp8266Net80211::InputRules::dropAction(wh, static_cast<uint32_t>(efrm - frm), nullptr)) { return -1; }
   const uint8_t* const body = ((wh[1] & 0x40U) != 0U) ? frm + ccmp.header : frm;
   RecvAction handler = recvInvalid;
@@ -149,20 +149,20 @@ int ieee80211_recv_action(uint8_t* vif, const uint8_t* wh, const uint8_t* frm, c
 // --- ieee80211_action_vendor.o ---------------------------------------------------------------
 
 // Takes the highest free vendor key index: a station keeps 0 ... 7 free, any other mode 0 ... 11.
-int ieee80211_avs_fetch_key_idx() {
+int32_t ieee80211_avs_fetch_key_idx() {
   const uint32_t lowest = (wifi_get_opmode() == 1U) ? 8U : 12U;
   uint32_t& used = field<uint32_t>(g_ic, 0x1f4);
   for(uint32_t index = highestKeyIndex; index >= lowest; --index) {
     const uint32_t bit = static_cast<uint32_t>(1) << index;
     if((used & bit) == 0U) {
       used |= bit;
-      return static_cast<int>(index);
+      return static_cast<int32_t>(index);
     }
   }
   return -1;
 }
 
-void ieee80211_avs_clear_key_idx(int index) {
+void ieee80211_avs_clear_key_idx(int32_t index) {
   if(index < 0 || static_cast<uint32_t>(index) > highestKeyIndex) { return; }
   field<uint32_t>(g_ic, 0x1f4) &= ~(static_cast<uint32_t>(1) << static_cast<uint32_t>(index));
 }
@@ -172,7 +172,7 @@ uint8_t* get_iav_key(const uint8_t* address, uint32_t index) {
   return getKey[index](address);
 }
 
-int register_ieee80211_action_vendor_get_key_cb(uint32_t index, VendorGetKey callback) {
+int32_t register_ieee80211_action_vendor_get_key_cb(uint32_t index, VendorGetKey callback) {
   if(index >= 2U || callback == nullptr) { return -1; }
   getKey[index] = callback;
   return 0;
@@ -180,7 +180,7 @@ int register_ieee80211_action_vendor_get_key_cb(uint32_t index, VendorGetKey cal
 
 void unregister_ieee80211_action_vendor_get_key_cb(uint32_t index) { getKey[index] = nullptr; }
 
-int register_ieee80211_action_vendor_spec_cb(uint32_t index, VendorReceive callback) {
+int32_t register_ieee80211_action_vendor_spec_cb(uint32_t index, VendorReceive callback) {
   if(index >= 2U || callback == nullptr) { return -1; }
   vendorReceive[index] = callback;
   return 0;
@@ -207,7 +207,7 @@ void* ieee80211_alloc_action_vendor_spec(uint8_t* /*vif*/, const uint8_t* /*da*/
   const Cipher* const cipher = (key == nullptr) ? nullptr : field<const Cipher*>(key, 0x98);
   const uint32_t room = (cipher == nullptr) ? vendorHeader : cipher->header + vendorHeader;
   uint8_t* frm = nullptr;
-  void* const m = ieee80211_getmgtframe(&frm, static_cast<int>(headerLength), static_cast<int>(length + room));
+  void* const m = ieee80211_getmgtframe(&frm, static_cast<int32_t>(headerLength), static_cast<int32_t>(length + room));
   if(m == nullptr) { return nullptr; }
   if(cipher != nullptr) {
     const uint64_t number = ((static_cast<uint64_t>(field<uint32_t>(key, 0x94)) << 32) | field<uint32_t>(key, 0x90)) + 1U;
@@ -236,7 +236,7 @@ void* ieee80211_alloc_action_vendor_spec(uint8_t* /*vif*/, const uint8_t* /*da*/
 
 // Sends `data` to `da` in a vendor action frame, under the key `keyIndex`'s callback finds for
 // it. 1 when the interface has no network or no buffer is free, else what ppTxPkt() returns.
-int ieee80211_send_action_vendor_spec(uint8_t* vif, const uint8_t* da, const uint8_t* data, uint32_t length, uint32_t queue, uint32_t keyIndex) {
+int32_t ieee80211_send_action_vendor_spec(uint8_t* vif, const uint8_t* da, const uint8_t* data, uint32_t length, uint32_t queue, uint32_t keyIndex) {
   if(vif == nullptr) { return 1; }
   const uint8_t* const netif = field<uint8_t*>(vif, 0);
   if(netif == nullptr) { return 1; }
@@ -273,7 +273,7 @@ int ieee80211_send_action_vendor_spec(uint8_t* vif, const uint8_t* da, const uin
 // Checks a received vendor frame's length, drops a retry of the frame seen last, and hands its
 // element to the callback of its type (4 or 5) with the sender's address. A protected frame
 // whose key is found has its packet number kept in the key.
-int ieee80211_recv_action_vendor_spec(uint8_t* /*vif*/, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm) {
+int32_t ieee80211_recv_action_vendor_spec(uint8_t* /*vif*/, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm) {
   const bool protectedFrame = (wh[1] & 0x40U) != 0U;
   const uint32_t length = static_cast<uint32_t>(efrm - frm);
   if(length <= (protectedFrame ? ccmp.header + ccmp.trailer + 15U : 15U)) {
@@ -315,8 +315,8 @@ int ieee80211_recv_action_vendor_spec(uint8_t* /*vif*/, const uint8_t* wh, const
   return 0;
 }
 
-int ieee80211_action_vendor_spec_attach() {
-  const int result = ieee80211_recv_action_register(categoryVendor, 0U, ieee80211_recv_action_vendor_spec);
+int32_t ieee80211_action_vendor_spec_attach() {
+  const int32_t result = ieee80211_recv_action_register(categoryVendor, 0U, ieee80211_recv_action_vendor_spec);
   if(result != 0) { (void)sdkPrintf(attachError); }
   field<uint32_t>(g_ic, 0x1f4) = 0U;
   g_ic[0x1f8] = 0;
