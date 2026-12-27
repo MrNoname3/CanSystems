@@ -10,10 +10,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/ for `import bearssl_pin`
 import bearssl_pin
 
-CORE_COMMIT = "5166f2bb03fb03597b0f2c8c7fbcf01616df67c9"
+CORE_COMMIT = "412b689bc082365184f785a09cb4bd3a533db9a3"
 OTHER_COMMIT = "0123456789abcdef0123456789abcdef01234567"
 LIB_DEPS = (f"bblanchon/ArduinoJson@7.4.3\n"
-            f"bearssl=https://github.com/earlephilhower/bearssl-esp8266.git#{CORE_COMMIT}")
+            f"bearssl=https://github.com/MrNoname3/bearssl-esp8266.git#{CORE_COMMIT}")
 
 
 def _core_repo(path: Path, submodule_commit: str) -> Path:

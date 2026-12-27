@@ -29,6 +29,9 @@
 #ifndef memcpy_P
 #define memcpy_P memcpy
 #endif
+#ifndef strlen_P
+#define strlen_P strlen
+#endif
 #ifndef memcmp_P
 #define memcmp_P memcmp
 #endif

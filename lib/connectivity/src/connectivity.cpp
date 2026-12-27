@@ -192,11 +192,14 @@ bool Connectivity::loadServerCertificate() {
 }
 
 bool Connectivity::restrictTlsOffer() {
-  // Forward-secret AEAD suites over TLS 1.2 only, so no server can settle on a weaker default of the
-  // stack. ECDSA only: the broker's certificate carries an ECDSA key.
+  // Forward-secret AEAD suites over TLS 1.2 or newer, so no server can settle on a weaker default of
+  // the stack. ECDSA only in TLS 1.2: the broker's certificate carries an ECDSA key.
 #ifdef ESP8266
-  // ChaCha20 leads: on a core with no AES instructions it is the cheapest of the three.
+  // ChaCha20 leads each version: on a core with no AES instructions it is the cheapest of the three.
   static const uint16_t suites[] PROGMEM = {
+    BR_TLS13_CHACHA20_POLY1305_SHA256,
+    BR_TLS13_AES_128_GCM_SHA256,
+    BR_TLS13_AES_256_GCM_SHA384,
     BR_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
     BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
     BR_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
@@ -204,6 +207,8 @@ bool Connectivity::restrictTlsOffer() {
   // setCiphers() copies the list to the heap, which is the one way it can fail.
   const bool restricted = tcpClient.setCiphers(suites, static_cast<int>(sizeof(suites) / sizeof(suites[0]))) &&
                           tcpClient.setSSLVersion(BR_TLS12, BR_TLS12);
+  // The range above is what an older server gets; one that speaks TLS 1.3 gets that.
+  tcpClient.setTLS13OrOlder();
 #elif defined ESP32
   // Kept, not copied, by the client, hence static. The prebuilt mbedTLS has no ChaCha20 and no
   // TLS 1.3, so AES-GCM is all there is to pick and the version needs no limit.
@@ -215,7 +220,7 @@ bool Connectivity::restrictTlsOffer() {
   tcpClient.setCiphers(suites);
   const bool restricted = true;
 #endif
-  Logger::get()->printf_P(PSTR("[TCP] TLS 1.2 AEAD-only offer: %s\r\n"), Str::getStateStr(restricted));
+  Logger::get()->printf_P(PSTR("[TCP] TLS AEAD-only offer: %s\r\n"), Str::getStateStr(restricted));
   return restricted;
 }
 
