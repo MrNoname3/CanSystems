@@ -154,7 +154,7 @@ bool test_no_interrupt_pin_attaches_no_handler() {
   static uint8_t callbackCount;
   callbackCount = 0U;
   CAN.setPins(kCsPin, MCP2515::noIntPin);
-  CAN.onReceive([](int) -> void { ++callbackCount; });
+  CAN.onReceive([](uint8_t) -> void { ++callbackCount; });
   // A frame is waiting, so an attached handler would drain it and call back. Firing whatever
   // "pin 0xFF" resolves to is what an attach on a pin that is not one would have armed.
   const uint8_t payload[1] = { 0x55U };
@@ -171,7 +171,7 @@ bool test_on_receive_drains_every_pending_frame() {
   IS_TRUE(startController());
   static uint8_t callbackCount;
   callbackCount = 0U;
-  CAN.onReceive([](int) -> void { ++callbackCount; });
+  CAN.onReceive([](uint8_t) -> void { ++callbackCount; });
   const uint8_t payload[1] = { 0x55U };
   mcp2515.deliverExtendedFrame(0U, 0x0000004DU, payload, 1U);
   mcp2515.deliverExtendedFrame(1U, 0x0000005EU, payload, 1U);

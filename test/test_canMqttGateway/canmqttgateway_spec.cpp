@@ -22,8 +22,8 @@ public:
   using CanMqttGateway::getCanInfoTopic;
   using CanMqttGateway::getCanSwVersion;
 
-  static inline int customMessages = 0;
-  static inline int customFrames = 0;
+  static inline int32_t customMessages = 0;
+  static inline int32_t customFrames = 0;
   static inline uint16_t lastCustomCmd = 0U;
   static void resetCounters() {
     customMessages = 0;
@@ -245,8 +245,8 @@ bool test_other_message_goes_to_derived_handler() {
 static constexpr const char* kFwFile = "/canAlertFw.bin";
 
 // Pumps run() until the OTA state machine emits the next frame of the given command.
-static bool pumpUntilFrame(CanMqttGateway& gateway, uint16_t cmd, size_t expectedCount, int maxRuns = 8) {
-  for(int i = 0; i < maxRuns; ++i) {
+static bool pumpUntilFrame(CanMqttGateway& gateway, uint16_t cmd, size_t expectedCount, int32_t maxRuns = 8) {
+  for(int32_t i = 0; i < maxRuns; ++i) {
     (void)runOnce(gateway);
     if(countFrames(cmd) >= expectedCount) { return true; }
   }
@@ -514,7 +514,7 @@ bool test_ota_contract_gateway_to_device_storage() {
   injectAck(gateway, CanCmd::OTA_START);
 
   // OTA_SEND: stream every emitted piece into storage, ACKing each as the real device would.
-  for(int guard = 0; guard < 64; guard++) {
+  for(int32_t guard = 0; guard < 64; guard++) {
     const size_t before = countFrames(static_cast<uint16_t>(CanCmd::OTA_SEND));
     (void)runOnce(gateway);
     if(countFrames(static_cast<uint16_t>(CanCmd::OTA_SEND)) == before) { break; }  // no new piece -> all sent
@@ -527,7 +527,7 @@ bool test_ota_contract_gateway_to_device_storage() {
 
   // The storage validates against the CRC the gateway computed: the cross-side agreement check.
   OTA::OtaState deviceState = OTA::OtaState::IDLE;
-  for(int i = 0; i < 256; i++) {
+  for(int32_t i = 0; i < 256; i++) {
     deviceState = ota.run();
     if(deviceState == OTA::OtaState::VALID || deviceState == OTA::OtaState::INVALID) { break; }
   }

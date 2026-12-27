@@ -73,7 +73,7 @@ namespace {
 
   struct Event {
     Bytes mac;
-    int value = 0;
+    int32_t value = 0;
     Bytes data;
   };
 
@@ -84,10 +84,10 @@ namespace {
   std::vector<Frame> sent;
   std::array<Entry, 25> entries;
   std::vector<Event> events;
-  int allocations;
-  int failAllocation;                             // the how manieth from now fails; 0: none
-  int sendResult;
-  int freeEntries;
+  int32_t allocations;
+  int32_t failAllocation;                         // the how manieth from now fails; 0: none
+  int32_t sendResult;
+  int32_t freeEntries;
   std::vector<ETSTimer*> armed;
   uint8_t vifs[2][4];
 
@@ -224,7 +224,7 @@ uint8_t* ieee80211_add_ie_vendor_esp_simple_pair(uint8_t* frm, uint8_t b7, uint8
 
 int ieee80211_avs_fetch_key_idx() {
   if(freeEntries-- <= 0) { return -1; }
-  for(int i = 24; i >= 8; i--) {
+  for(int32_t i = 24; i >= 8; i--) {
     if(!entries[static_cast<size_t>(i)].used) { return i; }
   }
   return -1;
@@ -338,7 +338,7 @@ bool test_limits() {
   IT("holds 20 peers, 10 of them encrypted on a station and 6 with an access point");
   start();
   for(uint8_t i = 1U; i <= 10U; i++) { IS_EQUAL(esp_now_add_peer(macOf(i).data(), 1U, 1U, fipsKey.data(), 16U), 0); }
-  const int before = allocations;
+  const int32_t before = allocations;
   IS_EQUAL(esp_now_add_peer(macOf(11U).data(), 1U, 1U, fipsKey.data(), 16U), -7);
   IS_EQUAL(allocations, before);
   for(uint8_t i = 11U; i <= 20U; i++) { IS_EQUAL(esp_now_add_peer(macOf(i).data(), 1U, 1U, nullptr, 0U), 0); }
@@ -357,7 +357,7 @@ bool test_limits() {
 
 bool test_failures_leave_nothing() {
   IT("leaves no peer, key or memory behind when memory or a key entry runs out");
-  for(int i = 1; i <= 2; i++) {
+  for(int32_t i = 1; i <= 2; i++) {
     start();
     failAllocation = i;
     IS_EQUAL(esp_now_add_peer(peerA.data(), 1U, 1U, fipsKey.data(), 16U), -2);
@@ -698,7 +698,7 @@ bool test_pairing_start_and_stop() {
   IS_EQUAL(Espnow::field<uint64_t>(g_ic, 0x1e0), 0U);
   IS_EQUAL(simple_pair_ap_start_negotiate(), -2);
   IS_EQUAL(simple_pair_set_peer_ref(peerA.data(), fipsKey.data(), nullptr), -1);
-  for(int i = 1; i <= 2; i++) {
+  for(int32_t i = 1; i <= 2; i++) {
     failAllocation = i;
     IS_EQUAL(simple_pair_init(), -1 - i);
     IS_EQUAL(allocations, 0);

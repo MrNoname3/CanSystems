@@ -266,7 +266,7 @@ uint8_t ESP32SJA1000::parsePacket() {
   return rxDlc;
 }
 
-void ESP32SJA1000::onReceive(void (*callback)(int)) {
+void ESP32SJA1000::onReceive(void (*callback)(uint8_t)) {
   setReceiveCallback(callback);
 
   if(intrHandle != nullptr) {

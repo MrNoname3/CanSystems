@@ -140,13 +140,13 @@ bool ShimClient::connect(const char* host, uint16_t port) {
 }
 size_t ShimClient::write(uint8_t b) {
   this->_received += 1;
-  TRACE(std::hex << static_cast<unsigned int>(b));
+  TRACE(std::hex << static_cast<uint32_t>(b));
   if(!this->expectAnything) {
     if(this->expectBuffer->available()) {
       uint8_t expected = this->expectBuffer->next();
       if(expected != b) {
         this->_error = true;
-        TRACE("!=" << (unsigned int)expected);
+        TRACE("!=" << static_cast<uint32_t>(expected));
       }
     } else {
       this->_error = true;
@@ -176,7 +176,7 @@ void ShimClient::checkExpected(uint8_t actual) {
   const uint8_t expected = this->expectBuffer->next();
   if(expected != actual) {
     this->_error = true;
-    TRACE("!=" << static_cast<unsigned int>(expected));
+    TRACE("!=" << static_cast<uint32_t>(expected));
   }
 }
 
@@ -192,12 +192,12 @@ size_t ShimClient::write(const uint8_t* buf, size_t size) {
   }
   size = taken;
   this->_received += size;
-  TRACE("[" << std::dec << static_cast<unsigned int>(size) << "] ");
+  TRACE("[" << std::dec << static_cast<uint32_t>(size) << "] ");
   for(size_t i = 0; i < size; i++) {
     if(i > 0) {
       TRACE(":");
     }
-    TRACE(std::hex << static_cast<unsigned int>(buf[i]));
+    TRACE(std::hex << static_cast<uint32_t>(buf[i]));
 
     this->checkExpected(buf[i]);
   }

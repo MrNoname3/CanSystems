@@ -31,9 +31,9 @@ public:
 
   // ---- test inspection (static so tests can read them without a handle) ----
   static inline RgbColor lastColor{ 0U, 0U, 0U };
-  static inline int beginCount = 0;
-  static inline int showCount = 0;
-  static inline int clearToCount = 0;
+  static inline int32_t beginCount = 0;
+  static inline int32_t showCount = 0;
+  static inline int32_t clearToCount = 0;
   static void resetState() {
     lastColor = RgbColor(0U, 0U, 0U);
     beginCount = 0;

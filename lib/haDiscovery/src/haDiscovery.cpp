@@ -71,7 +71,7 @@ void HADiscovery::buildDeviceName(const uint8_t mac[6], const char* deviceId) {
   }
   memset(deviceName, '\0', sizeof(deviceName));
   for(uint8_t i = 0U; i < (deviceNameBufSize - 8U) && deviceId[start + i] != '\0'; ++i) {
-    deviceName[i] = (deviceId[start + i] == '_') ? ' ' : static_cast<char>(toupper(static_cast<unsigned char>(deviceId[start + i])));
+    deviceName[i] = (deviceId[start + i] == '_') ? ' ' : static_cast<char>(toupper(static_cast<uint8_t>(deviceId[start + i])));
   }
   const uint8_t prefixLen = static_cast<uint8_t>(strnlen(deviceName, deviceNameBufSize));
   deviceName[prefixLen] = ' ';

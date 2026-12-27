@@ -25,7 +25,7 @@ private:
   static constexpr uint32_t maxBitLength = 64U;
 
   // Format string for the MQTT message containing RF data.
-  static constexpr const char PROGMEM rfMessageFrame[] = R"({"RfReceived":{"Data":%llu,"Bits":%)" PRIu32 R"(,"Protocol":%)" PRIu32 R"(,"Pulse":%)" PRIu32 R"(}})";
+  static constexpr const char PROGMEM rfMessageFrame[] = R"({"RfReceived":{"Data":%)" PRIu64 R"(,"Bits":%)" PRIu32 R"(,"Protocol":%)" PRIu32 R"(,"Pulse":%)" PRIu32 R"(}})";
 
 public:
   /// @brief Constructs the RF handler object.

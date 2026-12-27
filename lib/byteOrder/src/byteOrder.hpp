@@ -3,10 +3,10 @@
 #include <stdint.h>                                                 /// Standard fixed-width integer types.
 
 /// @brief The 16-bit value two bytes encode, least significant byte first.
-/// @details The high byte is widened to unsigned int before the shift: a byte promotes to int, and
-/// unsigned int is at least 16 bits wide on every target while never promoting further.
+/// @details The high byte is widened to uint32_t before the shift: a byte promotes to int, which is
+/// signed and only 16 bits wide on AVR.
 constexpr uint16_t le16(uint8_t low, uint8_t high) {
-  return static_cast<uint16_t>((static_cast<unsigned int>(high) << 8U) | low);
+  return static_cast<uint16_t>((static_cast<uint32_t>(high) << 8U) | low);
 }
 
 /// @brief The 16-bit value two bytes encode, most significant byte first.
