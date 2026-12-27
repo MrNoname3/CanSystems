@@ -297,7 +297,11 @@ bool Connectivity::connectToMqttServer() {
     return false;
   }
 #ifdef ESP8266
-  Logger::get()->printf_P(PSTR("  TLS receive buffer: %s\r\n"), tcpClient.usesFullBuffer() ? PSTR("full") : PSTR("small"));
+  const unsigned tlsVersion = tcpClient.getTLSVersion();            // 0x0301 + x for TLS 1.x, 0 when the link has already dropped.
+  if(tlsVersion != 0U) {
+    Logger::get()->printf_P(PSTR("  TLS: 1.%u, suite: 0x%04x, receive buffer: %s\r\n"), tlsVersion - BR_TLS10,
+                            tcpClient.getCipherSuite(), tcpClient.usesFullBuffer() ? PSTR("full") : PSTR("small"));
+  }
 #endif
   BootProgress::set(BootStage::Subscribe);
   const bool subResult = mqttClient.subscribe(mqttCredentials.receiverTopic, 1U);
