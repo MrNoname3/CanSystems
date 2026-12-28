@@ -570,6 +570,7 @@ bool wifi_station_start() {
   if((flags & 0x2000000U) == 0U) {
     if(field<void*>(vif, 0) == nullptr) {
       field<void*>(vif, 0) = eagle_lwip_if_alloc(vif, info + 0x1e, reinterpret_cast<const uint32_t*>(info + 0x0c));
+      if(field<void*>(vif, 0) == nullptr) { return false; }
       wpa_attach(g_ic);
     }
     ic_set_vif(0, 1, info + 0x1e, 0, 0);

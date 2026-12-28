@@ -230,7 +230,7 @@ namespace {
     wifi_mode_set(mode);
     if(hasStation(mode)) { wifi_station_start(); }
     if(hasAccessPoint(mode)) { wifi_softap_start(0U); }
-    if(mode == STATION_MODE) { sdkNetifSetDefault(stationNetif()); }
+    if(mode == STATION_MODE && stationVif() != nullptr) { sdkNetifSetDefault(stationNetif()); }
   }
 
   uint8_t* slot(uint8_t* params, uint32_t index) { return params + kSlot + (index * kSlotSize); }
@@ -822,7 +822,7 @@ void wifi_station_save_bssid() {
 bool wifi_station_connect() {
   const uint8_t* const vif = stationVif();
   const uint8_t mode = wifi_get_opmode();
-  if(!hasStation(mode) || vif == nullptr || specialMode()) { return false; }
+  if(!hasStation(mode) || vif == nullptr || stationNetif() == nullptr || specialMode()) { return false; }
   if(system_func1(2U) == -1) { return true; }
   stationVif()[vifState] = 0U;
   stationVif()[vifState2] = 0U;
