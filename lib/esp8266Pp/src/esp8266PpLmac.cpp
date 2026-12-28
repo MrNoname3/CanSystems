@@ -882,8 +882,7 @@ void IRAM_ATTR lmacProcessCollision(uint32_t index) {
   }
 }
 
-// The frame has waited out its lifetime, but for 5 TU.
-// Whether a frame is to be dropped: it is past its lifetime, or its key has gone.
+// Whether a frame is to be dropped: it is within 5 TU of its lifetime's end, or its key has gone.
 uint32_t IRAM_ATTR lmacMSDUAged(const EsfBuf* buffer) {
   if(wDevKeyStale(buffer) != 0U) { return 1U; }
   const uint32_t spent = *reinterpret_cast<volatile uint32_t*>(macClock) - controlOf(buffer)->queuedAt;
