@@ -9,6 +9,14 @@
 
 namespace Esp8266Wpa::Ie {
 
+  /// Whether the station can use what is older than WPA2 with CCMP: open networks, WEP and TKIP.
+  /// Where it is false the compiler drops the branches for them, and the linker their functions.
+#ifdef ESP8266_WPA_NO_LEGACY
+  constexpr bool legacySecurity = false;
+#else
+  constexpr bool legacySecurity = true;
+#endif
+
   constexpr uint8_t elementRsn = 48U;
   constexpr uint8_t elementRsnx = 244U;
   constexpr uint8_t elementVendor = 221U;
@@ -21,6 +29,7 @@ namespace Esp8266Wpa::Ie {
   constexpr uint8_t cipherBipCmac128 = 6U;
   constexpr uint8_t cipherGroupNotAllowed = 7U;
   constexpr uint8_t cipherUnknown = 0xffU;        ///< a suite under another OUI
+  constexpr bool isTkip(uint8_t cipher) { return legacySecurity && (cipher == cipherTkip); }
   constexpr uint8_t akmPsk = 2U;
   constexpr uint8_t akmPskSha256 = 6U;
   constexpr uint8_t akmSae = 8U;

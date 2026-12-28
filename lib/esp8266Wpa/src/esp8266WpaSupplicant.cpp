@@ -57,7 +57,7 @@ namespace Esp8266Wpa {
   bool Supplicant::begin(const Association& params) {
     reset();
     const bool akmOk = (params.akm == Ie::akmPsk) || (params.akm == Ie::akmPskSha256) || (params.akm == Ie::akmSae);
-    const bool groupOk = (params.groupCipher == Ie::cipherCcmp) || (params.groupCipher == Ie::cipherTkip);
+    const bool groupOk = (params.groupCipher == Ie::cipherCcmp) || Ie::isTkip(params.groupCipher);
     const size_t ownRsnxLength = (params.ownRsnx != nullptr) ? params.ownRsnxLength : 0U;
     if(!akmOk || !groupOk || (params.ownRsn == nullptr) || (params.ownRsnLength + ownRsnxLength > maxOwnElementsLength) ||
        (callbacks.send == nullptr) || (callbacks.random == nullptr) || (callbacks.installPairwise == nullptr) || (callbacks.installGroup == nullptr)) {
@@ -230,7 +230,8 @@ namespace Esp8266Wpa {
     uint8_t digest[digestLength];
     apElementsDigest(kd.rsn, kd.rsnLength, kd.rsnx, kd.rsnxLength, digest);
     if(!Crypto::constantTimeEqual(digest, association.apElements, digestLength)) { return fail(reasonIeDiffers); }
-    const size_t gtkKeyLength = (association.groupCipher == Ie::cipherTkip) ? 32U : 16U;
+    // cppcheck-suppress knownConditionTrueFalse ; constant with ESP8266_WPA_NO_LEGACY
+    const size_t gtkKeyLength = Ie::isTkip(association.groupCipher) ? 32U : 16U;
     if((kd.gtk == nullptr) || (kd.gtkLength != 2U + gtkKeyLength)) { return fail(reasonInvalidGroupCipher); }
     if(association.pmf && ((kd.igtk == nullptr) || (kd.igtkLength != igtkKdeLength))) { return fail(reasonUnspecified); }
 
@@ -285,7 +286,8 @@ namespace Esp8266Wpa {
 
   // GTK KDE: key ID in bits 0-1 and Tx in bit 2 of the first octet, a reserved octet, the key.
   bool Supplicant::installGtk(const uint8_t* kde, size_t length, const uint8_t* rsc) {
-    const size_t keyLength = (association.groupCipher == Ie::cipherTkip) ? 32U : 16U;
+    // cppcheck-suppress knownConditionTrueFalse ; constant with ESP8266_WPA_NO_LEGACY
+    const size_t keyLength = Ie::isTkip(association.groupCipher) ? 32U : 16U;
     if(length != 2U + keyLength) { return false; }
     const uint8_t keyId = static_cast<uint8_t>(kde[0] & 0x03U);
     if(keyId == 0U) { return false; }               // key ID 0 belongs to the pairwise key
@@ -294,7 +296,8 @@ namespace Esp8266Wpa {
     if(gtks.contains(newKey)) { return true; }
     uint8_t key[32];
     memcpy(key, newKey, keyLength);
-    if(association.groupCipher == Ie::cipherTkip) {
+    // cppcheck-suppress knownConditionTrueFalse ; constant with ESP8266_WPA_NO_LEGACY
+    if(Ie::isTkip(association.groupCipher)) {
       // The station receives with the AP's Tx MIC key: swap the two Michael keys (hostap).
       memcpy(key + 16, newKey + 24, 8U);
       memcpy(key + 24, newKey + 16, 8U);

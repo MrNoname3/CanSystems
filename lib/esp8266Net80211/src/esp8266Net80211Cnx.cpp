@@ -17,6 +17,7 @@
 #include "esp8266Net80211Api.hpp"
 #include "esp8266PpApi.hpp"
 #include "esp8266WpaApi.hpp"
+#include "esp8266WpaIe.hpp"
 #include "esp8266Net80211Cnx.hpp"
 #include "esp8266Net80211CnxRules.hpp"
 #include "esp8266Net80211InputRules.hpp"
@@ -27,6 +28,7 @@ using Esp8266Net80211::connectTimer;
 using Esp8266Net80211::softApVif;
 using Esp8266Net80211::stationVif;
 using Esp8266Net80211::vifNode;
+using Esp8266Wpa::Ie::legacySecurity;
 
 namespace Cnx = Esp8266Net80211::CnxRules;
 namespace Input = Esp8266Net80211::InputRules;
@@ -579,7 +581,7 @@ void cnx_connect_op(const void* candidateArg, int32_t status) {
   if(status != 0) { return; }
   constexpr int32_t keyEntries[] = { 2, 3, 6, 7, 8, 9 };
   for(const int32_t entry : keyEntries) { wDev_remove_KeyEntry(entry); }
-  if(g_ic[0x23d] == keyMgmtWep) {
+  if(legacySecurity && g_ic[0x23d] == keyMgmtWep) {
     const uint8_t cipher = g_ic[0x23e];
     if(cipher == cipherWep40 || cipher == cipherWep104) {
       const int32_t algorithm = (cipher == cipherWep40) ? 1 : 5;

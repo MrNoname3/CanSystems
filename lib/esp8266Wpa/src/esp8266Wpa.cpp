@@ -614,12 +614,13 @@ namespace Esp8266Wpa {
 
     bool installGroup(void* /*context*/, uint8_t cipher, uint8_t keyId, bool tx, const uint8_t* key, size_t keyLength, const uint8_t rsc[6]) {
       if(keyId > 3U) { return false; }
-      const int32_t algorithm = (cipher == Ie::cipherTkip) ? algorithmTkip : algorithmCcmp;
+      // cppcheck-suppress knownConditionTrueFalse ; constant with ESP8266_WPA_NO_LEGACY
+      const int32_t algorithm = Ie::isTkip(cipher) ? algorithmTkip : algorithmCcmp;
       const int32_t installed = ppInstallKey(algorithm, link.bssid, keyId, tx ? 1 : 0, rsc, 6, key, static_cast<int32_t>(keyLength), keyId);
       SECURITY_LOG("group key %u tx %d rsc %02x%02x -> %d\n", keyId, tx, rsc[1], rsc[0], installed);
       if(installed < 0) { return false; }   // a key entry on success, as the SDK checks it
       managementCryptoToSoftware();
-      link.data.groupInstalled(keyId, sequence48(rsc), cipher == Ie::cipherTkip);
+      link.data.groupInstalled(keyId, sequence48(rsc), Ie::isTkip(cipher));
       return true;
     }
 
@@ -1696,11 +1697,11 @@ int32_t ppInstallKey(int32_t algorithm, const uint8_t* address, int32_t keyIndex
   if(keyEntry == nullptr) { return 0; }
   memset(keyEntry, 0, keyEntrySize);
   void* cipher = nullptr;
-  if(algorithm == algorithmTkip) {
-    cipher = sdkCipherTkip;
-  } else if(algorithm == algorithmCcmp) {
+  if(algorithm == algorithmCcmp) {
     cipher = sdkCipherCcmp;
-  } else if((algorithm == 1) || (algorithm == 5)) {
+  } else if(Ie::legacySecurity && (algorithm == algorithmTkip)) {
+    cipher = sdkCipherTkip;
+  } else if(Ie::legacySecurity && ((algorithm == 1) || (algorithm == 5))) {
     cipher = sdkCipherWep;
   }
   if(cipher != nullptr) { *reinterpret_cast<void**>(keyEntry + keyEntryCipher) = cipher; }
