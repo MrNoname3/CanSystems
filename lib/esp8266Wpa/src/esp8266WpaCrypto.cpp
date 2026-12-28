@@ -106,11 +106,19 @@ namespace Esp8266Wpa::Crypto {
     bool hasQos(const uint8_t* frame) { return isData(frame) && ((frame[0] & subtypeQos) != 0U); }
     bool hasFourthAddress(const uint8_t* frame) { return isData(frame) && ((frame[1] & (fcToDs | fcFromDs)) == (fcToDs | fcFromDs)); }
 
+    // Which frame's rules the AAD and the nonce follow: the frame's own type's, or a data
+    // frame's whatever it is, as the hardware computes them.
+    enum class Rules : uint8_t {
+      ByType,
+      Data,
+    };
+
     // The CCMP additional authentication data and nonce (12.5.3.3.3-4) of a data or management
     // frame whose MAC header is `macHeader` bytes long. @return The AAD's length.
-    size_t ccmpAadNonce(const uint8_t* frame, size_t macHeader, const uint8_t pn[6], uint8_t aad[maxAad], uint8_t nonce[13]) {
+    size_t ccmpAadNonce(Rules rules, const uint8_t* frame, size_t macHeader, const uint8_t pn[6], uint8_t aad[maxAad], uint8_t nonce[13]) {
       const bool qos = hasQos(frame);
-      aad[0] = isData(frame) ? static_cast<uint8_t>(frame[0] & ~dataSubtypeMask) : frame[0];
+      const bool asData = (rules == Rules::Data) || isData(frame);
+      aad[0] = asData ? static_cast<uint8_t>(frame[0] & ~dataSubtypeMask) : frame[0];
       uint8_t fc1 = static_cast<uint8_t>((frame[1] & ~(fcRetry | fcPowerManagement | fcMoreData)) | fcProtected);
       if(qos) { fc1 = static_cast<uint8_t>(fc1 & ~fcOrder); }
       aad[1] = fc1;
@@ -130,7 +138,7 @@ namespace Esp8266Wpa::Crypto {
         aad[length + 1U] = 0U;
         length += 2U;
       }
-      nonce[0] = isData(frame) ? priority : 0x10U;  // 0x10: management frame
+      nonce[0] = asData ? priority : 0x10U;  // 0x10: management frame
       memcpy(nonce + 1, frame + 10, 6U);            // A2
       for(size_t i = 0U; i < 6U; i++) {
         nonce[7U + i] = pn[5U - i];                 // PN5 first
@@ -453,7 +461,7 @@ namespace Esp8266Wpa::Crypto {
 
   namespace {
 
-    size_t ccmpSeal(const uint8_t tk[16], uint8_t* frame, size_t frameLength, CcmFunction ccm) {
+    size_t ccmpSeal(const uint8_t tk[16], uint8_t* frame, size_t frameLength, CcmFunction ccm, Rules rules = Rules::ByType) {
       if(frameLength < headerLength) { return 0U; }
       const size_t macHeader = macHeaderLength(frame);
       if(frameLength < macHeader + ccmpHeaderLength) { return 0U; }
@@ -462,14 +470,14 @@ namespace Esp8266Wpa::Crypto {
       frame[1] = static_cast<uint8_t>(frame[1] | fcProtected);
       uint8_t aad[maxAad];
       uint8_t nonce[13];
-      const size_t aadLength = ccmpAadNonce(frame, macHeader, pnBytes, aad, nonce);
+      const size_t aadLength = ccmpAadNonce(rules, frame, macHeader, pnBytes, aad, nonce);
       uint8_t* const body = frame + macHeader + ccmpHeaderLength;
       const size_t bodyLength = frameLength - macHeader - ccmpHeaderLength;
       (void)ccm(tk, aad, aadLength, nonce, body, bodyLength, body + bodyLength, true);
       return frameLength + ccmpMicLength;
     }
 
-    bool ccmpOpen(const uint8_t tk[16], uint8_t* frame, size_t frameLength, uint64_t* pn, CcmFunction ccm) {
+    bool ccmpOpen(const uint8_t tk[16], uint8_t* frame, size_t frameLength, uint64_t* pn, CcmFunction ccm, Rules rules = Rules::ByType) {
       if((frameLength < headerLength) || ((frame[1] & fcProtected) == 0U)) { return false; }
       const size_t macHeader = macHeaderLength(frame);
       if(frameLength < macHeader + ccmpHeaderLength + ccmpMicLength) { return false; }
@@ -477,7 +485,7 @@ namespace Esp8266Wpa::Crypto {
       if(!ccmpHeaderPn(frame + macHeader, pnBytes)) { return false; }
       uint8_t aad[maxAad];
       uint8_t nonce[13];
-      const size_t aadLength = ccmpAadNonce(frame, macHeader, pnBytes, aad, nonce);
+      const size_t aadLength = ccmpAadNonce(rules, frame, macHeader, pnBytes, aad, nonce);
       uint8_t* const body = frame + macHeader + ccmpHeaderLength;
       const size_t bodyLength = frameLength - macHeader - ccmpHeaderLength - ccmpMicLength;
       uint8_t tag[ccmpMicLength];
@@ -515,6 +523,10 @@ namespace Esp8266Wpa::Crypto {
     frame[1] = static_cast<uint8_t>(frame[1] & ~fcProtected);
     return headerLength + bodyLength;
   }
+
+  size_t ccmpEncryptPeer(const uint8_t tk[16], uint8_t* frame, size_t frameLength) { return ccmpSeal(tk, frame, frameLength, ccmSmall, Rules::Data); }
+
+  bool ccmpDecryptPeer(const uint8_t tk[16], uint8_t* frame, size_t frameLength, uint64_t* pn) { return ccmpOpen(tk, frame, frameLength, pn, ccmSmall, Rules::Data); }
 
   size_t ccmpEncrypt(const uint8_t tk[16], uint8_t* frame, size_t frameLength) { return ccmpSeal(tk, frame, frameLength, ccmFast); }
 

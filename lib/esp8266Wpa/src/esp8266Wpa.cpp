@@ -172,6 +172,7 @@ namespace Esp8266Wpa {
     constexpr uint32_t apTxCallbackId = Esp8266Pp::txCallbackAccessPointCipher;
     constexpr size_t apTxSlots = 8U;
     constexpr size_t ccmpMicLength = 8U;
+    constexpr size_t ccmpHeaderLength = 8U;
 
     constexpr size_t frameSlack = 32U;            // extra room in every management frame
     constexpr uint32_t joinTimerHoldMs = 2500U;   // the SDK's auth timer while SAE runs
@@ -573,25 +574,15 @@ namespace Esp8266Wpa {
       return true;
     }
 
-    // The station's crypto configuration register. The SDK sets the bit below with every key it
-    // installs; it makes the hardware take protected management frames itself, and those it
-    // cannot decrypt are dropped before sta_input() sees them. With PMF they are left to
-    // Pmf, as Espressif's own PMF stack does (wDev_Crypto_Conf() in the ESP8266 RTOS SDK).
-    volatile uint32_t* const cryptoConfStation = reinterpret_cast<volatile uint32_t*>(0x3ff20800U);
+    // The access point's crypto configuration register.
     volatile uint32_t* const cryptoConfAccessPoint = reinterpret_cast<volatile uint32_t*>(0x3ff20804U);
     constexpr uint32_t cryptoConfEncrypt = 0x1U;            // encrypts what the interface sends
-    constexpr uint32_t cryptoConfManagementByHardware = 0x20000U;
-
-    void managementCryptoToSoftware() {
-      if(link.decision.pmf) { *cryptoConfStation = *cryptoConfStation & ~cryptoConfManagementByHardware; }
-    }
 
     bool installPairwise(void* /*context*/, const uint8_t tk[16]) {
       const uint8_t sequence[8] = { 0U };
       const int32_t installed = ppInstallKey(algorithmCcmp, link.bssid, 0, 1, sequence, sizeof(sequence), tk, 16, pairwiseSlot);
       SECURITY_LOG("pairwise key -> %d\n", installed);
       if(installed < 0) { return false; }   // a key entry on success, as the SDK checks it
-      managementCryptoToSoftware();
       link.data.pairwiseInstalled();
       if(link.decision.pmf) {
         if(pmf()->isActive()) {
@@ -619,7 +610,6 @@ namespace Esp8266Wpa {
       const int32_t installed = ppInstallKey(algorithm, link.bssid, keyId, tx ? 1 : 0, rsc, 6, key, static_cast<int32_t>(keyLength), keyId);
       SECURITY_LOG("group key %u tx %d rsc %02x%02x -> %d\n", keyId, tx, rsc[1], rsc[0], installed);
       if(installed < 0) { return false; }   // a key entry on success, as the SDK checks it
-      managementCryptoToSoftware();
       link.data.groupInstalled(keyId, sequence48(rsc), Ie::isTkip(cipher));
       return true;
     }
@@ -1285,6 +1275,71 @@ namespace Esp8266Wpa {
 
     // --- Transmit -------------------------------------------------------------------------
 
+    // The key ESP-NOW (slot 0) or a simple pair (1) has for a peer; null for none. The latter,
+    // while it lasts, is given for any address.
+    constexpr uint32_t peerKeySlots = 2U;
+    const uint8_t* peerKey(const uint8_t* address, uint32_t slot) {
+      constexpr size_t keyOffset = 0xa0U;
+      const uint8_t* const block = get_iav_key(address, slot);
+      return (block != nullptr) ? block + keyOffset : nullptr;
+    }
+
+    bool fromPeer(const uint8_t* frame, size_t length) {
+      return Pmf::isPeerProtected(frame, length) && ((peerKey(frame + 10, 0U) != nullptr) || (peerKey(frame + 10, 1U) != nullptr));
+    }
+
+    // A peer's protected frame, decrypted in place as the hardware would leave it, whatever link
+    // there is to the same address: the key id tells them apart.
+    // With two keys to try, a copy brings back what the wrong one spoils.
+    Delivery filterPeer(uint8_t* frame, size_t length) {
+      uint64_t pn = 0U;
+      const uint8_t* const first = peerKey(frame + 10, 0U);
+      const uint8_t* const second = peerKey(frame + 10, 1U);
+      if((first == nullptr) || (second == nullptr)) { return Crypto::ccmpDecryptPeer((first != nullptr) ? first : second, frame, length, &pn) ? Delivery::Pass : Delivery::Drop; }
+      uint8_t* const copy = static_cast<uint8_t*>(malloc(length));
+      if(copy == nullptr) { return Delivery::Drop; }
+      memcpy(copy, frame, length);
+      bool ok = Crypto::ccmpDecryptPeer(first, frame, length, &pn);
+      if(!ok) {
+        memcpy(frame, copy, length);
+        ok = Crypto::ccmpDecryptPeer(second, frame, length, &pn);
+      }
+      free(copy);
+      return ok ? Delivery::Pass : Delivery::Drop;
+    }
+
+    // Which slot's key a peer's frame about to be encrypted takes: by its element's type.
+    uint32_t peerSlotOf(const uint8_t* frame) {
+      constexpr size_t typeOffset = headerLength + ccmpHeaderLength + 13U;
+      constexpr uint8_t typeSimplePair = 5U;
+      return (frame[typeOffset] == typeSimplePair) ? 1U : 0U;
+    }
+
+    // Whether a peer's frame is to be encrypted here: it leaves through the access point's
+    // interface while that one's encryption is off.
+    bool peerNeedsSoftware(const void* m, const uint8_t* frame, size_t length) {
+      const uint32_t* const control = *reinterpret_cast<uint32_t* const*>(static_cast<const uint8_t*>(m) + 0x24);
+      constexpr uint32_t throughAccessPoint = 0x2U;
+      return ((control[0] & txControlHardwareEncrypt) != 0U) && ((control[0] & throughAccessPoint) != 0U) && Pmf::isPeerProtected(frame, length + ccmpMicLength) &&
+             !accessPointEncryptsInHardware();
+    }
+
+    // Encrypts what the hardware does not: a peer's frame, and a robust one of a link with PMF.
+    // @return The new length, 0 when a frame that has to be encrypted could not be.
+    size_t protectOnItsWay(const void* m, uint8_t* frame, size_t length, size_t capacity, bool& protectedHere) {
+      size_t newLength = 0U;
+      if(peerNeedsSoftware(m, frame, length)) {
+        const uint8_t* const key = peerKey(frame + 4, peerSlotOf(frame));
+        if((key != nullptr) && (length + ccmpMicLength <= capacity)) { newLength = Crypto::ccmpEncryptPeer(key, frame, length); }
+      } else if(pmf()->isActive() && ((frame[1] & flagProtected) == 0U) && sentOnLink(frame) && Pmf::isRobust(frame, length)) {
+        newLength = protectManagement(frame, length, capacity);
+      } else {
+        return length;
+      }
+      protectedHere = newLength > 0U;
+      return newLength;
+    }
+
     // The access point's own frame from sendAccessPointManagement(), built by the SDK as an
     // Authentication frame.
     bool accessPointSending(const uint8_t* frame, bool own) { return apAuth.sending && (frame[0] == subtypeAuth) && own; }
@@ -1442,7 +1497,7 @@ namespace Esp8266Wpa {
   void installAccessPointKey(uint32_t keyIndex, const uint8_t address[6], uint32_t hardwareIndex, const uint8_t key[16]) {
     const uint32_t off = ~*cryptoConfAccessPoint & cryptoConfEncrypt;
     (void)ic_set_key(1U, static_cast<uint32_t>(algorithmCcmp), keyIndex, address, hardwareIndex, key, 16U);
-    *cryptoConfAccessPoint = *cryptoConfAccessPoint & ~(cryptoConfManagementByHardware | off);
+    *cryptoConfAccessPoint = *cryptoConfAccessPoint & ~off;
   }
 
   // PBKDF2 takes a third of a second, longer than a queued frame lives: so before the first frame
@@ -1506,7 +1561,9 @@ uint32_t sta_input(uint8_t* vifArg, void* m, int32_t rssi, int32_t nf) {
   bool teardown = false;
   Delivery delivery = Delivery::Pass;
 
-  if(type == typeData) {
+  if(fromPeer(frame, length)) {
+    delivery = filterPeer(frame, length);
+  } else if(type == typeData) {
     delivery = filterData(frame, length, rxStatus(m));
   } else if(type == typeManagement) {
     delivery = filterManagement(m, frame, length, teardown);
@@ -1559,11 +1616,17 @@ void* ieee80211_getmgtframe(uint8_t** body, int32_t headroom, int32_t length) {
 // The access point's protected frames from its stations, decrypted here; and their plaintext
 // data, dropped once the station has its key.
 uint32_t hostap_input(uint8_t* vifArg, void* m, int32_t rssi, int32_t nf) {
-  if((m == nullptr) || (softApCipher == nullptr)) { return net80211_hostap_input(vifArg, m, rssi, nf); }
+  if(m == nullptr) { return net80211_hostap_input(vifArg, m, rssi, nf); }
   uint8_t* const frame = rxFrame(m);
   const size_t received = rxLength(m);
   if(received < headerLength + fcsLength) { return net80211_hostap_input(vifArg, m, rssi, nf); }
   size_t length = received - fcsLength;
+  if(fromPeer(frame, length)) {
+    if(filterPeer(frame, length) == Delivery::Pass) { return net80211_hostap_input(vifArg, m, rssi, nf); }
+    ppRecycleRxPkt(m);
+    return 0U;
+  }
+  if(softApCipher == nullptr) { return net80211_hostap_input(vifArg, m, rssi, nf); }
   bool pass = true;
   bool taken = false;                            // by the SAE responder or the SA Query procedure, not refused
   const bool sae = (frame[0] == subtypeAuth) && (length >= headerLength + 2U) && (le16(frame + headerLength) == SaeAuth::algorithmSae);
@@ -1609,13 +1672,12 @@ int32_t ppTxPkt(void* m) {
   }
   const bool own = takeOwnFrame(m);
   const size_t length = (descriptor[0] >> 12) & 0xfffU;
-  size_t newLength = length;
+  size_t newLength = 0U;
   size_t capacity = own ? (length + frameSlack) : length;
   bool protectedHere = false;
   bool teardown = false;
 
   if(actionPending && (frame[0] == subtypeDisassoc)) {
-    newLength = 0U;
     if(own && pmf()->isActive() && (headerLength + actionLength + Pmf::overhead <= capacity)) {
       frame[0] = subtypeAction;
       frame[1] = 0U;
@@ -1629,16 +1691,15 @@ int32_t ppTxPkt(void* m) {
     newLength = headerLength + apAuth.length;
     capacity = newLength + frameSlack;
   } else if(silencedAuth(frame, length)) {
-    newLength = 0U;
+    newLength = 0U;                              // nothing goes out
   } else if(saeSending() && (frame[0] == subtypeAuth) && own) {
     memcpy(frame + headerLength, sae->body, sae->bodyLength);
     newLength = headerLength + sae->bodyLength;
   } else if((frame[0] == subtypeAssocRequest) || (frame[0] == subtypeReassocRequest)) {
     endLink();
     newLength = rewriteAssocRequest(frame, length, capacity);
-  } else if(pmf()->isActive() && ((frame[1] & flagProtected) == 0U) && sentOnLink(frame) && Pmf::isRobust(frame, length)) {
-    newLength = protectManagement(frame, length, capacity);
-    protectedHere = newLength > 0U;
+  } else {
+    newLength = protectOnItsWay(m, frame, length, capacity, protectedHere);
   }
   newLength = protectAccessPointFrame(frame, newLength, capacity, protectedHere);
   if(!actionPending && ((frame[0] == subtypeDeauth) || (frame[0] == subtypeDisassoc)) && sentOnLink(frame)) { teardown = true; }

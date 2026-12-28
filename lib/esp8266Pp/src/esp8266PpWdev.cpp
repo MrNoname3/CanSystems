@@ -846,9 +846,12 @@ void wDev_remove_KeyEntry_all_cnx(uint32_t interface) {
   }
 }
 
+// The SDK sets bit 17 too: the hardware then takes protected management frames itself, and those
+// it cannot decrypt are dropped unseen. Without it they come as they are, for lib/esp8266Wpa to
+// tell a link's from an ESP-NOW peer's, as in the ESP8266 RTOS SDK's PMF stack.
 void wDev_Crypto_Conf(uint32_t interface, uint32_t algorithm) {
   const uint32_t address = cryptoBase + (interface != 0U ? 0x204U : 0x200U);
-  reg(address) = 0x30303U;
+  reg(address) = 0x10303U;
   if(algorithm == 1U || algorithm == 5U) { reg(address) |= 0x10000000U; }
 }
 

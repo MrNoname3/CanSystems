@@ -94,7 +94,6 @@ extern const Cipher ccmp;
 
 uint8_t wifi_get_opmode();
 
-uint8_t* get_iav_key(const uint8_t* address, uint32_t index);
 uint8_t* ieee80211_add_action_vendor_spec_esp(uint8_t* frm);
 void* ieee80211_alloc_action_vendor_spec(uint8_t* vif, const uint8_t* da, const uint8_t* data, uint32_t length, uint8_t* key);
 int32_t ieee80211_recv_action_vendor_spec(uint8_t* vif, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm);
@@ -274,7 +273,7 @@ int32_t ieee80211_send_action_vendor_spec(uint8_t* vif, const uint8_t* da, const
 
 // Checks a received vendor frame's length, drops a retry of the frame seen last, and hands its
 // element to the callback of its type (4 or 5) with the sender's address. A protected frame
-// whose key is found has its packet number kept in the key.
+// has its packet number kept in the key of its type; without one it is dropped.
 int32_t ieee80211_recv_action_vendor_spec(uint8_t* /*vif*/, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm) {
   const bool protectedFrame = (wh[1] & 0x40U) != 0U;
   const uint32_t length = static_cast<uint32_t>(efrm - frm);
@@ -306,11 +305,11 @@ int32_t ieee80211_recv_action_vendor_spec(uint8_t* /*vif*/, const uint8_t* wh, c
     uint8_t* const key = get_iav_key(sender, index);
     if(key == nullptr || field<const Cipher*>(key, 0x98) == nullptr) {
       (void)sdkPrintf(typeMismatch, element[5]);
-    } else {
-      if((frm[3] & extIv) == 0U) { return -3; }
-      field<uint32_t>(key, 8) = frm[0] | (static_cast<uint32_t>(frm[1]) << 8) | (static_cast<uint32_t>(frm[4]) << 16) | (static_cast<uint32_t>(frm[5]) << 24);
-      field<uint32_t>(key, 0x0c) = frm[6] | (static_cast<uint32_t>(frm[7]) << 8U);
+      return -3;
     }
+    if((frm[3] & extIv) == 0U) { return -3; }
+    field<uint32_t>(key, 8) = frm[0] | (static_cast<uint32_t>(frm[1]) << 8) | (static_cast<uint32_t>(frm[4]) << 16) | (static_cast<uint32_t>(frm[5]) << 24);
+    field<uint32_t>(key, 0x0c) = frm[6] | (static_cast<uint32_t>(frm[7]) << 8U);
   }
   const VendorReceive callback = vendorReceive[index];
   if(callback != nullptr) { callback(sender, element, static_cast<uint8_t>(element[1] + 2U)); }

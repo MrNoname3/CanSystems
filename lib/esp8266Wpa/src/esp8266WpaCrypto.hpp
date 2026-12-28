@@ -80,6 +80,11 @@ namespace Esp8266Wpa::Crypto {
   /// @return The new frame length, or 0 for a frame too short or without the ExtIV bit.
   size_t ccmpEncrypt(const uint8_t tk[16], uint8_t* frame, size_t frameLength);
 
+  /// @brief ccmpEncrypt() and ccmpDecrypt() for an ESP-NOW peer's action frame, as the ESP8266's
+  /// hardware does it: with a data frame's AAD and nonce, not a management frame's.
+  size_t ccmpEncryptPeer(const uint8_t tk[16], uint8_t* frame, size_t frameLength);
+  bool ccmpDecryptPeer(const uint8_t tk[16], uint8_t* frame, size_t frameLength, uint64_t* pn);
+
   /// @brief Verifies and decrypts in place a CCMP-protected data or management frame; the MAC
   /// header, the CCMP header and the MIC stay where they are.
   /// @param pn Receives the frame's packet number.
