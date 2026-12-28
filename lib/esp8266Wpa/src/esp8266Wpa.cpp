@@ -119,27 +119,16 @@ namespace Esp8266Wpa {
 
   namespace {
 
-    void hardwareEntropy(uint8_t* out, size_t length) {
-      for(size_t i = 0U; i < length; i += 4U) {
-        const uint32_t word = RANDOM_REG32;
-        const size_t n = ((length - i) < 4U) ? (length - i) : 4U;
-        memcpy(out + i, &word, n);
-        delayMicroseconds(1);
-      }
+    uint32_t hardwareWord() {
+      delayMicroseconds(1);
+      return RANDOM_REG32;
     }
+
+    EntropyPool entropy(hardwareWord, esp_get_cycle_count);
 
   }  // namespace
 
-  // Every request gets a generator seeded afresh, so no generator state outlives it.
-  void randomBytes(uint8_t* out, size_t length) {
-    uint8_t seed[64];
-    hardwareEntropy(seed, sizeof(seed));
-    br_hmac_drbg_context drbg;
-    br_hmac_drbg_init(&drbg, &br_sha256_vtable, seed, sizeof(seed));
-    br_hmac_drbg_generate(&drbg, out, length);
-    Crypto::secureZero(&drbg, sizeof(drbg));
-    Crypto::secureZero(seed, sizeof(seed));
-  }
+  void randomBytes(uint8_t* out, size_t length) { entropy.generate(out, length); }
 
   namespace {
 
