@@ -786,7 +786,7 @@ bool test_pmf_robust_frames() {
 }
 
 bool test_pmf_leaves_foreign_frames() {
-  IT("neither judges nor counts a frame of another type, sender or receiver, or one too short for a header");
+  IT("neither judges nor counts a frame of another type or sender, or one too short for a header, and drops one for another receiver");
   freshPmf();
   Pmf pmf(pmfCallbacks());
   pmf.begin(staMac, apMac, tkKey);
@@ -799,7 +799,7 @@ bool test_pmf_leaves_foreign_frames() {
     if(i == 2U) { f[9] ^= 0x02U; }                   // another receiver
     if(i == 3U) { f = header(0x80U, staMac); }       // a beacon
     size_t length = f.size();
-    IS_TRUE(pmf.receive(f.data(), length, 0U) == Pmf::Rx::Pass);
+    IS_TRUE(pmf.receive(f.data(), length, 0U) == ((i == 2U) ? Pmf::Rx::Drop : Pmf::Rx::Pass));
   }
   for(size_t length = 0U; length < 24U; length++) {
     Bytes cut(deauth.begin(), deauth.begin() + static_cast<Bytes::difference_type>(length));
