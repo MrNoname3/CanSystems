@@ -331,6 +331,7 @@ namespace {
     uint8_t index = key[0];
     if(apVif() == vif) { index |= 0x80U; }
     field<uint8_t>(field<uint32_t*>(m, 0x24), 12) = index;
+    field<uint8_t>(field<uint32_t*>(m, 0x24), 14) = static_cast<uint8_t>(wDevKeyVersion(key[0]));
     control(m, 3) = (control(m, 3) & 0xfffff0ffU) | ((*field<uint32_t*>(key, 0x98) & 0xfU) << 8);
   }
 

@@ -50,12 +50,16 @@ namespace {
     record.sentProtected.push_back(protect);
     return true;
   }
+  // The installation that fails: 1 the PTK's, 2 the GTK's, 3 the IGTK's.
+  uint8_t refusedInstall = 0U;
   bool onPairwise(void*, const uint8_t tk[16]) {
+    if(refusedInstall == 1U) { return false; }
     record.pairwiseInstalls++;
     record.tk.assign(tk, tk + 16);
     return true;
   }
   bool onGroup(void*, uint8_t, uint8_t keyId, bool tx, const uint8_t* key, size_t length, const uint8_t rsc[6]) {
+    if(refusedInstall == 2U) { return false; }
     record.groupInstalls++;
     record.gtkTx = tx;
     record.gtk.assign(key, key + length);
@@ -64,6 +68,7 @@ namespace {
     return true;
   }
   bool onIgtk(void*, uint16_t keyId, const uint8_t ipn[6], const uint8_t igtk[16]) {
+    if(refusedInstall == 3U) { return false; }
     record.igtkInstalls++;
     record.igtkId = keyId;
     record.ipn.assign(ipn, ipn + 6);
@@ -237,8 +242,8 @@ namespace {
       return out;
     }
 
-    Bytes igtkKde() const {
-      Bytes body = { 4U, 0U, 7U, 0U, 0U, 0U, 0U, 0U };
+    Bytes igtkKde(uint8_t keyId = 4U) const {
+      Bytes body = { keyId, 0U, 7U, 0U, 0U, 0U, 0U, 0U };
       body.insert(body.end(), igtk.begin(), igtk.end());
       Bytes out;
       const uint8_t oui[3] = { 0x00, 0x0f, 0xac };
@@ -303,7 +308,26 @@ namespace {
 
   void fresh() {
     record = Record();
+    refusedInstall = 0U;
   }
+
+  // Starts an association and answers message 1, so that the AP can sign what comes next.
+  bool begun(Supplicant& s, Authenticator& a) {
+    fresh();
+    a.setupElements();
+    if(!s.begin(a.association()) || (deliver(s, a.message1()) != Supplicant::Outcome::Answered)) { return false; }
+    a.derive(record.sent.back());
+    record.sent.clear();
+    return true;
+  }
+
+  bool nothingInstalled() {
+    return (record.pairwiseInstalls == 0) && (record.groupInstalls == 0) && (record.igtkInstalls == 0) && (record.completions == 0);
+  }
+
+  const uint8_t ieee[3] = { 0x00, 0x0f, 0xac };
+  constexpr size_t offInfoLow = 4U + 2U;
+  constexpr size_t offKeyData = 4U + 95U;
 
 }  // namespace
 
@@ -602,6 +626,56 @@ bool test_group_rekey_installs_new_gtk_once() {
   END_IT
 }
 
+bool test_earlier_group_keys_are_not_reinstalled() {
+  IT("keeps the counters of a GTK and an IGTK the AP comes back to after another one");
+  fresh();
+  Authenticator a;
+  a.pmf = true;
+  a.setupElements();
+  Supplicant s(callbacks());
+  IS_TRUE(s.begin(a.association()));
+  IS_TRUE(handshake(s, a));
+  const Bytes firstGtk = a.gtk;
+  const Bytes firstIgtk = a.igtk;
+  const Bytes other = Bytes(16U, 0x31U);
+  a.gtk = other;
+  a.igtk = other;
+  Bytes keys = a.gtkKde(2U);
+  Bytes integrity = a.igtkKde(5U);
+  keys.insert(keys.end(), integrity.begin(), integrity.end());
+  IS_TRUE(deliver(s, a.group1(keys), true) == Supplicant::Outcome::Answered);
+  IS_EQUAL(record.groupInstalls, 2);
+  IS_EQUAL(record.igtkInstalls, 2);
+  a.gtk = firstGtk;
+  a.igtk = firstIgtk;
+  keys = a.gtkKde(1U);
+  integrity = a.igtkKde(4U);
+  keys.insert(keys.end(), integrity.begin(), integrity.end());
+  IS_TRUE(deliver(s, a.group1(keys), true) == Supplicant::Outcome::Answered);
+  IS_EQUAL(record.groupInstalls, 2);
+  IS_EQUAL(record.igtkInstalls, 2);
+  END_IT
+}
+
+bool test_igtk_without_pmf_is_ignored() {
+  IT("takes the GTK of a group message that also carries an IGTK nobody asked for");
+  fresh();
+  Authenticator a;
+  a.setupElements();
+  Supplicant s(callbacks());
+  IS_TRUE(s.begin(a.association()));
+  IS_TRUE(handshake(s, a));
+  a.gtk = Bytes(16U, 0x31U);
+  Bytes keys = a.gtkKde(2U);
+  const Bytes integrity = a.igtkKde();
+  keys.insert(keys.end(), integrity.begin(), integrity.end());
+  IS_TRUE(deliver(s, a.group1(keys)) == Supplicant::Outcome::Answered);
+  IS_EQUAL(record.groupInstalls, 2);
+  IS_EQUAL(record.igtkInstalls, 0);
+  IS_EQUAL(record.deauths, 0);
+  END_IT
+}
+
 bool test_group_tx_bit_ignored() {
   IT("installs a GTK as receive-only even when the AP sets its Tx bit");
   fresh();
@@ -653,6 +727,28 @@ bool test_transition_disable_is_reported_after_completion() {
   END_IT
 }
 
+bool test_transition_disable_needs_sae() {
+  IT("ignores a Transition Disable KDE on a WPA2 connection, which it would lock out");
+  for(const uint8_t akm : { Ie::akmPsk, Ie::akmPskSha256 }) {
+    fresh();
+    Authenticator a;
+    a.akm = akm;
+    a.setupElements();
+    Supplicant s(callbacks());
+    IS_TRUE(s.begin(a.association()));
+    IS_TRUE(deliver(s, a.message1()) == Supplicant::Outcome::Answered);
+    a.derive(record.sent.back());
+    Bytes kd = a.defaultKeyData();
+    const uint8_t wfa[3] = { 0x50, 0x6f, 0x9a };
+    Authenticator::addKde(kd, wfa, 0x20U, Bytes{ 0x01U });
+    IS_TRUE(deliver(s, a.message3(kd)) == Supplicant::Outcome::Answered);
+    s.transmitted();
+    IS_EQUAL(record.completions, 1);
+    IS_EQUAL(record.transitionDisables, 0);
+  }
+  END_IT
+}
+
 bool test_tkip_group_swaps_michael_keys() {
   IT("installs a TKIP group key with its two Michael keys swapped");
   fresh();
@@ -701,6 +797,351 @@ bool test_reset_wipes_state() {
   END_IT
 }
 
+bool test_begin_refuses() {
+  IT("does not begin with an unknown AKM or group cipher, without its elements or without a callback");
+  fresh();
+  Authenticator a;
+  a.setupElements();
+  const Bytes long_(Supplicant::maxOwnElementsLength + 1U, 0U);
+  for(uint8_t i = 0U; i < 8U; i++) {
+    Supplicant::Association association = a.association();
+    Supplicant::Callbacks c = callbacks();
+    if(i == 0U) { association.akm = 1U; }          // 802.1X
+    if(i == 1U) { association.groupCipher = 5U; }  // WEP-104
+    if(i == 2U) { association.ownRsn = nullptr; }
+    if(i == 3U) {
+      association.ownRsn = long_.data();
+      association.ownRsnLength = long_.size();
+    }
+    if(i == 4U) { c.send = nullptr; }
+    if(i == 5U) { c.random = nullptr; }
+    if(i == 6U) { c.installPairwise = nullptr; }
+    if(i == 7U) { c.installGroup = nullptr; }
+    Supplicant s(c);
+    IS_FALSE(s.begin(association));
+    IS_TRUE(deliver(s, a.message1()) == Supplicant::Outcome::Ignored);
+  }
+  END_IT
+}
+
+bool test_idle_has_no_ap() {
+  IT("takes no frame while idle, not even from the all-zero address its cleared state holds");
+  fresh();
+  const uint8_t zero[6] = { 0U };
+  for(const uint8_t akm : { Ie::akmPsk, Ie::akmPskSha256, Ie::akmSae }) {
+    Authenticator a;
+    a.akm = akm;
+    Supplicant s(callbacks());
+    IS_TRUE(deliver(s, a.message1(), false, zero) == Supplicant::Outcome::Ignored);
+  }
+  IS_TRUE(record.sent.empty());
+  END_IT
+}
+
+bool test_cut_frames() {
+  IT("ignores every frame that is cut short, whether its length fields say so or not");
+  Authenticator a;
+  Supplicant s(callbacks());
+  IS_TRUE(begun(s, a));
+  const Bytes m3 = a.message3();
+  for(const Bytes& whole : { a.message1(), m3 }) {
+    for(size_t length = 0U; length < whole.size(); length++) {
+      Bytes cut(whole.begin(), whole.begin() + static_cast<Bytes::difference_type>(length));
+      IS_TRUE(deliver(s, cut) == Supplicant::Outcome::Ignored);
+      if(length < 4U) { continue; }
+      cut[2] = static_cast<uint8_t>((length - 4U) >> 8);   // the body as long as what is left
+      cut[3] = static_cast<uint8_t>(length - 4U);
+      if(length == offKeyData) { continue; }               // of a message 1 that is all of it
+      IS_TRUE(deliver(s, cut) == Supplicant::Outcome::Ignored);
+    }
+  }
+  IS_TRUE(record.sent.empty());
+  IS_EQUAL(record.deauths, 0);
+  for(const size_t at : { size_t{ 1U }, size_t{ 4U } }) {  // the packet type and the descriptor
+    Bytes other = m3;
+    other[at] ^= 0x01U;
+    a.sign(other);
+    IS_TRUE(deliver(s, other) == Supplicant::Outcome::Ignored);
+  }
+  Bytes padded = m3;                                       // what follows the body is not part of it
+  padded.insert(padded.end(), { 1U, 2U, 3U });
+  IS_TRUE(deliver(s, padded) == Supplicant::Outcome::Answered);
+  END_IT
+}
+
+bool test_message1_key_information() {
+  IT("answers a message 1 only with the key information of one");
+  Authenticator a;
+  fresh();
+  a.setupElements();
+  Supplicant s(callbacks());
+  IS_TRUE(s.begin(a.association()));
+  const Bytes m1 = a.message1();
+  bool right = true;
+  for(uint32_t info = 0U; info < 0x10000U; info++) {
+    if((info & 0x0100U) != 0U) { continue; }               // with a MIC it is not a message 1
+    Bytes f = m1;
+    f[offInfoLow - 1U] = static_cast<uint8_t>(info >> 8);
+    f[offInfoLow] = static_cast<uint8_t>(info);
+    // Version 2, pairwise, key index 0, ACK; no error, request, encryption or SMK.
+    const bool expected = ((info & 0x3c3fU & ~0x0200U) == 0x000aU) && ((info & 0x0080U) != 0U);
+    right = right && ((deliver(s, f) == Supplicant::Outcome::Answered) == expected);
+  }
+  IS_TRUE(right);
+  IS_TRUE(nothingInstalled());
+  END_IT
+}
+
+bool test_signed_message3_key_information() {
+  IT("installs nothing from a validly signed message 3 with a key information bit turned over");
+  for(uint8_t bit = 0U; bit < 16U; bit++) {
+    Authenticator a;
+    Supplicant s(callbacks());
+    IS_TRUE(begun(s, a));
+    Bytes f = a.message3();
+    f[(bit < 8U) ? offInfoLow : (offInfoLow - 1U)] ^= static_cast<uint8_t>(1U << (bit % 8U));
+    a.sign(f);
+    const Supplicant::Outcome outcome = deliver(s, f);
+    s.transmitted();
+    const bool harmless = (bit == 9U) || (bit >= 14U);     // Secure, and two reserved bits
+    IS_EQUAL(outcome == Supplicant::Outcome::Answered, harmless);
+    IS_EQUAL(nothingInstalled(), !harmless);
+    IS_EQUAL(s.isCompleted(), harmless);
+  }
+  END_IT
+}
+
+bool test_signed_message3_contents() {
+  IT("installs nothing from a validly signed message 3 whose contents are wrong");
+  for(uint8_t i = 0U; i < 11U; i++) {
+    Authenticator a;
+    a.akm = Ie::akmSae;
+    a.pmf = true;
+    Supplicant s(callbacks());
+    IS_TRUE(begun(s, a));
+    Bytes kd = a.rsn;
+    if(i == 0U) { kd.clear(); }                            // no RSN element
+    kd.insert(kd.end(), a.rsnx.begin(), a.rsnx.end());
+    Bytes gtk = a.gtkKde((i == 1U) ? 0U : 1U);             // the pairwise key's ID
+    if(i == 2U) { gtk.clear(); }
+    if((i == 3U) || (i == 4U)) {
+      Authenticator other = a;
+      other.gtk = Bytes((i == 3U) ? 15U : 32U, 0x77U);     // a TKIP key's length
+      gtk = other.gtkKde(1U);
+    }
+    Bytes igtk = a.igtkKde((i == 5U) ? 3U : ((i == 6U) ? 6U : 4U));
+    if(i == 7U) {
+      igtk.clear();
+      Authenticator::addKde(igtk, ieee, 9U, Bytes(23U, 0x04U));
+    }
+    if(i == 8U) { igtk[2U + 4U + 1U] = 0x01U; }            // key ID 0x0104
+    kd.insert(kd.end(), gtk.begin(), gtk.end());
+    kd.insert(kd.end(), igtk.begin(), igtk.end());
+    Bytes f = a.message3(kd);
+    if(i == 9U) { f[4U + 4U] = 32U; }                      // key length
+    if(i == 10U) { f[4U + 3U] = 1U; }
+    a.sign(f);
+    (void)deliver(s, f);
+    s.transmitted();
+    IS_FALSE(s.isCompleted());
+    IS_EQUAL(record.completions, 0);
+    IS_EQUAL(record.deauths, 1);
+    if((i != 1U) && (i != 5U) && (i != 6U) && (i != 8U)) { IS_TRUE(nothingInstalled()); }
+    IS_TRUE((record.groupInstalls == 0) || (i != 1U));
+    IS_EQUAL(record.igtkInstalls, (i == 1U) ? 1 : 0);
+  }
+  END_IT
+}
+
+bool test_igtk_id_with_spurious_bits() {
+  IT("takes the IGTK of an AP that sets high bits of its key ID");
+  Authenticator a;
+  a.akm = Ie::akmSae;
+  a.pmf = true;
+  Supplicant s(callbacks());
+  IS_TRUE(begun(s, a));
+  Bytes kd = a.rsn;
+  kd.insert(kd.end(), a.rsnx.begin(), a.rsnx.end());
+  const Bytes gtk = a.gtkKde(1U);
+  kd.insert(kd.end(), gtk.begin(), gtk.end());
+  Bytes igtk = a.igtkKde(5U);
+  igtk[2U + 4U + 1U] = 0x10U;
+  kd.insert(kd.end(), igtk.begin(), igtk.end());
+  IS_TRUE(deliver(s, a.message3(kd)) == Supplicant::Outcome::Answered);
+  s.transmitted();
+  IS_TRUE(s.isCompleted());
+  IS_EQUAL(record.igtkId, 5U);
+  END_IT
+}
+
+bool test_signed_wrap_lengths() {
+  IT("ignores a validly signed message 3 whose key data has a length no key wrap has");
+  Authenticator a;
+  Supplicant s(callbacks());
+  IS_TRUE(begun(s, a));
+  const Bytes whole = a.message3();
+  for(size_t length = 0U; length < whole.size() - offKeyData; length++) {
+    Bytes f(whole.begin(), whole.begin() + static_cast<Bytes::difference_type>(offKeyData + length));
+    f[3] = static_cast<uint8_t>(95U + length);
+    f[4U + 94U] = static_cast<uint8_t>(length);
+    a.sign(f);
+    f[4U + 12U] = static_cast<uint8_t>(a.counter);         // each newer than the last
+    a.counter++;
+    a.sign(f);
+    IS_TRUE(deliver(s, f) == Supplicant::Outcome::Ignored);
+  }
+  Bytes kd = a.defaultKeyData();
+  kd.resize(1024U, 0U);                                    // more than a handshake's key data
+  IS_TRUE(deliver(s, a.message3(kd)) == Supplicant::Outcome::Ignored);
+  IS_TRUE(nothingInstalled());
+  IS_TRUE(deliver(s, a.message3()) == Supplicant::Outcome::Answered);
+  END_IT
+}
+
+bool test_forged_mic_after_completion() {
+  IT("drops frames with a wrong MIC once its keys are in, also a group key's");
+  Authenticator a;
+  fresh();
+  a.setupElements();
+  Supplicant s(callbacks());
+  IS_TRUE(s.begin(a.association()));
+  IS_TRUE(handshake(s, a));
+  record.sent.clear();
+  a.gtk = Bytes(16U, 0x31U);
+  for(Bytes f : { a.message3(), a.group1(a.gtkKde(2U)) }) {
+    f[4U + 77U] ^= 0x01U;
+    IS_TRUE(deliver(s, f, true) == Supplicant::Outcome::Ignored);
+  }
+  IS_TRUE(record.sent.empty());
+  IS_EQUAL(record.groupInstalls, 1);
+  IS_TRUE(s.isCompleted());
+  END_IT
+}
+
+bool test_signed_group_message() {
+  IT("takes no validly signed group message that is not one, and ends the association on a bad key");
+  for(uint8_t i = 0U; i < 21U; i++) {
+    Authenticator a;
+    a.pmf = true;
+    fresh();
+    a.setupElements();
+    Supplicant s(callbacks());
+    IS_TRUE(s.begin(a.association()));
+    IS_TRUE(handshake(s, a));
+    record.sent.clear();
+    a.gtk = Bytes(16U, 0x31U);
+    a.igtk = Bytes(16U, 0x32U);
+    Bytes keys = a.gtkKde(2U);
+    if(i == 16U) { keys = a.rsn; }                         // no key at all
+    if(i == 17U) { keys = a.gtkKde(0U); }
+    if(i == 18U) { keys = a.igtkKde(3U); }
+    if(i == 19U) { keys = a.igtkKde(5U); }                 // an IGTK on its own is a rekey too
+    Bytes f = a.group1(keys);
+    if(i < 16U) { f[(i < 8U) ? offInfoLow : (offInfoLow - 1U)] ^= static_cast<uint8_t>(1U << (i % 8U)); }
+    a.sign(f);
+    const Supplicant::Outcome outcome = deliver(s, f, true);
+    // The key index (bits 4 and 5) is only echoed; bit 6 and the top three do not matter here.
+    const bool taken = (i == 4U) || (i == 5U) || (i == 6U) || (i == 14U) || (i == 15U) || (i >= 19U);
+    IS_EQUAL(outcome == Supplicant::Outcome::Answered, taken);
+    IS_EQUAL(record.groupInstalls + record.igtkInstalls, taken ? 3 : 2);
+    IS_EQUAL(record.sent.size(), taken ? 1U : 0U);
+  }
+  END_IT
+}
+
+bool test_failed_installations() {
+  IT("ends the association when a key does not go in");
+  for(uint8_t which = 1U; which <= 4U; which++) {
+    Authenticator a;
+    a.akm = Ie::akmSae;
+    a.pmf = true;
+    Supplicant::Callbacks c = callbacks();
+    if(which == 4U) { c.installIntegrityGroup = nullptr; }
+    Supplicant s(c);
+    IS_TRUE(begun(s, a));
+    refusedInstall = which;
+    IS_TRUE(deliver(s, a.message3()) == Supplicant::Outcome::Answered);
+    s.transmitted();
+    IS_FALSE(s.isCompleted());
+    IS_EQUAL(record.completions, 0);
+    IS_EQUAL(record.deauths, 1);
+  }
+  fresh();
+  END_IT
+}
+
+bool test_optional_callbacks() {
+  IT("completes and fails without the callbacks that only report, and reports no transition nobody asked for");
+  Supplicant::Callbacks c = callbacks();
+  c.completed = nullptr;
+  c.deauthenticate = nullptr;
+  c.transitionDisable = nullptr;
+  for(const bool withKde : { false, true }) {
+    Authenticator a;
+    Supplicant s(c);
+    IS_TRUE(begun(s, a));
+    Bytes kd = a.defaultKeyData();
+    const uint8_t wfa[3] = { 0x50, 0x6f, 0x9a };
+    if(withKde) { Authenticator::addKde(kd, wfa, 0x20U, Bytes{ 0x01U }); }
+    IS_TRUE(deliver(s, a.message3(kd)) == Supplicant::Outcome::Answered);
+    s.transmitted();
+    IS_TRUE(s.isCompleted());
+    IS_TRUE(deliver(s, a.message3(a.rsn), true) == Supplicant::Outcome::Failed);
+  }
+  Authenticator a;
+  Supplicant s(callbacks());
+  IS_TRUE(begun(s, a));
+  IS_TRUE(deliver(s, a.message3()) == Supplicant::Outcome::Answered);
+  s.transmitted();
+  IS_TRUE(s.isCompleted());
+  IS_EQUAL(record.transitionDisables, 0);
+  END_IT
+}
+
+bool test_snonce_lifetime() {
+  IT("keeps its SNonce while the AP repeats message 1 and draws a new one after a proven handshake");
+  Authenticator a;
+  a.counter = 0U;                                          // the first counter an AP may use
+  fresh();
+  a.setupElements();
+  Supplicant s(callbacks());
+  IS_TRUE(s.begin(a.association()));
+  const auto snonce = []() -> Bytes {
+    const Bytes& m2 = record.sent.back();
+    return Bytes(m2.begin() + 4 + 13, m2.begin() + 4 + 13 + 32);
+  };
+  IS_TRUE(deliver(s, a.message1()) == Supplicant::Outcome::Answered);
+  const Bytes first = snonce();
+  IS_TRUE(first != Bytes(32U, 0U));
+  IS_TRUE(deliver(s, a.message1()) == Supplicant::Outcome::Answered);
+  IS_TRUE(snonce() == first);
+  a.derive(record.sent.back());
+  IS_TRUE(deliver(s, a.message3()) == Supplicant::Outcome::Answered);
+  s.transmitted();
+  IS_TRUE(deliver(s, a.message1()) == Supplicant::Outcome::Answered);   // no PMF: in the clear too
+  IS_TRUE(snonce() != first);
+  IS_TRUE(s.isCompleted());                                // the keys in use stay until message 3
+  END_IT
+}
+
+bool test_message1_before_message4_left() {
+  IT("does not install the keys of a message 3 when a new handshake began before message 4 left");
+  Authenticator a;
+  Supplicant s(callbacks());
+  IS_TRUE(begun(s, a));
+  IS_TRUE(deliver(s, a.message3()) == Supplicant::Outcome::Answered);
+  a.anonce[0] ^= 0xffU;
+  IS_TRUE(deliver(s, a.message1()) == Supplicant::Outcome::Answered);
+  s.transmitted();
+  IS_TRUE(nothingInstalled());
+  a.derive(record.sent.back());
+  IS_TRUE(deliver(s, a.message3()) == Supplicant::Outcome::Answered);
+  s.transmitted();
+  IS_TRUE(s.isCompleted());
+  IS_EQUAL(memcmp(record.tk.data(), a.tk, 16U), 0);
+  END_IT
+}
+
 int main() {
   SUITE("WifiSupplicant");
   test_psk_handshake_installs_keys();
@@ -719,11 +1160,28 @@ int main() {
   test_plaintext_message1_after_pmf_install_is_ignored();
   test_answers_go_as_the_request_came();
   test_group_rekey_installs_new_gtk_once();
+  test_earlier_group_keys_are_not_reinstalled();
+  test_igtk_without_pmf_is_ignored();
   test_group_tx_bit_ignored();
   test_group_message_before_completion_is_ignored();
   test_transition_disable_is_reported_after_completion();
+  test_transition_disable_needs_sae();
   test_tkip_group_swaps_michael_keys();
   test_bad_key_wrap_is_ignored();
   test_reset_wipes_state();
+  test_begin_refuses();
+  test_idle_has_no_ap();
+  test_cut_frames();
+  test_message1_key_information();
+  test_signed_message3_key_information();
+  test_signed_message3_contents();
+  test_igtk_id_with_spurious_bits();
+  test_signed_wrap_lengths();
+  test_forged_mic_after_completion();
+  test_signed_group_message();
+  test_failed_installations();
+  test_optional_callbacks();
+  test_snonce_lifetime();
+  test_message1_before_message4_left();
   FINISH
 }

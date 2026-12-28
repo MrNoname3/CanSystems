@@ -592,6 +592,370 @@ bool test_pmf_inactive_drops_protected() {
   END_IT
 }
 
+bool test_parse_rsn_cut_at_every_length() {
+  IT("takes an RSN element that ends between two fields, with the standard's defaults, and none that ends within one");
+  Bytes whole = rsn(4U, { 4U }, { 8U }, mfpc);
+  whole.insert(whole.end(), { 1U, 0U });
+  whole.insert(whole.end(), 16U, 0xabU);
+  whole.insert(whole.end(), { 0x00, 0x0f, 0xac, 12U });
+  const size_t full = whole.size() - 2U;
+  for(size_t body = 0U; body <= full; body++) {
+    Bytes cut(whole.begin(), whole.begin() + static_cast<Bytes::difference_type>(2U + body));
+    cut[1] = static_cast<uint8_t>(body);
+    Ie::Rsn out;
+    const bool pmkidCut = (body >= 22U) && (body < 38U);
+    const bool right = (body == 2U) || (body == 6U) || (body == 12U) || ((body >= 18U) && !pmkidCut);
+    IS_EQUAL(Ie::parseRsn(cut.data(), cut.size(), out), right);
+    if(!right) { continue; }
+    IS_EQUAL(out.pairwise, Ie::suiteBit(4U));
+    IS_EQUAL(out.akms, Ie::suiteBit((body >= 18U) ? 8U : 1U));
+    IS_EQUAL(out.capabilities, (body >= 20U) ? mfpc : 0U);
+    IS_EQUAL(out.pmkidCount, (body >= 38U) ? 1U : 0U);
+    IS_EQUAL(out.groupMgmtCipher, (body == full) ? 12U : Ie::cipherBipCmac128);
+  }
+  Bytes other = whole;
+  other[0] = 221U;
+  Ie::Rsn out;
+  IS_FALSE(Ie::parseRsn(other.data(), other.size(), out));
+  Bytes foreign = whole;                             // a vendor's suites are none of ours
+  foreign[5] = 0x50U;
+  foreign[11] = 0x50U;
+  foreign[17] = 0x50U;
+  IS_TRUE(Ie::parseRsn(foreign.data(), foreign.size(), out));
+  IS_EQUAL(out.groupCipher, Ie::cipherUnknown);
+  IS_EQUAL(out.pairwise | out.akms, 0U);
+  END_IT
+}
+
+bool test_rsnx_forms() {
+  IT("reads hash-to-element only from a whole RSNXE with its bit set");
+  const Bytes forms[] = { { 244U, 1U, 0x20U }, { 244U, 1U }, { 244U, 0U, 0x20U }, { 244U, 2U, 0x20U }, { 243U, 1U, 0x20U }, { 244U, 1U, 0xdfU } };
+  // cppcheck-suppress useStlAlgorithm
+  for(const Bytes& form : forms) { IS_EQUAL(Ie::rsnxHasH2e(form.data(), form.size()), &form == &forms[0]); }
+  uint8_t out[3];
+  IS_EQUAL(Ie::buildRsnxH2e(out, 2U), 0U);
+  END_IT
+}
+
+bool test_wmm_needs_every_octet() {
+  IT("recognises WMM by each octet of its header");
+  const Bytes info = { 221U, 7U, 0x00, 0x50, 0xf2, 2U, 0U, 1U, 0U };
+  IS_TRUE(Ie::hasWmm(info.data(), info.size()));
+  // cppcheck-suppress useStlAlgorithm
+  for(const size_t at : { 0U, 2U, 3U, 4U, 5U, 7U }) {
+    Bytes other = info;
+    other[at] ^= 0x04U;
+    IS_FALSE(Ie::hasWmm(other.data(), other.size()));
+  }
+  const Bytes bare = { 221U, 6U, 0x00, 0x50, 0xf2, 2U, 0U, 1U };
+  IS_FALSE(Ie::hasWmm(bare.data(), bare.size()));
+  END_IT
+}
+
+bool test_key_data_forms() {
+  IT("takes keys only from whole KDEs of the right OUI and type, and the first of two RSN elements");
+  const auto kde = [](uint8_t oui, uint8_t type, size_t content) -> Bytes {
+    Bytes b = { 221U, static_cast<uint8_t>(4U + content) };
+    if(oui == 0U) {
+      b.insert(b.end(), { 0x00, 0x0f, 0xac });
+    } else {
+      b.insert(b.end(), { 0x50, 0x6f, 0x9a });
+    }
+    b.push_back(type);
+    b.insert(b.end(), content, 0x5aU);
+    b.shrink_to_fit();
+    return b;
+  };
+  struct Case {
+    Bytes data;
+    bool gtk = false;
+    bool igtk = false;
+    bool transition = false;
+  };
+  Bytes renamed = kde(0U, 1U, 18U);
+  renamed[0] = 220U;
+  const Case cases[] = {
+    { kde(0U, 1U, 18U), true, false, false },
+    { kde(0U, 1U, 2U), false, false, false },
+    { kde(1U, 1U, 18U), false, false, false },
+    { renamed, false, false, false },
+    { kde(0U, 9U, 24U), false, true, false },
+    { kde(0U, 9U, 8U), false, false, false },
+    { kde(1U, 9U, 24U), false, false, false },
+    { kde(0U, 3U, 24U), false, false, false },
+    { kde(1U, 0x20U, 1U), false, false, true },
+    { kde(1U, 0x20U, 0U), false, false, false },
+    { kde(0U, 0x20U, 1U), false, false, false },
+    { kde(1U, 0x21U, 1U), false, false, false },
+    { { 221U, 3U, 0x00, 0x0f, 0xac }, false, false, false },
+  };
+  for(const Case& c : cases) {
+    Ie::KeyData out;
+    IS_TRUE(Ie::parseKeyData(c.data.data(), c.data.size(), out));
+    IS_EQUAL(out.gtk != nullptr, c.gtk);
+    IS_EQUAL(out.igtk != nullptr, c.igtk);
+    IS_EQUAL(out.hasTransitionDisable, c.transition);
+  }
+  const Bytes gtk = kde(0U, 1U, 18U);
+  Bytes list = { 48U, 1U, 1U, 48U, 1U, 2U, 7U, 0U };   // an empty element is not the padding
+  list.insert(list.end(), gtk.begin(), gtk.end());
+  Ie::KeyData out;
+  IS_TRUE(Ie::parseKeyData(list.data(), list.size(), out));
+  IS_EQUAL(out.rsnCount, 2U);
+  IS_TRUE(out.rsn == list.data());
+  IS_TRUE(out.gtk != nullptr);
+  Bytes padded = { 221U, 0U };                          // but this one is, and nothing follows it
+  padded.insert(padded.end(), gtk.begin(), gtk.end());
+  IS_TRUE(Ie::parseKeyData(padded.data(), padded.size(), out));
+  IS_TRUE(out.gtk == nullptr);
+  for(size_t length = 2U; length < gtk.size(); length++) { IS_FALSE(Ie::parseKeyData(gtk.data(), length, out)); }
+  END_IT
+}
+
+bool test_policy_refusals() {
+  IT("refuses each network its settings or the network's own contradictions rule out");
+  Policy::Settings s;
+  s.havePassword = true;
+  const Bytes wpa2 = rsn(4U, { 4U }, { 2U }, 0U);
+  IS_TRUE(decide(s, wpa2).verdict == Policy::Verdict::Rsn);
+  IS_TRUE(decide(s, rsn(4U, { 2U }, { 2U }, 0U)).verdict == Policy::Verdict::Reject);          // TKIP pairwise
+  IS_TRUE(decide(s, rsn(4U, { 4U }, { 2U }, mfpr)).verdict == Policy::Verdict::Reject);        // requires what it cannot do
+  Bytes otherBip = rsn(4U, { 4U }, { 2U }, mfpc | mfpr);
+  IS_TRUE(decide(s, otherBip).pmf);
+  otherBip.insert(otherBip.end(), { 0U, 0U, 0x00, 0x0f, 0xac, 11U });                          // BIP-GMAC-128
+  otherBip[1] = static_cast<uint8_t>(otherBip.size() - 2U);
+  IS_TRUE(decide(s, otherBip).verdict == Policy::Verdict::Reject);
+  otherBip[20] = static_cast<uint8_t>(mfpc);                                                    // not required: without PMF
+  IS_TRUE(decide(s, otherBip).verdict == Policy::Verdict::Rsn);
+  IS_FALSE(decide(s, otherBip).pmf);
+  Policy::Settings required = s;
+  required.pmf = Policy::Pmf::Required;
+  IS_TRUE(decide(required, otherBip).verdict == Policy::Verdict::Reject);
+  IS_TRUE(decide(required, wpa2).verdict == Policy::Verdict::Reject);
+  required.allowTkipGroup = true;
+  s.allowTkipGroup = true;
+  IS_TRUE(decide(s, rsn(2U, { 4U }, { 2U }, mfpc)).verdict == Policy::Verdict::Rsn);
+  IS_TRUE(decide(required, rsn(2U, { 4U }, { 2U }, mfpc)).verdict == Policy::Verdict::Reject);
+  IS_TRUE(decide(s, rsn(2U, { 4U }, { 2U }, mfpc | mfpr)).verdict == Policy::Verdict::Reject);
+  Policy::Settings open;
+  open.havePassword = false;
+  IS_TRUE(decide(open, wpa2).verdict == Policy::Verdict::Reject);
+  IS_TRUE(decide(open, Bytes(), Bytes(), false).verdict == Policy::Verdict::Open);
+  Policy::Settings strict = open;
+  strict.mode = Policy::Mode::Wpa3Only;
+  IS_TRUE(decide(strict, Bytes(), Bytes(), false).verdict == Policy::Verdict::Reject);
+  strict = open;
+  strict.pmf = Policy::Pmf::Required;
+  IS_TRUE(decide(strict, Bytes(), Bytes(), false).verdict == Policy::Verdict::Reject);
+  END_IT
+}
+
+bool test_policy_akm_needs_its_conditions() {
+  IT("uses PSK-SHA256 only when offered and with PMF, and hash-to-element only with SAE");
+  Policy::Settings s;
+  s.havePassword = true;
+  IS_EQUAL(decide(s, rsn(4U, { 4U }, { 2U, 6U }, 0U)).akm, Ie::akmPsk);
+  const Policy::Decision psk = decide(s, rsn(4U, { 4U }, { 2U }, mfpc), rsnxH2e);
+  IS_EQUAL(psk.akm, Ie::akmPsk);
+  IS_FALSE(psk.h2e);
+  END_IT
+}
+
+bool test_pmf_robust_frames() {
+  IT("counts deauthentication, disassociation and action frames as robust, but for the categories sent before any key");
+  for(uint32_t subtype = 0U; subtype < 16U; subtype++) {
+    Bytes f = header(static_cast<uint8_t>(subtype << 4), staMac);
+    const bool action = subtype == 13U;
+    const bool leaving = (subtype == 10U) || (subtype == 12U);
+    IS_EQUAL(Pmf::isRobust(f.data(), f.size()), leaving);   // an action frame needs its category
+    IS_FALSE(Pmf::isRobust(f.data(), f.size() - 1U));
+    f.push_back(8U);
+    IS_EQUAL(Pmf::isRobust(f.data(), f.size()), leaving || action);
+    f.back() = 4U;
+    f[1] = 0x40U;                                    // protected: the category cannot be read
+    IS_EQUAL(Pmf::isRobust(f.data(), f.size()), leaving || action);
+  }
+  Bytes f = header(0xd0U, staMac);
+  f.push_back(0U);
+  for(uint32_t category = 0U; category < 256U; category++) {
+    f.back() = static_cast<uint8_t>(category);
+    const bool open = (category == 4U) || (category == 7U) || (category == 11U) || (category == 15U) || ((category >= 20U) && (category <= 22U)) || (category == 127U);
+    IS_EQUAL(Pmf::isRobust(f.data(), f.size()), !open);
+  }
+  END_IT
+}
+
+bool test_pmf_leaves_foreign_frames() {
+  IT("neither judges nor counts a frame of another type, sender or receiver, or one too short for a header");
+  freshPmf();
+  Pmf pmf(pmfCallbacks());
+  pmf.begin(staMac, apMac, tkKey);
+  Bytes deauth = header(0xc0U, staMac);
+  deauth.insert(deauth.end(), { 7U, 0U });
+  for(uint8_t i = 0U; i < 4U; i++) {
+    Bytes f = deauth;
+    if(i == 0U) { f[0] = 0x08U; }                    // data
+    if(i == 1U) { f[15] ^= 0x01U; }                  // another transmitter
+    if(i == 2U) { f[9] ^= 0x02U; }                   // another receiver
+    if(i == 3U) { f = header(0x80U, staMac); }       // a beacon
+    size_t length = f.size();
+    IS_TRUE(pmf.receive(f.data(), length, 0U) == Pmf::Rx::Pass);
+  }
+  for(size_t length = 0U; length < 24U; length++) {
+    Bytes cut(deauth.begin(), deauth.begin() + static_cast<Bytes::difference_type>(length));
+    size_t left = length;
+    IS_TRUE(pmf.receive(cut.data(), left, 0U) == Pmf::Rx::Pass);
+  }
+  IS_TRUE(actions.empty());
+  END_IT
+}
+
+bool test_pmf_which_unprotected_frames_ask() {
+  IT("asks the AP only after an unprotected deauthentication or disassociation of reason 6 or 7, dropping all others");
+  for(uint8_t i = 0U; i < 7U; i++) {
+    freshPmf();
+    Pmf pmf(pmfCallbacks());
+    pmf.begin(staMac, apMac, tkKey);
+    Bytes f = header((i == 1U) ? 0xa0U : ((i == 2U) ? 0xd0U : 0xc0U), staMac);
+    f.insert(f.end(), { static_cast<uint8_t>((i == 1U) ? 6U : 7U), 0U });
+    if(i == 2U) { f[24] = 3U; }                      // block ack
+    if(i == 3U) { f[24] = 1U; }
+    if(i == 4U) { f[25] = 1U; }
+    if(i == 5U) { f.pop_back(); }
+    if(i == 6U) { f.resize(24U); }
+    f.shrink_to_fit();
+    size_t length = f.size();
+    IS_TRUE(pmf.receive(f.data(), length, 0U) == Pmf::Rx::Drop);
+    IS_EQUAL(actions.size(), (i < 2U) ? 1U : 0U);
+  }
+  END_IT
+}
+
+bool test_pmf_group_frames() {
+  IT("takes a group frame only whole, unencrypted and under an IGTK it holds");
+  freshPmf();
+  Pmf pmf(pmfCallbacks());
+  pmf.begin(staMac, apMac, tkKey);
+  const uint8_t igtk[16] = { 0x4e, 0xa9, 0x54, 0x3e, 0x09, 0xcf, 0x2b, 0x1e, 0xca, 0x66, 0xff, 0xc5, 0x8b, 0xde, 0xcb, 0xcf };
+  const uint8_t zeroKey[16] = { 0U };
+  const uint8_t start[6] = { 3U, 0U, 0U, 0U, 0U, 0U };
+  for(const uint16_t keyId : { uint16_t{ 0U }, uint16_t{ 3U }, uint16_t{ 6U }, uint16_t{ 260U } }) { IS_FALSE(pmf.setIgtk(keyId, start, igtk)); }
+  const uint8_t broadcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+  const auto signedFrame = [&broadcast](const uint8_t* key, uint16_t keyId, uint64_t ipn, uint8_t fc1) -> Bytes {
+    Bytes f = header(0xc0U, broadcast);
+    f[1] = fc1;
+    f.insert(f.end(), { 2U, 0U });
+    const size_t length = f.size();
+    f.resize(length + Crypto::mmeLength);
+    (void)Crypto::bipProtect(key, keyId, ipn, f.data(), length);
+    return f;
+  };
+  const auto receive = [&pmf](Bytes f) -> Pmf::Rx {
+    f.shrink_to_fit();
+    size_t length = f.size();
+    return pmf.receive(f.data(), length, 0U);
+  };
+  IS_TRUE(receive(signedFrame(zeroKey, 4U, 9U, 0U)) == Pmf::Rx::Drop);   // no IGTK yet, only zeros
+  IS_TRUE(receive(signedFrame(zeroKey, 5U, 9U, 0U)) == Pmf::Rx::Drop);
+  IS_TRUE(pmf.setIgtk(5U, start, igtk));
+  IS_TRUE(receive(signedFrame(zeroKey, 4U, 9U, 0U)) == Pmf::Rx::Drop);
+  // cppcheck-suppress useStlAlgorithm
+  for(const uint16_t keyId : { uint16_t{ 0U }, uint16_t{ 3U }, uint16_t{ 6U }, uint16_t{ 261U } }) {
+    IS_TRUE(receive(signedFrame(igtk, keyId, 9U, 0U)) == Pmf::Rx::Drop);
+  }
+  IS_TRUE(receive(signedFrame(igtk, 5U, 9U, 0x40U)) == Pmf::Rx::Drop);
+  const Bytes good = signedFrame(igtk, 5U, 9U, 0U);
+  for(size_t length = 24U; length < good.size(); length++) { IS_TRUE(receive(Bytes(good.begin(), good.begin() + static_cast<Bytes::difference_type>(length))) == Pmf::Rx::Drop); }
+  IS_TRUE(receive(good) == Pmf::Rx::Pass);
+  END_IT
+}
+
+bool test_pmf_action_frames() {
+  IT("hands on every protected action frame but whole SA Queries, and ends its own only on the ID it sent");
+  freshPmf();
+  Pmf pmf(pmfCallbacks());
+  pmf.begin(staMac, apMac, tkKey);
+  Bytes deauth = header(0xc0U, staMac);
+  deauth.insert(deauth.end(), { 7U, 0U });
+  size_t length = deauth.size();
+  IS_TRUE(pmf.receive(deauth.data(), length, 0U) == Pmf::Rx::Drop);
+  IS_EQUAL(actions.size(), 1U);
+  const Bytes id(actions[0].begin() + 2, actions[0].end());
+  uint64_t pn = 0U;                                  // the first packet number may be zero
+  const auto receive = [&pmf, &pn](const Bytes& content) -> Pmf::Rx {
+    Bytes f = header(0xd0U, staMac);
+    f.insert(f.end(), content.begin(), content.end());
+    f = fromAp(f, pn++);
+    size_t left = f.size();
+    return pmf.receive(f.data(), left, 0U);
+  };
+  IS_TRUE(receive({ 3U, 1U, id[0], id[1] }) == Pmf::Rx::Decrypted);   // block ack
+  IS_TRUE(receive({ 8U, 1U, id[0] }) == Pmf::Rx::Decrypted);
+  IS_TRUE(receive({ 8U, 2U, id[0], id[1] }) == Pmf::Rx::Decrypted);
+  IS_TRUE(receive({ 8U, 1U, id[0], static_cast<uint8_t>(id[1] ^ 1U) }) == Pmf::Rx::Consumed);
+  Bytes other = header(0xc0U, staMac);               // not an action frame, though it reads like one
+  other.insert(other.end(), { 8U, 1U, id[0], id[1] });
+  other = fromAp(other, pn++);
+  length = other.size();
+  IS_TRUE(pmf.receive(other.data(), length, 0U) == Pmf::Rx::Decrypted);
+  pmf.poll(300U);
+  IS_EQUAL(actions.size(), 2U);                      // still asking
+  IS_TRUE(receive({ 8U, 1U, id[0], id[1] }) == Pmf::Rx::Consumed);
+  pmf.poll(5000U);
+  IS_EQUAL(actions.size(), 2U);
+  IS_EQUAL(disconnects, 0);
+  END_IT
+}
+
+bool test_pmf_protect_refusals() {
+  IT("protects nothing without a key, below a header, for a group or without room, and uses no packet number for it");
+  freshPmf();
+  Pmf pmf(pmfCallbacks());
+  Bytes deauth = header(0xc0U, apMac);
+  deauth.insert(deauth.end(), { 3U, 0U });
+  const size_t length = deauth.size();
+  deauth.resize(length + Pmf::overhead);
+  IS_EQUAL(pmf.protect(deauth.data(), length, deauth.size()), 0U);
+  IS_EQUAL(pmf.protect(deauth.data(), length, deauth.size(), 5U), 0U);
+  pmf.begin(staMac, apMac, tkKey);
+  Bytes group = deauth;
+  group[4] = 0xffU;
+  IS_EQUAL(pmf.protect(deauth.data(), 23U, deauth.size()), 0U);
+  IS_EQUAL(pmf.protect(deauth.data(), 23U, deauth.size(), 5U), 0U);
+  IS_EQUAL(pmf.protect(deauth.data(), length, deauth.size() - 1U), 0U);
+  IS_EQUAL(pmf.protect(deauth.data(), length, deauth.size() - 1U, 5U), 0U);
+  IS_EQUAL(pmf.protect(group.data(), length, group.size()), 0U);
+  IS_EQUAL(pmf.protect(group.data(), length, group.size(), 5U), 0U);
+  IS_EQUAL(pmf.protect(deauth.data(), length, deauth.size()), deauth.size());
+  uint64_t pn = 0U;
+  IS_EQUAL(Crypto::ccmpUnprotectManagement(tkKey, deauth.data(), deauth.size(), &pn), length);
+  IS_EQUAL(pn, 1U);
+  END_IT
+}
+
+bool test_pmf_without_callbacks() {
+  IT("does without its callbacks: it drops, asks nobody and leaves without a word");
+  freshPmf();
+  for(const bool withRandom : { false, true }) {
+    Pmf::Callbacks c;
+    if(withRandom) { c.random = onRandom; }
+    Pmf pmf(c);
+    pmf.begin(staMac, apMac, tkKey);
+    Bytes f = header(0xc0U, staMac);
+    f.insert(f.end(), { 7U, 0U });
+    size_t length = f.size();
+    IS_TRUE(pmf.receive(f.data(), length, 0U) == Pmf::Rx::Drop);
+    f = header(0xd0U, staMac);
+    f.insert(f.end(), { 8U, 0U, 1U, 2U });
+    f = fromAp(f, 1U);
+    length = f.size();
+    IS_TRUE(pmf.receive(f.data(), length, 0U) == Pmf::Rx::Consumed);
+    pmf.poll(5000U);
+  }
+  IS_TRUE(actions.empty());
+  END_IT
+}
+
 int main() {
   SUITE("WifiPolicy");
   test_parse_rsn_fields();
@@ -623,5 +987,18 @@ int main() {
   test_pmf_rekey_keeps_igtk();
   test_pmf_inactive_passes_unprotected();
   test_pmf_inactive_drops_protected();
+  test_parse_rsn_cut_at_every_length();
+  test_rsnx_forms();
+  test_wmm_needs_every_octet();
+  test_key_data_forms();
+  test_policy_refusals();
+  test_policy_akm_needs_its_conditions();
+  test_pmf_robust_frames();
+  test_pmf_leaves_foreign_frames();
+  test_pmf_which_unprotected_frames_ask();
+  test_pmf_group_frames();
+  test_pmf_action_frames();
+  test_pmf_protect_refusals();
+  test_pmf_without_callbacks();
   FINISH
 }

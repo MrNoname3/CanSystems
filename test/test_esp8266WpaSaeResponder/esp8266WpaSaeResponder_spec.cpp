@@ -483,6 +483,243 @@ bool test_accepted_exchange_makes_room() {
   END_IT
 }
 
+bool test_needs_its_callbacks() {
+  IT("does not begin without a way to send or a source of randomness, and answers nothing before it began");
+  uint8_t pt[Sae::pointLength];
+  IS_TRUE(ptFor(password, pt));
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(startStation(station, stationA, password));
+  fromAp.clear();
+  SaeResponder::Callbacks callbacks = apCallbacks();
+  callbacks.random = nullptr;
+  SaeResponder noRandom(callbacks);
+  IS_FALSE(noRandom.begin(apAddress, pt));
+  callbacks = apCallbacks();
+  callbacks.send = nullptr;
+  SaeResponder noSend(callbacks);
+  IS_FALSE(noSend.begin(apAddress, pt));
+  SaeResponder idle(apCallbacks());
+  IS_TRUE(idle.receive(stationA, fromStation[0].data(), fromStation[0].size(), 0U) == SaeResponder::Outcome::Ignored);
+  IS_TRUE(fromAp.empty());
+  END_IT
+}
+
+bool test_malformed_commit() {
+  IT("neither queues nor answers a commit that is cut short or of another algorithm or sequence number");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  IS_TRUE(startStation(station, stationA, password));
+  const Bytes commit = fromStation[0];
+  for(size_t length = 0U; length < commit.size(); length++) {
+    const Bytes cut(commit.begin(), commit.begin() + static_cast<Bytes::difference_type>(length));
+    IS_TRUE(ap.receive(stationA, cut.data(), cut.size(), 0U) == SaeResponder::Outcome::Ignored);
+  }
+  for(const size_t at : { 0U, 2U }) {
+    Bytes other = commit;
+    other[at] ^= 0x04U;
+    IS_TRUE(ap.receive(stationA, other.data(), other.size(), 0U) == SaeResponder::Outcome::Ignored);
+  }
+  IS_EQUAL(ap.openExchanges(), 0U);
+  IS_TRUE(fromAp.empty());
+  IS_TRUE(ap.receive(stationA, commit.data(), commit.size(), 0U) == SaeResponder::Outcome::Queued);
+  END_IT
+}
+
+bool test_malformed_confirm() {
+  IT("accepts no confirm that is cut short, carries an error or has another algorithm or sequence number");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  IS_TRUE(startStation(station, stationA, password));
+  IS_TRUE(deliver(ap, stationA, fromStation[0].data(), fromStation[0].size(), 0U) == SaeResponder::Outcome::Sent);
+  fromStation.clear();
+  (void)station.receive(fromAp[0].body.data(), fromAp[0].body.size());
+  const Bytes confirm = fromStation[0];
+  for(size_t length = 0U; length < confirm.size(); length++) {
+    const Bytes cut(confirm.begin(), confirm.begin() + static_cast<Bytes::difference_type>(length));
+    IS_TRUE(ap.receive(stationA, cut.data(), cut.size(), 0U) == SaeResponder::Outcome::Ignored);
+  }
+  for(const size_t at : { 0U, 2U, 4U }) {         // algorithm, sequence number, status
+    Bytes other = confirm;
+    other[at] ^= 0x04U;
+    IS_TRUE(ap.receive(stationA, other.data(), other.size(), 0U) == SaeResponder::Outcome::Ignored);
+  }
+  const uint8_t* pmk = nullptr;
+  const uint8_t* pmkid = nullptr;
+  IS_FALSE(ap.pmkFor(stationA, &pmk, &pmkid));
+  IS_TRUE(ap.receive(stationA, confirm.data(), confirm.size(), 0U) == SaeResponder::Outcome::Accepted);
+  END_IT
+}
+
+bool test_malformed_token() {
+  IT("takes a token only from a whole Anti-Clogging Token Container element");
+  SaeResponder ap(apCallbacks());
+  SaeAuth first(stationCallbacks());
+  SaeAuth second(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  IS_TRUE(startStation(first, stationA, password));
+  IS_TRUE(deliver(ap, stationA, fromStation[0].data(), fromStation[0].size(), 0U) == SaeResponder::Outcome::Sent);
+  IS_TRUE(startStation(second, stationB, password));
+  const Bytes bare = fromStation[0];
+  fromAp.clear();
+  IS_TRUE(deliver(ap, stationB, bare.data(), bare.size(), 2000U) == SaeResponder::Outcome::Sent);
+  fromStation.clear();
+  const Bytes request = fromAp[0].body;
+  IS_TRUE(second.receive(request.data(), request.size()) == SaeAuth::Outcome::Sent);
+  const Bytes commit = fromStation[0];
+  IS_EQUAL(commit.size(), bare.size() + 3U + SaeResponder::tokenLength);
+  for(size_t length = bare.size(); length < commit.size(); length++) {
+    const Bytes cut(commit.begin(), commit.begin() + static_cast<Bytes::difference_type>(length));
+    IS_TRUE(ap.receive(stationB, cut.data(), cut.size(), 2000U) == SaeResponder::Outcome::Sent);   // asked again
+  }
+  for(const size_t at : { 0U, 1U, 2U }) {         // element ID, its length, the extension ID
+    Bytes other = commit;
+    other[bare.size() + at] ^= 0x01U;
+    IS_TRUE(ap.receive(stationB, other.data(), other.size(), 2000U) == SaeResponder::Outcome::Sent);
+  }
+  Bytes empty = bare;                              // an empty extension element as the last bytes
+  empty.insert(empty.end(), { 0xff, 0x00 });
+  empty.shrink_to_fit();
+  IS_TRUE(ap.receive(stationB, empty.data(), empty.size(), 2000U) == SaeResponder::Outcome::Sent);
+  IS_EQUAL(ap.openExchanges(), 1U);
+  // cppcheck-suppress useStlAlgorithm
+  for(const Sent& sent : fromAp) { IS_EQUAL(le16(sent.body, 4), SaeResponder::statusAntiClogging); }
+  Bytes behind = bare;                             // another element may come before it
+  behind.insert(behind.end(), { 0xfe, 0x01, 0x5d });
+  behind.insert(behind.end(), commit.begin() + static_cast<Bytes::difference_type>(bare.size()), commit.end());
+  IS_TRUE(ap.receive(stationB, behind.data(), behind.size(), 2000U) == SaeResponder::Outcome::Queued);
+  END_IT
+}
+
+bool test_full_of_open_exchanges() {
+  IT("takes no third exchange while two are open, even with a valid token");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  const uint8_t* const peers[3] = { stationA, stationB, stationC };
+  for(size_t i = 0U; i < 3U; i++) {
+    const uint32_t now = 2000U * static_cast<uint32_t>(i);
+    IS_TRUE(startStation(station, peers[i], password));
+    fromAp.clear();
+    IS_TRUE(deliver(ap, peers[i], fromStation[0].data(), fromStation[0].size(), now) == SaeResponder::Outcome::Sent);
+    if(i == 0U) { continue; }
+    const Bytes request = fromAp[0].body;
+    fromStation.clear();
+    IS_TRUE(station.receive(request.data(), request.size()) == SaeAuth::Outcome::Sent);
+    IS_TRUE(deliver(ap, peers[i], fromStation[0].data(), fromStation[0].size(), now) == ((i == 1U) ? SaeResponder::Outcome::Sent : SaeResponder::Outcome::Ignored));
+  }
+  IS_EQUAL(ap.openExchanges(), SaeResponder::maxExchanges);
+  END_IT
+}
+
+bool test_rate_window_after_a_restart() {
+  IT("counts the commits of the last second anew after it began again");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  for(size_t round = 0U; round < 2U; round++) {
+    IS_TRUE(beginAp(ap));
+    for(size_t i = 0U; i < 3U; i++) {
+      IS_TRUE(startStation(station, stationA, password));
+      IS_TRUE(ap.receive(stationA, fromStation[0].data(), fromStation[0].size(), 100U) == ((i < 2U) ? SaeResponder::Outcome::Queued : SaeResponder::Outcome::Ignored));
+      ap.forget(stationA);
+    }
+  }
+  END_IT
+}
+
+bool test_accepted_table() {
+  IT("keeps the PMKs of the last eight stations, each under its own address, and forgets only the one asked for");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  uint8_t pmks[SaeResponder::maxAccepted + 2U][Sae::keyLength];
+  const auto address = [](uint8_t i, uint8_t out[6]) -> void {
+    memcpy(out, stationA, 6U);
+    out[5] = static_cast<uint8_t>(0x20U + i);
+  };
+  const auto holds = [&ap, &pmks, &address](uint8_t i) -> bool {
+    uint8_t peer[6];
+    address(i, peer);
+    const uint8_t* pmk = nullptr;
+    const uint8_t* pmkid = nullptr;
+    return ap.pmkFor(peer, &pmk, &pmkid) && (memcmp(pmk, pmks[i], Sae::keyLength) == 0);
+  };
+  const auto join = [&ap, &station, &pmks, &address](uint8_t i, uint32_t now) -> bool {
+    uint8_t peer[6];
+    address(i, peer);
+    if(exchange(ap, station, peer, password, now) != SaeResponder::Outcome::Accepted) { return false; }
+    memcpy(pmks[i], station.pmk(), Sae::keyLength);
+    return true;
+  };
+  uint32_t now = 0U;
+  for(uint8_t i = 0U; i < SaeResponder::maxAccepted; i++) { IS_TRUE(join(i, now += 1000U)); }
+  for(uint8_t i = 0U; i < SaeResponder::maxAccepted; i++) { IS_TRUE(holds(i)); }
+  for(const uint8_t i : { 4U, 0U }) {              // again: replaced in place, and now the newest
+    IS_TRUE(join(i, now += 1000U));
+    for(uint8_t j = 0U; j < SaeResponder::maxAccepted; j++) { IS_TRUE(holds(j)); }
+  }
+  IS_TRUE(join(8U, now += 1000U));                 // full: the oldest goes
+  IS_FALSE(holds(1U));
+  // cppcheck-suppress useStlAlgorithm
+  for(const uint8_t i : { 0U, 2U, 3U, 4U, 5U, 6U, 7U, 8U }) { IS_TRUE(holds(i)); }
+  uint8_t peer[6];
+  address(3U, peer);
+  ap.forget(peer);
+  // cppcheck-suppress useStlAlgorithm
+  for(const uint8_t i : { 0U, 2U, 4U, 5U, 6U, 7U, 8U }) { IS_TRUE(holds(i)); }
+  IS_FALSE(holds(3U));
+  IS_TRUE(join(9U, now += 1000U));                 // the free place, not the oldest's
+  // cppcheck-suppress useStlAlgorithm
+  for(const uint8_t i : { 0U, 2U, 4U, 5U, 6U, 7U, 8U, 9U }) { IS_TRUE(holds(i)); }
+  const uint8_t zero[6] = { 0U };                  // an empty place belongs to nobody
+  ap.forget(peer);
+  const uint8_t* pmk = nullptr;
+  const uint8_t* pmkid = nullptr;
+  SaeResponder fresh(apCallbacks());
+  IS_TRUE(beginAp(fresh));
+  IS_FALSE(fresh.pmkFor(zero, &pmk, &pmkid));
+  END_IT
+}
+
+bool test_answer_is_not_answered() {
+  IT("leaves a confirm from the accepted state unanswered, so that two ends in it do not go on for ever");
+  SaeResponder ap(apCallbacks());
+  SaeAuth station(stationCallbacks());
+  IS_TRUE(beginAp(ap));
+  IS_TRUE(startStation(station, stationA, password));
+  IS_TRUE(deliver(ap, stationA, fromStation[0].data(), fromStation[0].size(), 0U) == SaeResponder::Outcome::Sent);
+  uint8_t pt[Sae::pointLength];
+  uint8_t pwe[Sae::pointLength];
+  IS_TRUE(ptFor(password, pt) && Sae::derivePweFromPt(pt, stationB, apAddress, pwe));
+  Sae::Exchange peer;                              // a station whose send-confirm the test chooses
+  IS_TRUE(peer.makeCommit(pwe, random));
+  Bytes commit = { 0x03, 0x00, 0x01, 0x00, 0x7e, 0x00, 0x13, 0x00 };
+  commit.insert(commit.end(), peer.ownScalar(), peer.ownScalar() + Sae::scalarLength);
+  commit.insert(commit.end(), peer.ownElement(), peer.ownElement() + Sae::elementLength);
+  ap.forget(stationA);
+  fromAp.clear();
+  IS_TRUE(deliver(ap, stationB, commit.data(), commit.size(), 0U) == SaeResponder::Outcome::Sent);
+  IS_TRUE(peer.processPeerCommit(fromAp[0].body.data() + 8, fromAp[0].body.data() + 8 + Sae::scalarLength, nullptr, 0U));
+  const auto confirm = [&peer](uint16_t sendConfirm) -> Bytes {
+    Bytes b = { 0x03, 0x00, 0x02, 0x00, 0x00, 0x00, static_cast<uint8_t>(sendConfirm & 0xffU), static_cast<uint8_t>(sendConfirm >> 8) };
+    b.resize(b.size() + Sae::keyLength);
+    peer.makeConfirm(sendConfirm, b.data() + 8);
+    return b;
+  };
+  const Bytes first = confirm(1U);
+  IS_TRUE(ap.receive(stationB, first.data(), first.size(), 0U) == SaeResponder::Outcome::Accepted);
+  fromAp.clear();
+  const Bytes answer = confirm(SaeResponder::acceptedSendConfirm);
+  IS_TRUE(ap.receive(stationB, answer.data(), answer.size(), 0U) == SaeResponder::Outcome::Ignored);
+  IS_TRUE(fromAp.empty());
+  for(uint16_t i = 0U; i <= SaeResponder::maxSync; i++) {
+    const Bytes again = confirm(static_cast<uint16_t>(2U + i));
+    IS_TRUE(ap.receive(stationB, again.data(), again.size(), 0U) == ((i < SaeResponder::maxSync) ? SaeResponder::Outcome::Sent : SaeResponder::Outcome::Ignored));
+  }
+  END_IT
+}
+
 int main() {
   SUITE("SaeResponder");
   test_exchange_accepted();
@@ -502,5 +739,13 @@ int main() {
   test_restarted_station();
   test_accepted_pmk_survives_new_commit();
   test_confirm_without_exchange();
+  test_needs_its_callbacks();
+  test_malformed_commit();
+  test_malformed_confirm();
+  test_malformed_token();
+  test_full_of_open_exchanges();
+  test_rate_window_after_a_restart();
+  test_accepted_table();
+  test_answer_is_not_answered();
   FINISH
 }

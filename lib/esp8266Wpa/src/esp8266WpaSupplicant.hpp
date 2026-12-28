@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "esp8266WpaEapol.hpp"
 
@@ -37,7 +38,7 @@ namespace Esp8266Wpa {
       void (*completed)(void* context) = nullptr;
       /// The handshake failed in a way that ends the association.
       void (*deauthenticate)(void* context, uint16_t reason) = nullptr;
-      /// The AP sent a Transition Disable KDE (WPA3 13) in a verified message 3.
+      /// The AP sent a Transition Disable KDE (WPA3 9.3) in a verified message 3 of an SAE connection.
       void (*transitionDisable)(void* context, uint8_t bitmap) = nullptr;
       /// Fills a buffer from a cryptographically secure generator.
       void (*random)(uint8_t* out, size_t length) = nullptr;
@@ -133,10 +134,25 @@ namespace Esp8266Wpa {
     bool ptkSet = false;
     bool ptkInstalled = false;
 
-    uint8_t gtk[32] = { 0U };
-    size_t gtkLength = 0U;
-    uint8_t igtk[16] = { 0U };
-    bool igtkSet = false;
+    /// The group keys in use, one for each key ID the AP may alternate between.
+    template<size_t Count>
+    struct HeldKeys {
+      uint8_t keys[Count][16] = {};               ///< of a TKIP key the temporal key alone
+      uint8_t held = 0U;                          ///< a bit for each slot in use
+
+      [[nodiscard]] bool contains(const uint8_t key[16]) const {
+        for(size_t i = 0U; i < Count; i++) {
+          if(((held & (1U << i)) != 0U) && (memcmp(keys[i], key, sizeof(keys[i])) == 0)) { return true; }
+        }
+        return false;
+      }
+      void hold(size_t slot, const uint8_t key[16]) {
+        memcpy(keys[slot], key, sizeof(keys[slot]));
+        held = static_cast<uint8_t>(held | (1U << slot));
+      }
+    };
+    HeldKeys<3> gtks;                             ///< key IDs 1 to 3
+    HeldKeys<2> igtks;                            ///< key IDs 4 and 5
 
     // Keys of message 3 waiting for message 4 to leave.
     uint8_t pendingGtkKde[34] = { 0U };

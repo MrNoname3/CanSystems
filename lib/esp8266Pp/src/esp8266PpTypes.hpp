@@ -32,18 +32,19 @@ struct RateSched {
 
 // The control block of a frame buffer: the frame's flags; in info the tries spent (bits 4..7), the
 // short and long retries (8..13, 14..19), the access category (20..22) and the NAV (23..31); the
-// rate chosen, the ACK's RSSI, the airtime, a PHY setting, the cipher (bits 0..3), the transmit
-// status, a bit for each transmit callback to call, a group frame held for the next DTIM (bit 0 of
-// psFlags), when the frame was queued and its rate schedule.
+// rate chosen, the ACK's RSSI, the airtime, the hardware key entry (bit 7: the soft AP's), the
+// cipher (bits 0..3), the version of the key its packet number belongs to, the transmit status, a
+// bit for each transmit callback to call, a group frame held for the next DTIM (bit 0 of psFlags),
+// when the frame was queued and its rate schedule.
 struct TxControl {
   uint32_t flags;
   uint32_t info;
   uint8_t rate;
   uint8_t ackRssi;
   uint16_t airtime;
-  uint8_t phy;
+  uint8_t keyEntry;
   uint8_t cipher;
-  uint8_t reserved;
+  uint8_t keyVersion;
   uint8_t status;
   uint32_t callbacks;
   uint32_t psFlags;
@@ -71,6 +72,8 @@ struct EsfBuf {
   EsfBuf* next;
   uint32_t* control;
 };
+
+inline __attribute__((always_inline)) TxControl* controlOf(const EsfBuf* buffer) { return reinterpret_cast<TxControl*>(buffer->control); }
 
 // The rate control state of one peer. phyType is 0 for an 11b peer and 1 for any other. RSSI
 // values are 127 until the first sample. The three bounds are places in table, 0 the fastest:

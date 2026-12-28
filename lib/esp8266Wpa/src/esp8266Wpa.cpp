@@ -29,6 +29,7 @@
 #include "esp8266WpaApCipher.hpp"
 #include "esp8266WpaApSaQuery.hpp"
 #include "esp8266WpaCrypto.hpp"
+#include "esp8266WpaDataFilter.hpp"
 #include "esp8266WpaIe.hpp"
 #include "esp8266WpaPmf.hpp"
 #include "esp8266WpaRandom.hpp"
@@ -150,9 +151,7 @@ namespace Esp8266Wpa {
     constexpr uint8_t typeData = 0x08U;
     constexpr uint32_t flagFromDs = 0x02U;
     constexpr uint32_t flagToDs = 0x01U;
-    constexpr uint8_t flagMoreFragments = 0x04U;
     constexpr uint8_t flagProtected = 0x40U;
-    constexpr uint8_t flagOrder = 0x80U;
     constexpr size_t headerLength = 24U;
     constexpr size_t fcsLength = 4U;
     constexpr size_t beaconFixedLength = 12U;
@@ -237,11 +236,7 @@ namespace Esp8266Wpa {
       uint8_t own[6]{};
       Policy::Decision decision{};
       uint8_t apElements[Supplicant::digestLength]{};
-      bool pairwiseInstalled{};
-      uint64_t unicastPn[17]{};                   // per TID, and [16] for non-QoS frames
-      uint64_t groupPn[4]{};
-      bool groupInstalled[4]{};
-      bool eapolProtected{};                      // of the EAPOL frame being delivered
+      DataFilter data{};
     };
 
     // The association request an access point asked to repeat later.
@@ -597,8 +592,7 @@ namespace Esp8266Wpa {
       SECURITY_LOG("pairwise key -> %d\n", installed);
       if(installed < 0) { return false; }   // a key entry on success, as the SDK checks it
       managementCryptoToSoftware();
-      memset(link.unicastPn, 0, sizeof(link.unicastPn));
-      link.pairwiseInstalled = true;
+      link.data.pairwiseInstalled();
       if(link.decision.pmf) {
         if(pmf()->isActive()) {
           pmf()->rekeyPairwise(tk);
@@ -625,8 +619,7 @@ namespace Esp8266Wpa {
       SECURITY_LOG("group key %u tx %d rsc %02x%02x -> %d\n", keyId, tx, rsc[1], rsc[0], installed);
       if(installed < 0) { return false; }   // a key entry on success, as the SDK checks it
       managementCryptoToSoftware();
-      link.groupPn[keyId] = sequence48(rsc);
-      link.groupInstalled[keyId] = true;
+      link.data.groupInstalled(keyId, sequence48(rsc), cipher == Ie::cipherTkip);
       return true;
     }
 
@@ -1121,69 +1114,19 @@ namespace Esp8266Wpa {
 
     // --- Data frames ----------------------------------------------------------------------
 
-    bool isEapol(const uint8_t* llc, size_t length) {
-      static const uint8_t header[8] = { 0xaaU, 0xaaU, 0x03U, 0x00U, 0x00U, 0x00U, 0x88U, 0x8eU };
-      return (length >= sizeof(header)) && (memcmp(llc, header, sizeof(header)) == 0);
-    }
-
-    // The packet number of a received frame's CCMP header, or of its TKIP IV: TSC1, WEP seed,
-    // TSC0, key ID, TSC2-TSC5.
-    uint64_t receivedPn(const uint8_t* iv, bool tkip) {
-      uint64_t pn = tkip ? (static_cast<uint64_t>(iv[2]) | (static_cast<uint64_t>(iv[0]) << 8U)) : (static_cast<uint64_t>(iv[0]) | (static_cast<uint64_t>(iv[1]) << 8U));
-      for(size_t i = 0U; i < 4U; i++) { pn |= static_cast<uint64_t>(iv[4U + i]) << (16U + 8U * i); }
-      return pn;
-    }
-
-    // The last packet number taken under a key, per TID for the pairwise key (16 for non-QoS
-    // frames), or null while that key is not installed.
-    uint64_t* replayCounter(bool group, uint8_t keyId, size_t tid) {
-      if(group) { return link.groupInstalled[keyId] ? &link.groupPn[keyId] : nullptr; }
-      return link.pairwiseInstalled ? &link.unicastPn[tid] : nullptr;
-    }
-
-    // Data from the AP on an RSN link: no fragments, no A-MSDUs, nothing in plaintext but
-    // EAPOL, and packet numbers that only grow per key and TID (IEEE 802.11-2020 12.5.3.4.4).
-    // The hardware has decrypted the frame already and left the CCMP header in place.
-    Delivery filterData(uint8_t* frame, size_t length) {
-      link.eapolProtected = false;
-      if((link.decision.verdict != Policy::Verdict::Rsn) || ((frame[1] & (flagFromDs | flagToDs)) != flagFromDs) || (memcmp(frame + 10, link.bssid, 6) != 0)) { return Delivery::Pass; }
-      const bool qos = (frame[0] & 0x80U) != 0U;
-      if((frame[0] & 0x40U) != 0U) { return Delivery::Pass; }   // no data: null frames
-      size_t header = headerLength + (qos ? 2U : 0U);
-      if(qos && ((frame[1] & flagOrder) != 0U)) { header += 4U; }
-      if(length < header) { return Delivery::Drop; }
-      if(((frame[1] & flagMoreFragments) != 0U) || ((le16(frame + 22) & 0x000fU) != 0U)) {
-        counters.droppedFragments++;
-        return Delivery::Drop;
+    // Data from the AP on an RSN link; on another the SDK judges alone.
+    Delivery filterData(const uint8_t* frame, size_t length, uint8_t hardwareStatus) {
+      if(link.decision.verdict != Policy::Verdict::Rsn) { return Delivery::Pass; }
+      const DataFilter::Verdict verdict = link.data.receive(frame, length, link.bssid, hardwareStatus);
+      if(verdict == DataFilter::Verdict::Pass) { return Delivery::Pass; }
+      SECURITY_LOG("data dropped %u fc %02x%02x len %u status %u\n", static_cast<uint32_t>(verdict), frame[0], frame[1], static_cast<uint32_t>(length), hardwareStatus);
+      switch(verdict) {
+        case DataFilter::Verdict::Fragment: counters.droppedFragments++; break;
+        case DataFilter::Verdict::Plain: counters.droppedUnprotected++; break;
+        case DataFilter::Verdict::Replay: counters.droppedReplays++; break;
+        default: break;
       }
-      if(qos && ((frame[headerLength] & 0x80U) != 0U)) {
-        counters.droppedFragments++;
-        return Delivery::Drop;
-      }
-      if((frame[1] & flagProtected) == 0U) {
-        if(isEapol(frame + header, length - header)) { return Delivery::Pass; }
-        SECURITY_LOG("plaintext data dropped fc %02x%02x len %u\n", frame[0], frame[1], length);
-        counters.droppedUnprotected++;
-        return Delivery::Drop;
-      }
-      if(length < header + 8U) { return Delivery::Drop; }
-      const uint8_t* const iv = frame + header;
-      const uint8_t keyId = static_cast<uint8_t>(iv[3] >> 6);
-      const bool group = (frame[4] & 0x01U) != 0U;
-      const uint64_t pn = receivedPn(iv, group && (link.decision.groupCipher == Ie::cipherTkip));
-      uint64_t* const counter = replayCounter(group, keyId, qos ? (frame[headerLength] & 0x0fU) : 16U);
-      if(counter == nullptr) {
-        SECURITY_LOG("frame without key %u group %d\n", keyId, group);
-        return Delivery::Drop;
-      }
-      if(pn <= *counter) {
-        SECURITY_LOG("replay key %u group %d pn %u <= %u\n", keyId, group, static_cast<uint32_t>(pn), static_cast<uint32_t>(*counter));
-        counters.droppedReplays++;
-        return Delivery::Drop;
-      }
-      *counter = pn;
-      link.eapolProtected = isEapol(frame + header + 8U, length - header - 8U);
-      return Delivery::Pass;
+      return Delivery::Drop;
     }
 
     // The pairwise key of the BSS as the SDK keeps it, or null.
@@ -1302,7 +1245,8 @@ namespace Esp8266Wpa {
         }
         if((slot.m == nullptr) && (vacant == nullptr)) { vacant = &slot; }
       }
-      uint8_t* const copy = (apTxCallbackRegistered && (vacant != nullptr)) ? static_cast<uint8_t*>(malloc(length + ccmpMicLength)) : nullptr;
+      const bool current = wDevKeyStale(static_cast<const EsfBuf*>(m)) == 0U;
+      uint8_t* const copy = (current && apTxCallbackRegistered && (vacant != nullptr)) ? static_cast<uint8_t*>(malloc(length + ccmpMicLength)) : nullptr;
       size_t newLength = 0U;
       if(copy != nullptr) {
         memcpy(copy, frame, length);
@@ -1550,7 +1494,7 @@ uint32_t sta_input(uint8_t* vifArg, void* m, int32_t rssi, int32_t nf) {
   Delivery delivery = Delivery::Pass;
 
   if(type == typeData) {
-    delivery = filterData(frame, length);
+    delivery = filterData(frame, length, rxStatus(m));
   } else if(type == typeManagement) {
     delivery = filterManagement(m, frame, length, teardown);
   }
@@ -1851,7 +1795,7 @@ void wpa_config_bss(uint8_t* /*ic*/, const uint8_t* bssid) {
 
 int32_t wpa_sm_rx_eapol(const uint8_t* source, uint8_t* frame, size_t length) {
   if(link.active) {
-    const Supplicant::Outcome outcome = supplicant()->receive(source, frame, length, link.eapolProtected);
+    const Supplicant::Outcome outcome = supplicant()->receive(source, frame, length, link.data.eapolProtected());
     SECURITY_LOG("eapol in %u -> %u\n", length, static_cast<uint32_t>(outcome));
     (void)outcome;
   }

@@ -481,6 +481,143 @@ bool test_sae_rejected_groups_salt_changes_keys() {
   END_IT
 }
 
+bool test_key_wrap_lengths() {
+  IT("wraps and unwraps only whole 64-bit blocks, two of them or more");
+  const std::vector<uint8_t> kek = hex("000102030405060708090a0b0c0d0e0f");
+  for(size_t length = 0U; length <= 48U; length++) {
+    std::vector<uint8_t> plain(length, 0x5aU);
+    std::vector<uint8_t> wrapped(length + 8U, 0U);
+    IS_EQUAL(Crypto::aesKeyWrap(kek.data(), plain.data(), length, wrapped.data()), (length >= 16U) && ((length % 8U) == 0U));
+  }
+  // One block, for which RFC 3394 has no wrap, under a value that would pass the check.
+  std::vector<uint8_t> shortest(16U, 0xa6U);
+  for(size_t length = 0U; length <= 16U; length++) { IS_FALSE(Crypto::aesKeyUnwrap(kek.data(), shortest.data(), length, shortest.data())); }
+  std::vector<uint8_t> plain(24U, 0x5aU);
+  std::vector<uint8_t> wrapped(40U, 0U);
+  IS_TRUE(Crypto::aesKeyWrap(kek.data(), plain.data(), plain.size(), wrapped.data()));
+  for(size_t extra = 1U; extra < 8U; extra++) {
+    std::vector<uint8_t> out(40U, 0U);
+    IS_FALSE(Crypto::aesKeyUnwrap(kek.data(), wrapped.data(), 32U + extra, out.data()));
+  }
+  END_IT
+}
+
+bool test_cut_protected_frames() {
+  IT("refuses a CCMP or BIP frame of any shorter length without reading past it");
+  const std::vector<uint8_t> tk = hex(dataTk);
+  const std::vector<uint8_t> whole = hex(qosProtected);
+  for(size_t length = 0U; length < whole.size(); length++) {
+    std::vector<uint8_t> cut(whole.begin(), whole.begin() + static_cast<std::vector<uint8_t>::difference_type>(length));
+    uint64_t pn = 0U;
+    IS_FALSE(Crypto::ccmpDecrypt(tk.data(), cut.data(), length, &pn));
+    IS_EQUAL(Crypto::ccmpUnprotectManagement(tk.data(), cut.data(), length, &pn), 0U);
+    if(length < 26U + 8U) { IS_EQUAL(Crypto::ccmpEncrypt(tk.data(), cut.data(), length), 0U); }
+    if(length < 24U) { IS_EQUAL(Crypto::ccmpProtectManagement(tk.data(), 1U, 0U, cut.data(), length), 0U); }
+  }
+  std::vector<uint8_t> noExtIv = whole;
+  noExtIv[26U + 3U] = 0U;
+  uint64_t pn = 0U;
+  IS_FALSE(Crypto::ccmpDecrypt(tk.data(), noExtIv.data(), noExtIv.size(), &pn));
+  IS_EQUAL(Crypto::ccmpEncrypt(tk.data(), noExtIv.data(), noExtIv.size() - 8U), 0U);
+  const std::vector<uint8_t> igtk = hex("4ea9543e09cf2b1eca66ffc58bdecbcf");
+  const std::vector<uint8_t> signedFrame = hex("c0000000ffffffffffff020000000000020000000000090002004c10040004000000000048dfbfa7b8278872");
+  uint16_t keyId = 0U;
+  for(size_t length = 0U; length < signedFrame.size(); length++) {
+    const std::vector<uint8_t> cut(signedFrame.begin(), signedFrame.begin() + static_cast<std::vector<uint8_t>::difference_type>(length));
+    IS_FALSE(Crypto::bipVerify(igtk.data(), cut.data(), length, &keyId, &pn));
+  }
+  END_IT
+}
+
+bool test_bip_needs_the_element() {
+  IT("BIP refuses a correctly signed frame whose last element is not a whole MME");
+  const std::vector<uint8_t> igtk = hex("4ea9543e09cf2b1eca66ffc58bdecbcf");
+  // cppcheck-suppress useStlAlgorithm
+  for(const size_t at : { size_t{ 26U }, size_t{ 27U } }) {   // the element's ID and length
+    std::vector<uint8_t> frame = hex("c0000000ffffffffffff020000000000020000000000090002004c1004000400000000000000000000000000");
+    frame[at] ^= 0x01U;
+    std::vector<uint8_t> aad(frame.begin(), frame.begin() + 2);
+    aad.insert(aad.end(), frame.begin() + 4, frame.begin() + 22);
+    const Crypto::Chunk chunks[2] = { { aad.data(), aad.size() }, { frame.data() + 24, frame.size() - 24U } };
+    uint8_t mac[16];
+    Crypto::aesCmac128(igtk.data(), chunks, 2U, mac);
+    memcpy(frame.data() + frame.size() - 8U, mac, 8U);
+    uint16_t keyId = 0U;
+    uint64_t ipn = 0U;
+    IS_FALSE(Crypto::bipVerify(igtk.data(), frame.data(), frame.size(), &keyId, &ipn));
+  }
+  END_IT
+}
+
+bool test_ccmp_ht_control() {
+  IT("CCMP leaves the HT Control field and the Order bit of a QoS frame out of what it authenticates");
+  const std::vector<uint8_t> tk = hex(dataTk);
+  std::vector<uint8_t> frame = hex(qosPlain);
+  const std::vector<uint8_t> expected = hex(qosProtected);
+  frame[1] |= 0x80U;
+  frame.insert(frame.begin() + 26, { 1U, 2U, 3U, 4U });
+  const size_t length = frame.size();
+  frame.resize(length + 8U);
+  IS_EQUAL(Crypto::ccmpEncrypt(tk.data(), frame.data(), length), frame.size());
+  IS_EQUAL(memcmp(frame.data() + 30, expected.data() + 26, expected.size() - 26U), 0);
+  uint64_t pn = 0U;
+  IS_TRUE(Crypto::ccmpDecrypt(tk.data(), frame.data(), frame.size(), &pn));
+  std::vector<uint8_t> toDsManagement = hex("c0000000020000000100020000000000020000000000600002000000000000000000000000000000");
+  toDsManagement[1] = 0x03U;                         // only a data frame has a fourth address
+  IS_EQUAL(Crypto::macHeaderLength(toDsManagement.data()), 24U);
+  END_IT
+}
+
+bool test_sae_hunt_boundaries() {
+  IT("SAE hunting-and-pecking refuses an empty or oversized password, and gives no element before its 40 rounds");
+  uint8_t pwe[Sae::pointLength];
+  const std::vector<uint8_t> longest(Sae::maxPasswordLength + 1U, 0x61U);
+  Sae::HuntAndPeck hunt;
+  IS_FALSE(hunt.begin(saeAddr1.data(), saeAddr2.data(), longest.data(), 0U, testRandom));
+  IS_FALSE(hunt.begin(saeAddr1.data(), saeAddr2.data(), longest.data(), longest.size(), testRandom));
+  IS_FALSE(hunt.begin(saeAddr1.data(), saeAddr2.data(), longest.data(), 8U, nullptr));
+  IS_TRUE(hunt.step());                              // not begun: nothing to do, and no element
+  IS_FALSE(hunt.finish(pwe));
+  IS_TRUE(hunt.begin(saeAddr1.data(), saeAddr2.data(), longest.data(), Sae::maxPasswordLength, testRandom));
+  for(uint8_t i = 1U; i < Sae::HuntAndPeck::minRounds; i++) { IS_FALSE(hunt.step()); }
+  IS_FALSE(hunt.finish(pwe));
+  IS_TRUE(hunt.begin(saeAddr1.data(), saeAddr2.data(), longest.data(), Sae::maxPasswordLength, testRandom));
+  while(!hunt.step()) {}
+  IS_TRUE(hunt.step());                              // over: a further step changes nothing
+  IS_TRUE(hunt.finish(pwe));
+  IS_FALSE(hunt.finish(pwe));                        // the secrets are gone
+  END_IT
+}
+
+bool test_sae_refuses_points_off_the_curve() {
+  IT("SAE makes nothing from a password element off the curve, nor from an empty SSID or password");
+  uint8_t pt[Sae::pointLength];
+  uint8_t pwe[Sae::pointLength];
+  IS_FALSE(Sae::derivePt(bytes("byteme"), 0U, bytes(saePassword), strlen(saePassword), nullptr, 0U, pt));
+  IS_FALSE(Sae::derivePt(bytes("byteme"), 6U, bytes(saePassword), 0U, nullptr, 0U, pt));
+  IS_TRUE(Sae::derivePt(bytes("byteme"), 6U, bytes(saePassword), strlen(saePassword), nullptr, 0U, pt));
+  pt[40] ^= 0x01U;
+  IS_FALSE(Sae::derivePweFromPt(pt, saeAddr1.data(), saeAddr2.data(), pwe));
+  IS_NOT_EQUAL(huntJ10(pwe), 0U);
+  Sae::Exchange exchange;
+  IS_FALSE(exchange.makeCommit(pwe, nullptr));
+  pwe[40] ^= 0x01U;
+  IS_FALSE(exchange.makeCommitWith(pwe, saeRand.data(), saeMask.data()));
+  END_IT
+}
+
+bool test_sae_refuses_a_small_own_scalar() {
+  IT("SAE refuses a rand and mask whose sum is 0 or 1 modulo the group's order");
+  uint8_t pwe[Sae::pointLength];
+  IS_NOT_EQUAL(huntJ10(pwe), 0U);
+  const std::vector<uint8_t> two = hex("0000000000000000000000000000000000000000000000000000000000000002");
+  Sae::Exchange exchange;
+  IS_FALSE(exchange.makeCommitWith(pwe, two.data(), hex("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc63254f").data()));
+  IS_FALSE(exchange.makeCommitWith(pwe, two.data(), hex("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550").data()));
+  IS_TRUE(exchange.makeCommitWith(pwe, two.data(), two.data()));
+  END_IT
+}
+
 int main() {
   SUITE("Esp8266Wpa");
   test_prf_sha1_vectors();
@@ -509,5 +646,12 @@ int main() {
   test_sae_rejects_small_rand();
   test_sae_hash_to_element_pwe();
   test_sae_rejected_groups_salt_changes_keys();
+  test_key_wrap_lengths();
+  test_cut_protected_frames();
+  test_bip_needs_the_element();
+  test_ccmp_ht_control();
+  test_sae_hunt_boundaries();
+  test_sae_refuses_points_off_the_curve();
+  test_sae_refuses_a_small_own_scalar();
   FINISH
 }

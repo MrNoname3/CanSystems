@@ -37,6 +37,7 @@ namespace {
     int32_t deauths = 0;
     uint16_t reason = 0U;
     bool failGroupInstall = false;
+    bool failPairwiseInstall = false;
     int32_t integrityInstalls = 0;
     uint16_t integrityKeyId = 0U;
     Bytes igtk;
@@ -58,6 +59,7 @@ namespace {
     return true;
   }
   bool apPairwise(void*, const Authenticator::Station&, const uint8_t tk[16]) {
+    if(ap.failPairwiseInstall) { return false; }
     ap.pairwiseInstalls++;
     ap.pairwiseTk.assign(tk, tk + 16);
     return true;
@@ -321,6 +323,39 @@ namespace {
   uint16_t infoOf(const Bytes& frame) {
     return static_cast<uint16_t>((frame[5] << 8) | frame[6]);
   }
+
+  // A handshake up to the station's answer to message 1 (0), message 3 (1) or group message 1 (2),
+  // which waits in `answer`; with the station's keys the test can sign what it likes instead.
+  struct Reached {
+    Pair pair;
+    Eapol::Ptk ptk{};
+    Bytes answer;
+
+    bool reach(uint8_t which) {
+      fresh();
+      if(!pair.begin() || !pair.associate()) { return false; }
+      const Bytes m1 = ap.toStation.front();
+      for(uint8_t i = 0U; i <= which; i++) {
+        if((i == 2U) && !pair.authenticator.rekeyGroup(pair.now)) { return false; }
+        Bytes f = ap.toStation.front();
+        ap.toStation.pop_front();
+        if(pair.supplicant.receive(apAddress, f.data(), f.size(), i == 2U) != Supplicant::Outcome::Answered) { return false; }
+        if(i == 1U) { pair.supplicant.transmitted(); }
+        answer = sta.toAp.front();
+        sta.toAp.pop_front();
+        if(i == 0U) { Eapol::derivePtk(Ie::akmPsk, pair.staPmk, staAddress, apAddress, m1.data() + 4 + 13, answer.data() + 4 + 13, ptk); }
+        Bytes copy = answer;
+        if(i < which) { (void)pair.authenticator.receive(pair.station, copy.data(), copy.size(), pair.now); }
+      }
+      return true;
+    }
+
+    Authenticator::Outcome deliverSigned(Bytes f) {
+      memset(f.data() + 4 + 77, 0, 16U);
+      Eapol::writeMic(Ie::akmPsk, ptk.kck, f.data(), f.size());
+      return pair.authenticator.receive(pair.station, f.data(), f.size(), pair.now);
+    }
+  };
 
 }  // namespace
 
@@ -906,6 +941,232 @@ bool test_begin_needs_the_group_key_in() {
   END_IT
 }
 
+bool test_begin_needs_every_callback() {
+  IT("refuses to serve without any one of the callbacks it cannot do without");
+  uint8_t pmk[32] = { 0U };
+  for(uint8_t i = 0U; i < 7U; i++) {
+    fresh();
+    Authenticator::Callbacks c = apCallbacks();
+    if(i == 0U) { c.send = nullptr; }
+    if(i == 1U) { c.installPairwise = nullptr; }
+    if(i == 2U) { c.installGroup = nullptr; }
+    if(i == 3U) { c.authorize = nullptr; }
+    if(i == 4U) { c.deauthenticate = nullptr; }
+    if(i == 5U) { c.random = nullptr; }
+    Authenticator a{ c };
+    IS_EQUAL(a.begin(apAddress, Authenticator::Config(), pmk), i == 6U);
+    IS_EQUAL(ap.integrityInstalls, 0);               // no PMF, no IGTK
+  }
+  END_IT
+}
+
+bool test_admit_malformed_elements() {
+  IT("admits no station on a missing, cut or foreign element, with other group ciphers, twice or while not serving");
+  fresh();
+  Pair p;
+  p.config.pmf = Authenticator::Pmf::Capable;
+  p.config.sae = true;
+  const Bytes good = rsnElement(Ie::cipherCcmp, Ie::akmPsk, Ie::capabilityMfpc);
+  IS_FALSE(p.authenticator.admit(p.station, good.data(), good.size()));
+  IS_TRUE(p.begin());
+  IS_FALSE(p.authenticator.start(p.station, p.now));   // not admitted yet
+  IS_FALSE(p.authenticator.admit(p.station, nullptr, good.size()));
+  IS_FALSE(p.authenticator.needsFreshSae(nullptr, good.size(), nullptr));
+  const Bytes sae = rsnElement(Ie::cipherCcmp, Ie::akmSae, Ie::capabilityMfpc);
+  for(size_t length = 0U; length < good.size(); length++) {
+    const Bytes cut(good.begin(), good.begin() + static_cast<Bytes::difference_type>(length));
+    IS_FALSE(p.authenticator.admit(p.station, cut.data(), cut.size()));
+    const Bytes saeCut(sae.begin(), sae.begin() + static_cast<Bytes::difference_type>(length));
+    IS_FALSE(p.authenticator.needsFreshSae(saeCut.data(), saeCut.size(), nullptr));
+  }
+  Bytes other = good;
+  other[0] = 0xddU;
+  IS_FALSE(p.authenticator.admit(p.station, other.data(), other.size()));
+  other = sae;
+  other[0] = 0xddU;
+  IS_FALSE(p.authenticator.needsFreshSae(other.data(), other.size(), nullptr));
+  other = good;
+  other[7] = Ie::cipherTkip;                         // the group cipher
+  IS_FALSE(p.authenticator.admit(p.station, other.data(), other.size()));
+  Bytes managed = good;                              // no PMKID, then a group management cipher
+  managed.insert(managed.end(), { 0x00, 0x00, 0x00, 0x0f, 0xac, 11U });
+  managed[1] = static_cast<uint8_t>(managed.size() - 2U);
+  IS_FALSE(p.authenticator.admit(p.station, managed.data(), managed.size()));
+  managed[20] = 0U;                                  // without PMF it does not matter
+  IS_TRUE(p.authenticator.admit(p.station, managed.data(), managed.size()));
+  IS_FALSE(p.authenticator.admit(p.station, good.data(), good.size()));
+  p.authenticator.end();
+  IS_FALSE(p.authenticator.start(p.station, p.now));
+  IS_FALSE(p.authenticator.rekeyGroup(p.now));
+  IS_TRUE(ap.sent.empty());
+  END_IT
+}
+
+bool test_signed_key_information() {
+  IT("takes no validly signed message 2, message 4 or group message 2 with a key information bit turned over");
+  for(uint8_t which = 0U; which < 3U; which++) {
+    Reached r;
+    IS_TRUE(r.reach(which));
+    for(uint8_t bit = 0U; bit < 16U; bit++) {
+      if((bit == 12U) || (bit >= 14U)) { continue; }   // Encrypted and two reserved bits say nothing here
+      Bytes f = r.answer;
+      f[(bit < 8U) ? 6U : 5U] ^= static_cast<uint8_t>(1U << (bit % 8U));
+      IS_TRUE(r.deliverSigned(f) == Authenticator::Outcome::Ignored);
+    }
+    for(const size_t at : { size_t{ 1U }, size_t{ 4U } }) {   // the packet type and the descriptor
+      Bytes f = r.answer;
+      f[at] ^= 0x01U;
+      IS_TRUE(r.deliverSigned(f) == Authenticator::Outcome::Ignored);
+    }
+    Bytes forged = r.answer;
+    forged[4U + 77U] ^= 0x01U;
+    IS_TRUE(r.pair.authenticator.receive(r.pair.station, forged.data(), forged.size(), r.pair.now) == Authenticator::Outcome::Ignored);
+    const Authenticator::Outcome right[3] = { Authenticator::Outcome::Answered, Authenticator::Outcome::Authorized, Authenticator::Outcome::Rekeyed };
+    IS_TRUE(r.deliverSigned(r.answer) == right[which]);
+  }
+  END_IT
+}
+
+bool test_cut_answers() {
+  IT("ignores every answer that is cut short, whether its length fields say so or not");
+  for(uint8_t which = 0U; which < 3U; which++) {
+    Reached r;
+    IS_TRUE(r.reach(which));
+    for(size_t length = 0U; length < r.answer.size(); length++) {
+      Bytes cut(r.answer.begin(), r.answer.begin() + static_cast<Bytes::difference_type>(length));
+      IS_TRUE(r.pair.authenticator.receive(r.pair.station, cut.data(), cut.size(), r.pair.now) == Authenticator::Outcome::Ignored);
+      if(length < 4U) { continue; }
+      cut[3] = static_cast<uint8_t>(length - 4U);    // the body as long as what is left
+      const Authenticator::Outcome outcome = (length < 4U + 95U) ? r.pair.authenticator.receive(r.pair.station, cut.data(), cut.size(), r.pair.now) : r.deliverSigned(cut);
+      IS_TRUE(outcome == Authenticator::Outcome::Ignored);
+    }
+  }
+  END_IT
+}
+
+bool test_signed_message2_key_data() {
+  IT("sends a station away whose signed message 2 has no RSN element, two of them or a broken list");
+  for(uint8_t i = 0U; i < 4U; i++) {
+    Reached r;
+    IS_TRUE(r.reach(0U));
+    const Bytes rsn = r.pair.staRsn;
+    Bytes keyData;
+    if(i == 1U) { keyData = { 0xddU, 0x04U, 1U, 2U, 3U, 4U }; }
+    if(i >= 2U) { keyData = rsn; }
+    if(i == 2U) { keyData.insert(keyData.end(), rsn.begin(), rsn.end()); }
+    if(i == 3U) { keyData.insert(keyData.end(), { 0xddU, 0x20U, 1U }); }
+    Bytes f(r.answer.begin(), r.answer.begin() + 4 + 95);
+    f.insert(f.end(), keyData.begin(), keyData.end());
+    f[3] = static_cast<uint8_t>(95U + keyData.size());
+    f[4U + 94U] = static_cast<uint8_t>(keyData.size());
+    IS_TRUE(r.deliverSigned(f) == Authenticator::Outcome::Failed);
+    IS_EQUAL(ap.deauths, 1);
+    IS_EQUAL(ap.sent.size(), 1U);                    // no message 3
+  }
+  END_IT
+}
+
+bool test_pairwise_key_not_in() {
+  IT("authorizes no station whose pairwise key could not be installed");
+  Reached r;
+  IS_TRUE(r.reach(1U));
+  ap.failPairwiseInstall = true;
+  IS_TRUE(r.deliverSigned(r.answer) == Authenticator::Outcome::Failed);
+  IS_EQUAL(ap.authorizations, 0);
+  IS_EQUAL(ap.deauths, 1);
+  IS_FALSE(r.pair.station.isAuthorized());
+  END_IT
+}
+
+bool test_message1_is_repeated_as_it_was() {
+  IT("repeats message 1, not a later one, to a station that has not answered it");
+  fresh();
+  Pair p;
+  IS_TRUE(p.begin());
+  IS_TRUE(p.associate());
+  IS_TRUE(p.authenticator.tick(p.now + Authenticator::retryMs));
+  IS_EQUAL(ap.sent.size(), 2U);
+  Bytes again = ap.sent[1];
+  IS_EQUAL(replayOf(again), replayOf(ap.sent[0]) + 1U);
+  setReplay(again, replayOf(ap.sent[0]));
+  IS_TRUE(again == ap.sent[0]);
+  END_IT
+}
+
+bool test_new_group_keys_are_drawn() {
+  IT("draws both group keys of a rekey at random, and an IGTK only with PMF");
+  for(const bool pmf : { false, true }) {
+    fresh();
+    Pair p;
+    p.config.pmf = pmf ? Authenticator::Pmf::Capable : Authenticator::Pmf::Disabled;
+    IS_TRUE(p.begin());
+    const Bytes first = ap.gtk;
+    const Bytes firstIntegrity = ap.igtk;
+    IS_TRUE(p.authenticator.rekeyGroup(p.now));      // no station: done at once
+    IS_FALSE(p.authenticator.isRekeying());
+    IS_EQUAL(ap.groupInstalls, 2);
+    IS_TRUE((ap.gtk != first) && (ap.gtk != Bytes(16U, 0U)));
+    IS_EQUAL(ap.integrityInstalls, pmf ? 2 : 0);
+    if(pmf) { IS_TRUE((ap.igtk != firstIntegrity) && (ap.igtk != Bytes(16U, 0U)) && (ap.igtk != ap.gtk)); }
+  }
+  END_IT
+}
+
+bool test_removing_one_of_two_stations() {
+  IT("goes on with the other station when one of the two is removed");
+  for(const bool older : { false, true }) {
+    fresh();
+    Pair p;
+    Second second;
+    IS_TRUE(p.begin());
+    IS_TRUE(p.associate());
+    IS_TRUE(second.join(p.authenticator, p.assocRsn, p.now));
+    IS_EQUAL(ap.toStation.size(), 1U);
+    IS_EQUAL(ap.toSecond.size(), 1U);
+    p.authenticator.remove(older ? p.station : second.station);
+    IS_TRUE(p.authenticator.tick(p.now + Authenticator::retryMs));
+    IS_EQUAL(ap.toStation.size(), older ? 1U : 2U);
+    IS_EQUAL(ap.toSecond.size(), older ? 2U : 1U);
+    p.authenticator.end();                           // before the second station goes
+  }
+  END_IT
+}
+
+bool test_works_without_sequences() {
+  IT("gives zero sequence counters when nothing tells it the current ones");
+  fresh();
+  Authenticator::Callbacks c = apCallbacks();
+  c.groupSequence = nullptr;
+  c.integrityGroupSequence = nullptr;
+  Authenticator::Station station{ staAddress, nullptr };   // outlives the authenticator
+  Authenticator a{ c };
+  Authenticator::Config config;
+  config.pmf = Authenticator::Pmf::Capable;
+  uint8_t pmk[32];
+  memset(pmk, 0x5a, sizeof(pmk));
+  IS_TRUE(a.begin(apAddress, config, pmk));
+  Pair p;
+  p.config = config;
+  p.staPmf = true;
+  p.assocRsn = rsnElement(Ie::cipherCcmp, Ie::akmPsk, Ie::capabilityMfpc);
+  p.staRsn = p.assocRsn;
+  IS_TRUE(p.begin());                                // for its supplicant
+  IS_TRUE(a.admit(station, p.assocRsn.data(), p.assocRsn.size()) && a.start(station, 0U));
+  for(uint8_t i = 0U; i < 2U; i++) {
+    Bytes f = ap.toStation.front();
+    ap.toStation.pop_front();
+    (void)p.supplicant.receive(apAddress, f.data(), f.size(), false);
+    f = sta.toAp.front();
+    sta.toAp.pop_front();
+    (void)a.receive(station, f.data(), f.size(), 0U);
+  }
+  p.supplicant.transmitted();
+  IS_TRUE(station.isAuthorized());
+  IS_TRUE(sta.rsc == Bytes(6U, 0U));
+  IS_TRUE(sta.ipn == Bytes(6U, 0U));
+  END_IT
+}
+
 int main() {
   SUITE("WifiAuthenticator");
   test_handshake_with_own_supplicant();
@@ -931,5 +1192,15 @@ int main() {
   test_group_rekey_timeout();
   test_group_rekey_station_leaving();
   test_group_rekey_joining_station();
+  test_begin_needs_every_callback();
+  test_admit_malformed_elements();
+  test_signed_key_information();
+  test_cut_answers();
+  test_signed_message2_key_data();
+  test_pairwise_key_not_in();
+  test_message1_is_repeated_as_it_was();
+  test_new_group_keys_are_drawn();
+  test_removing_one_of_two_stations();
+  test_works_without_sequences();
   FINISH
 }

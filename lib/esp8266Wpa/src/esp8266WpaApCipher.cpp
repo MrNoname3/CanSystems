@@ -138,9 +138,10 @@ namespace Esp8266Wpa {
       if((frame[1] & directionMask) != toDs) { return nullptr; }
       slot = nonQosSlot;
       if((frame[0] & subtypeQos) != 0U) {
-        const size_t qc = macHeader - (((frame[1] & fcOrder) != 0U) ? 6U : 2U);
-        if(length <= qc) { return nullptr; }
-        slot = frame[qc] & 0x0fU;
+        // An HT Control field, which the Order bit announces, is never taken: the bit is outside
+        // the MIC, and set by anyone it would shift where the packet number is read.
+        if(((frame[1] & fcOrder) != 0U) || (length < macHeader)) { return nullptr; }
+        slot = frame[macHeader - 2U] & 0x0fU;
       }
     } else if(type != typeManagement) {
       return nullptr;

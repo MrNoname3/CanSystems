@@ -185,6 +185,59 @@ bool test_comeback_read() {
   END_IT
 }
 
+bool test_a_new_query_after_the_last() {
+  IT("asks a station again that associates anew after its last query ended, answered or not");
+  // cppcheck-suppress useStlAlgorithm
+  for(const bool answered : { false, true }) {
+    ApSaQuery q(callbacks());
+    const Bytes request = frame(0x00U, station, assocBody);
+    IS_TRUE(receive(q, request, true, 0U) == ApSaQuery::Verdict::Comeback);
+    IS_EQUAL(sent.size(), 1U);
+    if(answered) {
+      Bytes response = sent[0].body;
+      response[1] = 2U;                              // neither a request nor a response
+      IS_TRUE(receive(q, frame(0xd0U, station, response), true, 1U) == ApSaQuery::Verdict::Consumed);
+      IS_TRUE(q.running(station.data()));
+      response[1] = 1U;
+      IS_TRUE(receive(q, frame(0xd0U, station, response), true, 1U) == ApSaQuery::Verdict::Consumed);
+    } else {
+      IS_FALSE(q.tick(ApSaQuery::timeoutMs));
+    }
+    IS_FALSE(q.running(station.data()));
+    q.forget(station.data());                        // nothing left to forget
+    IS_TRUE(receive(q, request, true, 2000U) == ApSaQuery::Verdict::Comeback);
+    IS_EQUAL(sent.size(), 2U);
+    IS_TRUE(q.running(station.data()));
+  }
+  END_IT
+}
+
+bool test_cut_frames() {
+  IT("passes a frame without a whole header or category, and answers no cut query");
+  ApSaQuery q(callbacks());
+  const Bytes request = frame(0xd0U, station, { 0x08, 0x00, 0xab, 0xcd });
+  for(size_t length = 0U; length < request.size(); length++) {
+    const Bytes cut(request.begin(), request.begin() + static_cast<Bytes::difference_type>(length));
+    IS_TRUE(receive(q, cut, true, 0U) == ((length > 24U) ? ApSaQuery::Verdict::Consumed : ApSaQuery::Verdict::Pass));
+  }
+  Bytes notAction = request;
+  notAction[0] = 0x40U;                              // a probe request whose body begins like one
+  IS_TRUE(receive(q, notAction, true, 0U) == ApSaQuery::Verdict::Pass);
+  IS_TRUE(sent.empty());
+  END_IT
+}
+
+bool test_expires_without_a_listener() {
+  IT("ends an unanswered query also when nobody asked to be told");
+  ApSaQuery::Callbacks c = callbacks();
+  c.expired = nullptr;
+  ApSaQuery q(c);
+  IS_TRUE(receive(q, frame(0x00U, station, assocBody), true, 0U) == ApSaQuery::Verdict::Comeback);
+  IS_FALSE(q.tick(ApSaQuery::timeoutMs));
+  IS_FALSE(q.running(station.data()));
+  END_IT
+}
+
 int main() {
   SUITE("ApSaQuery");
   test_answers_request();
@@ -194,5 +247,8 @@ int main() {
   test_comeback_body();
   test_comeback_read();
   test_authentication_kept();
+  test_a_new_query_after_the_last();
+  test_cut_frames();
+  test_expires_without_a_listener();
   FINISH
 }

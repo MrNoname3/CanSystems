@@ -75,6 +75,8 @@ namespace {
   constexpr uint32_t barPriority = 32U;
   constexpr uint32_t barSignal = 6U;
   constexpr uint32_t disableSettleUs = 34U;
+  constexpr uint32_t staleStepUs = 50U;
+  constexpr uint32_t staleWaitUs = 20000U;     // a full frame at 1 Mbit/s with its backoff
   constexpr int8_t noRssi = 127;
   constexpr uint8_t retryBit = 8U;
 
@@ -174,8 +176,6 @@ namespace {
   inline __attribute__((always_inline)) volatile uint32_t& acReg(uint32_t index, uint32_t offset) {
     return *reinterpret_cast<volatile uint32_t*>(macBase + offset - (acStride * index));
   }
-
-  inline __attribute__((always_inline)) TxControl* controlOf(const EsfBuf* buffer) { return reinterpret_cast<TxControl*>(buffer->control); }
 
   inline __attribute__((always_inline)) uint32_t tidOf(uint32_t flags) { return (flags >> 2U) & 0xfU; }
 
@@ -292,7 +292,7 @@ namespace {
   }
 
   inline __attribute__((always_inline)) uint32_t lengthWord(const TxControl* control, uint32_t length) {
-    return (length & 0xfffU) | ((control->rate & 0xfU) << 12U) | (static_cast<uint32_t>(control->phy) << 16U) | (control->rate >= firstHtRate ? lengthHt : 0U);
+    return (length & 0xfffU) | ((control->rate & 0xfU) << 12U) | (static_cast<uint32_t>(control->keyEntry) << 16U) | (control->rate >= firstHtRate ? lengthHt : 0U);
   }
 
   inline __attribute__((always_inline)) uint32_t htWord(const TxControl* control, uint32_t length) {
@@ -668,7 +668,7 @@ namespace {
   uint32_t IRAM_ATTR lmacRetryTxFrame(Ac* ac, uint32_t waiting) {
     EsfBuf* buffer = ac->frame;
     TxControl* control = controlOf(buffer);
-    if((control->flags & frameDisabled) != 0U) {
+    if((control->flags & frameDisabled) != 0U || wDevKeyStale(buffer) != 0U) {
       ac->frame = nullptr;
       ac->state = stateIdle;
       lmacDiscardAgedMSDU(ac, buffer, 1U);
@@ -882,10 +882,30 @@ void IRAM_ATTR lmacProcessCollision(uint32_t index) {
   }
 }
 
-// The frame has waited out its lifetime, but for 5 TU.
+// Whether a frame is to be dropped: it is within 5 TU of its lifetime's end, or its key has gone.
 uint32_t IRAM_ATTR lmacMSDUAged(const EsfBuf* buffer) {
+  if(wDevKeyStale(buffer) != 0U) { return 1U; }
   const uint32_t spent = *reinterpret_cast<volatile uint32_t*>(macClock) - controlOf(buffer)->queuedAt;
   return ((lmacConfMib.lifetime - lifetimeFloor) << 10U) < spent ? 1U : 0U;
+}
+
+// Waits until the MAC has done with a frame whose key is about to change. It is not sent again, so
+// one attempt is all there is to wait for; a category that hangs longer has its frame taken away.
+void lmacAwaitStale() {
+  for(uint32_t index = 0U; index < acs; index++) {
+    const Ac* const ac = acAt(index);
+    const auto busy = [ac]() -> bool {
+      const EsfBuf* const frame = ac->frame;
+      const EsfBuf* const onAir = our_tx_eb;
+      return ac->state != stateIdle && ((frame != nullptr && wDevKeyStale(frame) != 0U) || (onAir != nullptr && acOf(controlOf(onAir)) == ac->index && wDevKeyStale(onAir) != 0U));
+    };
+    uint32_t waited = 0U;
+    while(busy() && waited < staleWaitUs) {
+      ets_delay_us(staleStepUs);
+      waited += staleStepUs;
+    }
+    if(busy()) { lmacDisableTransmit(index); }
+  }
 }
 
 void IRAM_ATTR lmacProcessCtsTimeout(uint32_t index) {

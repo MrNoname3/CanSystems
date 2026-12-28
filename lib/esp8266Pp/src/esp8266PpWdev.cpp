@@ -198,6 +198,17 @@ namespace {
 
   inline __attribute__((always_inline)) uint32_t keyEntry(uint32_t entry) { return keyBase + entry * keyEntryBytes; }
 
+  constexpr uint32_t frameHardwareKey = 1U << 6U;  // TxControl flag: the MAC encrypts the frame
+  uint8_t keyVersions[keyEntries];               // 0..254
+
+  // Before an entry's key changes: the frames made for it are stale from here on, and the one the
+  // MAC may be sending is waited out.
+  void changeKey(uint32_t entry) {
+    if(entry >= keyEntries) { return; }
+    keyVersions[entry] = static_cast<uint8_t>((keyVersions[entry] + 1U) % 255U);
+    lmacAwaitStale();
+  }
+
   inline __attribute__((always_inline)) uint32_t icWord(uint32_t offset) { return *reinterpret_cast<const uint32_t*>(g_ic + offset); }
 
   // Writes the channel's number into a received header's third word.
@@ -780,6 +791,18 @@ int32_t wDev_Is_Mac_Key_Exist(const uint8_t* mac, uint32_t keyIndex) {
   return 0;
 }
 
+// Which key an entry holds, 1..255: another number after every change.
+uint32_t wDevKeyVersion(uint32_t entry) { return entry < keyEntries ? keyVersions[entry] + 1U : 0U; }
+
+// Whether the key a frame was given its packet number for is no longer in its entry: the MAC would
+// send it under a removed key, or repeat the packet number under the one that came after.
+uint32_t IRAM_ATTR wDevKeyStale(const EsfBuf* buffer) {
+  const TxControl* const control = controlOf(buffer);
+  if((control->flags & frameHardwareKey) == 0U || control->keyVersion == 0U) { return 0U; }
+  const uint32_t entry = control->keyEntry & 0x7fU;
+  return entry >= keyEntries || keyVersions[entry] + 1U != control->keyVersion ? 1U : 0U;
+}
+
 // Writes a key entry: the peer's address, the cipher and its mode, the interface and key index,
 // and the key. Algorithm 5 is CCMP in the mode 1 entries flag.
 void wDev_Insert_KeyEntry(uint32_t algorithm, uint32_t interface, uint32_t keyIndex, const uint8_t* mac, uint32_t entry, const uint8_t* key, uint32_t keyLength) {
@@ -799,6 +822,7 @@ void wDev_Insert_KeyEntry(uint32_t algorithm, uint32_t interface, uint32_t keyIn
   const uint32_t bit = 1U << (entry & 0x1fU);
   if(interface < 2U && static_cast<int32_t>(entry) >= 2 && (icWord(0x1f4U) & bit) != 0U) { mode = 3U; }
   if(entry == 2U && keyIndex == ((reg(keyEntry(3U) + 4U) >> 30U) & 3U)) { wDev_remove_KeyEntry(3U); }
+  changeKey(entry);
   const uint32_t address = keyEntry(entry);
   reg(address) = low;
   reg(address + 4U) = ((ccmp & 3U) << 16U) + (high & 0xffffU) + ((algorithm & 7U) << 18U) + ((mode & 7U) << 21U) + (keyIndex << 30U) + ((interface & 1U) << 24U);
@@ -808,6 +832,7 @@ void wDev_Insert_KeyEntry(uint32_t algorithm, uint32_t interface, uint32_t keyIn
 }
 
 void wDev_remove_KeyEntry(uint32_t entry) {
+  changeKey(entry);
   reg(cryptoBase + 0x20cU) &= ~(1U << (entry & 0x1fU));
   const uint32_t address = keyEntry(entry);
   for(uint32_t i = 0U; i < keyEntryBytes / 4U; ++i) { reg(address + i * 4U) = 0U; }
@@ -829,6 +854,9 @@ void wDev_Crypto_Conf(uint32_t interface, uint32_t algorithm) {
 
 void wDev_Crypto_Disable(uint32_t interface) {
   const uint32_t entries = wDevCtrl.keys[interface];
+  for(uint32_t entry = 0U; entry != keyEntries; ++entry) {
+    if((entries & (1U << entry)) != 0U) { changeKey(entry); }
+  }
   reg(cryptoBase + (interface != 0U ? 0x204U : 0x200U)) = 0x30000U;
   reg(cryptoBase + 0x20cU) &= ~entries;
 }

@@ -99,6 +99,24 @@ namespace {
     return auth.receive(b.data(), b.size());
   }
 
+  // An authentication body of a sequence number and a status, with nothing after them.
+  Bytes body(uint16_t seq, uint16_t status) {
+    Bytes b;
+    putLe16(b, 3U);
+    putLe16(b, seq);
+    putLe16(b, status);
+    return b;
+  }
+
+  // The AP's demand for a token: status 76, group 19 and `tail`.
+  Bytes tokenRequest(const Bytes& tail) {
+    Bytes b = body(1U, 76U);
+    putLe16(b, 19U);
+    b.insert(b.end(), tail.begin(), tail.end());
+    b.shrink_to_fit();
+    return b;
+  }
+
 }  // namespace
 
 bool test_hunt_and_peck_exchange_completes() {
@@ -313,6 +331,225 @@ bool test_error_status_fails_with_it() {
   END_IT
 }
 
+bool test_needs_its_callbacks() {
+  IT("does not start without a way to send or a source of randomness");
+  sent.clear();
+  uint8_t element[Sae::pointLength];
+  pwe(element);
+  for(const bool withSend : { false, true }) {
+    SaeAuth::Callbacks partial;
+    if(withSend) {
+      partial.send = onSend;
+    } else {
+      partial.random = onRandom;
+    }
+    SaeAuth auth(partial);
+    IS_TRUE(auth.start(element, true) == SaeAuth::Outcome::Failed);
+    IS_FALSE(auth.isActive());
+  }
+  IS_TRUE(sent.empty());
+  END_IT
+}
+
+bool test_idle_ignores_everything() {
+  IT("answers nothing and accepts nothing before it was started and after it failed");
+  sent.clear();
+  Ap apSide;
+  SaeAuth auth(callbacks());
+  const Bytes commit = apSide.commit(0U);
+  IS_TRUE(deliver(auth, commit) == SaeAuth::Outcome::Ignored);
+  IS_TRUE(deliver(auth, apSide.confirm(1U)) == SaeAuth::Outcome::Ignored);
+  IS_TRUE(auth.timeout() == SaeAuth::Outcome::Ignored);
+  uint8_t element[Sae::pointLength];
+  pwe(element);
+  IS_TRUE(auth.start(element, false) == SaeAuth::Outcome::Sent);
+  IS_TRUE(deliver(auth, body(1U, 1U)) == SaeAuth::Outcome::Failed);
+  sent.clear();
+  IS_TRUE(deliver(auth, commit) == SaeAuth::Outcome::Ignored);
+  IS_TRUE(auth.timeout() == SaeAuth::Outcome::Ignored);
+  IS_TRUE(sent.empty());
+  END_IT
+}
+
+bool test_cut_commit() {
+  IT("answers no commit that is cut short, of another algorithm, sequence number or group");
+  uint8_t element[Sae::pointLength];
+  pwe(element);
+  for(const bool h2e : { false, true }) {
+    const uint16_t status = h2e ? 126U : 0U;
+    for(size_t length = 0U; length < 8U + 96U; length++) {
+      SaeAuth auth(callbacks());
+      IS_TRUE(auth.start(element, h2e) == SaeAuth::Outcome::Sent);
+      sent.clear();
+      Ap apSide;
+      Bytes cut = apSide.commit(status);
+      cut.resize(length);
+      cut.shrink_to_fit();
+      const SaeAuth::Outcome expected = (length < 6U) ? SaeAuth::Outcome::Ignored : SaeAuth::Outcome::Failed;
+      IS_TRUE(deliver(auth, cut) == expected);
+      IS_TRUE(sent.empty());
+    }
+    for(const size_t at : { 0U, 2U, 6U }) {        // algorithm, sequence number, group
+      SaeAuth auth(callbacks());
+      IS_TRUE(auth.start(element, h2e) == SaeAuth::Outcome::Sent);
+      sent.clear();
+      Ap apSide;
+      Bytes other = apSide.commit(status);
+      other[at] ^= 0x04U;
+      IS_TRUE(deliver(auth, other) == ((at == 6U) ? SaeAuth::Outcome::Failed : SaeAuth::Outcome::Ignored));
+      IS_TRUE(sent.empty());
+    }
+  }
+  END_IT
+}
+
+bool test_second_commit_is_ignored() {
+  IT("keeps the keys of the first commit when another one follows, and sends nothing for it");
+  sent.clear();
+  SaeAuth auth(callbacks());
+  uint8_t element[Sae::pointLength];
+  pwe(element);
+  IS_TRUE(auth.start(element, false) == SaeAuth::Outcome::Sent);
+  Ap apSide;
+  Ap other;
+  IS_TRUE(apSide.take(sent.back(), 8U));
+  IS_TRUE(deliver(auth, apSide.commit(0U)) == SaeAuth::Outcome::Sent);
+  sent.clear();
+  IS_TRUE(deliver(auth, other.commit(0U)) == SaeAuth::Outcome::Ignored);
+  IS_TRUE(deliver(auth, body(1U, 1U)) == SaeAuth::Outcome::Ignored);         // nor does a late refusal end it
+  IS_TRUE(deliver(auth, tokenRequest({ 1U, 2U, 3U })) == SaeAuth::Outcome::Ignored);
+  IS_TRUE(sent.empty());
+  IS_TRUE(deliver(auth, apSide.confirm(1U)) == SaeAuth::Outcome::Accepted);
+  END_IT
+}
+
+bool test_malformed_confirm() {
+  IT("accepts no confirm that is cut short, carries an error or has another algorithm or sequence number");
+  sent.clear();
+  SaeAuth auth(callbacks());
+  uint8_t element[Sae::pointLength];
+  pwe(element);
+  IS_TRUE(auth.start(element, false) == SaeAuth::Outcome::Sent);
+  Ap apSide;
+  IS_TRUE(apSide.take(sent.back(), 8U));
+  IS_TRUE(deliver(auth, apSide.commit(0U)) == SaeAuth::Outcome::Sent);
+  const Bytes confirm = apSide.confirm(1U);
+  for(size_t length = 0U; length < confirm.size(); length++) {
+    const Bytes cut(confirm.begin(), confirm.begin() + static_cast<Bytes::difference_type>(length));
+    IS_TRUE(deliver(auth, cut) == SaeAuth::Outcome::Ignored);
+  }
+  for(const size_t at : { 0U, 2U }) {
+    Bytes other = confirm;
+    other[at] ^= 0x04U;
+    IS_TRUE(deliver(auth, other) == SaeAuth::Outcome::Ignored);
+  }
+  Bytes refused = confirm;
+  refused[4] = 15U;
+  IS_TRUE(deliver(auth, refused) == SaeAuth::Outcome::Failed);
+  IS_EQUAL(auth.failureStatus(), 15U);
+  IS_TRUE(deliver(auth, confirm) == SaeAuth::Outcome::Ignored);
+  IS_FALSE(auth.isAccepted());
+  END_IT
+}
+
+bool test_malformed_token_request() {
+  IT("echoes no token that is missing, too long, badly wrapped or for another group");
+  uint8_t element[Sae::pointLength];
+  pwe(element);
+  const Bytes longest(SaeAuth::maxTokenLength, 0x5aU);
+  const Bytes tooLong(SaeAuth::maxTokenLength + 1U, 0x5aU);
+  struct Case {
+    bool h2e = false;
+    Bytes tail;            // what follows the group
+    bool taken = false;
+  };
+  const auto wrapped = [](const Bytes& token) -> Bytes {
+    Bytes b = { 255U, static_cast<uint8_t>(1U + token.size()), 93U };
+    b.insert(b.end(), token.begin(), token.end());
+    return b;
+  };
+  const Case cases[] = {
+    { false, {}, false },
+    { false, { 1U }, true },
+    { false, longest, true },
+    { false, tooLong, false },
+    { true, {}, false },
+    { true, { 255U }, false },
+    { true, { 255U, 1U }, false },
+    { true, { 255U, 0U, 93U, 1U }, false },
+    { true, { 255U, 1U, 93U }, false },
+    { true, { 255U, 3U, 93U, 1U }, false },
+    { true, { 254U, 2U, 93U, 1U }, false },
+    { true, { 255U, 2U, 92U, 1U }, false },
+    { true, { 255U, 2U, 93U, 1U }, true },
+    { true, wrapped(longest), true },
+    { true, wrapped(tooLong), false },
+  };
+  for(const Case& c : cases) {
+    SaeAuth auth(callbacks());
+    IS_TRUE(auth.start(element, c.h2e) == SaeAuth::Outcome::Sent);
+    sent.clear();
+    IS_TRUE(deliver(auth, tokenRequest(c.tail)) == (c.taken ? SaeAuth::Outcome::Sent : SaeAuth::Outcome::Failed));
+    IS_EQUAL(sent.size(), c.taken ? 1U : 0U);
+  }
+  Bytes otherGroup = tokenRequest({ 1U });
+  otherGroup[6] = 20U;
+  const Bytes noGroup(otherGroup.begin(), otherGroup.begin() + 7);
+  for(const Bytes& request : { otherGroup, noGroup }) {
+    SaeAuth auth(callbacks());
+    IS_TRUE(auth.start(element, false) == SaeAuth::Outcome::Sent);
+    sent.clear();
+    IS_TRUE(deliver(auth, request) == SaeAuth::Outcome::Failed);
+    IS_TRUE(sent.empty());
+  }
+  END_IT
+}
+
+bool test_token_requests_are_limited() {
+  IT("follows no more token requests than the sync limit");
+  sent.clear();
+  SaeAuth auth(callbacks());
+  uint8_t element[Sae::pointLength];
+  pwe(element);
+  IS_TRUE(auth.start(element, false) == SaeAuth::Outcome::Sent);
+  for(uint8_t i = 0U; i < SaeAuth::maxSync; i++) { IS_TRUE(deliver(auth, tokenRequest({ i })) == SaeAuth::Outcome::Sent); }
+  IS_TRUE(deliver(auth, tokenRequest({ 9U })) == SaeAuth::Outcome::Failed);
+  IS_EQUAL(sent.size(), 1U + SaeAuth::maxSync);
+  END_IT
+}
+
+bool test_rejected_groups_only_with_h2e() {
+  IT("reads the elements after a commit with hash-to-element only, and refuses a malformed one there");
+  uint8_t element[Sae::pointLength];
+  pwe(element);
+  struct Case {
+    Bytes tail;
+    bool taken = false;            // with hash-to-element
+  };
+  const Case cases[] = {
+    { { 255U, 3U, 92U, 19U, 0U }, false },
+    { { 255U, 3U, 92U, 21U, 0U }, true },
+    { { 255U, 1U, 92U }, false },                  // no group in it
+    { { 255U, 2U, 92U, 21U }, false },             // half a group
+    { { 255U, 4U, 92U, 21U, 0U }, false },         // longer than what is there
+    { { 255U, 0U }, true },                        // an empty extension element, the last bytes
+    { { 254U, 3U, 92U, 19U, 0U }, true },          // other elements say nothing about groups
+    { { 255U, 3U, 91U, 19U, 0U }, true },
+  };
+  for(const Case& c : cases) {
+    for(const bool h2e : { false, true }) {
+      SaeAuth auth(callbacks());
+      IS_TRUE(auth.start(element, h2e) == SaeAuth::Outcome::Sent);
+      Ap apSide;
+      Bytes commit = apSide.commit(h2e ? 126U : 0U);
+      commit.insert(commit.end(), c.tail.begin(), c.tail.end());
+      commit.shrink_to_fit();
+      IS_TRUE(deliver(auth, commit) == ((c.taken || !h2e) ? SaeAuth::Outcome::Sent : SaeAuth::Outcome::Failed));
+    }
+  }
+  END_IT
+}
+
 int main() {
   SUITE("WifiSaeAuth");
   test_hunt_and_peck_exchange_completes();
@@ -326,5 +563,13 @@ int main() {
   test_retransmits_then_gives_up();
   test_confirm_retransmission_increments_counter();
   test_error_status_fails_with_it();
+  test_needs_its_callbacks();
+  test_idle_ignores_everything();
+  test_cut_commit();
+  test_second_commit_is_ignored();
+  test_malformed_confirm();
+  test_malformed_token_request();
+  test_token_requests_are_limited();
+  test_rejected_groups_only_with_h2e();
   FINISH
 }

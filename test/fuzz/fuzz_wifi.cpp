@@ -5,12 +5,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <vector>
 #include "esp8266WpaApCipher.hpp"
 #include "esp8266WpaApSaQuery.hpp"
 #include "esp8266WpaAuthenticator.hpp"
 #include "esp8266WpaCrypto.hpp"
+#include "esp8266WpaDataFilter.hpp"
 #include "esp8266WpaEapol.hpp"
 #include "esp8266WpaIe.hpp"
 #include "esp8266Net80211HostapRules.hpp"
@@ -578,6 +580,59 @@ static void run(In in) {
       if(ok && (e.get()[0] & 0x0cU) == 0U) (void)q.receive(e.get(), n, true, now);
       (void)q.tick(now);
     }
+  }
+}
+#elif FUZZ_TARGET == 6                            // the station's data filter, with the delivery behind it as the second opinion
+static void run(In in) {
+  DataFilter filter;
+  bool pairwise = false, group[4] = {};
+  std::map<uint32_t, uint64_t> last;                // the highest packet number delivered, by slot
+  while(in.n) {
+    const uint8_t op = in.u8(), len = in.u8();
+    if((op & 0x0fU) == 1U) {
+      filter.pairwiseInstalled();
+      pairwise = true;
+      for(uint32_t slot = 0; slot < 17U; slot++) last.erase(slot);
+      continue;
+    }
+    if((op & 0x0fU) == 2U) {
+      filter.groupInstalled(len & 3U, len >> 2U, false);
+      group[len & 3U] = true;
+      last[32U + (len & 3U)] = len >> 2U;
+      continue;
+    }
+    const Bytes b = in.take(len);
+    Exact f(b.data(), b.size());
+    uint8_t* const w = f.get();
+    if(f.n >= 24 && (op & 16)) {
+      w[0] = static_cast<uint8_t>((w[0] & 0xb0U) | 8U);
+      w[1] = static_cast<uint8_t>((w[1] & 0xfcU) | 2U);
+      memcpy(w + 10, ap, 6);
+      if(op & 32) memcpy(w + 4, sta, 6);
+      if(op & 64) w[1] &= 0x7bU, w[22] &= 0xf0U;
+    }
+    if(filter.receive(w, f.n, ap, (op & 128) ? 1 : 0) != DataFilter::Verdict::Pass || (w[0] & 0x40U)) continue;
+    const uint32_t header = Net80211Input::headerLengthOf(w);
+    const uint32_t length = static_cast<uint32_t>(f.n) + 4U;
+    uint16_t body = 0;
+    CHECK(Net80211Input::bodyLengthOf(w, length, body));
+    CHECK(memcmp(w + 10, ap, 6) == 0 && (w[1] & 3U) == 2U);
+    if((w[1] & 0x40U) != 0U) {
+      CHECK((op & 128) == 0);
+      const uint8_t* const iv = w + header;
+      const bool toGroup = (w[4] & 1U) != 0U;
+      const uint32_t id = iv[3] >> 6U;
+      CHECK(toGroup ? group[id] : (pairwise && id == 0U));
+      const uint32_t slot = toGroup ? 32U + id : ((w[0] & 0x80U) ? (w[24] & 15U) : 16U);
+      uint64_t pn = iv[0] | (static_cast<uint32_t>(iv[1]) << 8U);
+      for(uint32_t i = 0; i < 4U; i++) pn |= static_cast<uint64_t>(iv[4U + i]) << (16U + 8U * i);
+      CHECK(pn > last[slot]);
+      last[slot] = pn;
+      continue;
+    }
+    if(!Net80211Input::holdsWholeFrame(w, length, header, body)) continue;
+    const uint8_t* const eh = Net80211Input::decap(w, w + header, body);
+    CHECK(eh[12] == 0x88U && eh[13] == 0x8eU);
   }
 }
 #endif

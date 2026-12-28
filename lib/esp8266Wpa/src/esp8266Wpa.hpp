@@ -27,7 +27,7 @@ namespace Esp8266Wpa {
   void configure(const Settings& settings);
 
   /// @brief Called when the AP of the configured SSID disables WPA2 for it (Transition
-  /// Disable, WPA3 13). Persist the state and restore it with setTransitionDisabled() at boot.
+  /// Disable, WPA3 9.3). Persist the state and restore it with setTransitionDisabled() at boot.
   using TransitionDisableHandler = void (*)(uint8_t bitmap);
   void onTransitionDisable(TransitionDisableHandler handler);
 
