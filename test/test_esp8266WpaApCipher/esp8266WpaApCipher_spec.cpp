@@ -390,6 +390,104 @@ bool test_ht_control() {
   END_IT
 }
 
+bool test_cut_frames() {
+  IT("neither reads past nor takes a frame that is cut short, of a station or of the access point");
+  ApCipher cipher;
+  IS_TRUE(cipher.setPairwise(station.data(), tk.data(), true));
+  IS_FALSE(cipher.hasStation(ap.data()));
+  IS_TRUE(cipher.hasStation(station.data()));
+  const Bytes action = management(13U, ap, station, { 8U, 0U, 1U, 2U });
+  Bytes sealed = action;
+  sealed.resize(action.size() + ApCipher::overhead);
+  IS_EQUAL(Crypto::ccmpProtectManagement(tk.data(), 5U, 0U, sealed.data(), action.size()), sealed.size());
+  for(const Bytes& whole : { fromStation(tk, 0U, 5U), fromStation(tk, 16U, 5U), sealed }) {
+    for(size_t length = 0U; length < whole.size(); length++) {
+      const Bytes cut(whole.begin(), whole.begin() + static_cast<Bytes::difference_type>(length));
+      IS_FALSE(receive(cipher, cut));
+      const size_t header = (whole.size() == fromStation(tk, 0U, 5U).size()) ? 26U : 24U;
+      if(length < header + ApCipher::overhead) { IS_FALSE(accept(cipher, cut)); }
+      IS_TRUE((length >= 24U) || cipher.admitsPlain(cut.data(), cut.size()));
+    }
+  }
+  const Bytes ours = fromAp(station, 0U, 5U);
+  for(size_t length = 0U; length < 26U + 8U; length++) {
+    Bytes cut(ours.begin(), ours.begin() + static_cast<Bytes::difference_type>(length));
+    IS_EQUAL(cipher.transmit(cut.data(), cut.size()), 0U);
+  }
+  for(size_t length = 0U; length < 24U + ApCipher::overhead; length++) {
+    Bytes cut(sealed.begin(), sealed.begin() + static_cast<Bytes::difference_type>(length));
+    IS_EQUAL(ApCipher::stripManagement(cut.data(), cut.size()), length);
+  }
+  END_IT
+}
+
+bool test_header_conditions() {
+  IT("takes no frame without its Protected or ExtIV bit, of another type or for a group");
+  ApCipher cipher;
+  IS_TRUE(cipher.setPairwise(station.data(), tk.data(), true));
+  IS_TRUE(cipher.setGroup(1U, gtk.data()));
+  Bytes f = fromStation(tk, 0U, 5U);
+  f[1] = static_cast<uint8_t>(f[1] & 0xbfU);
+  IS_FALSE(receive(cipher, f));
+  IS_FALSE(accept(cipher, f));
+  f = fromStation(tk, 0U, 5U);
+  f[26U + 3U] = 0U;                                  // ExtIV
+  IS_FALSE(accept(cipher, f));
+  f = fromStation(tk, 16U, 5U);
+  f[0] = 0xb4U;                                      // a control frame
+  IS_FALSE(accept(cipher, f));
+  IS_TRUE(cipher.admitsPlain(f.data(), f.size()));
+  f = fromAp(station, 0U, 5U);
+  f[26U + 3U] = 0U;
+  IS_EQUAL(transmit(cipher, f), 0U);
+  END_IT
+}
+
+bool test_first_packet_number_may_be_zero() {
+  IT("takes and sends packet number zero as the first under a key, and only then");
+  ApCipher cipher;
+  IS_TRUE(cipher.setPairwise(station.data(), tk.data(), true));
+  IS_TRUE(cipher.setGroup(1U, gtk.data()));
+  IS_TRUE(receive(cipher, fromStation(tk, 0U, 0U)));
+  IS_FALSE(receive(cipher, fromStation(tk, 0U, 0U)));
+  Bytes unicast = fromAp(station, 0U, 0U);
+  Bytes again = unicast;
+  IS_NOT_EQUAL(transmit(cipher, unicast), 0U);
+  IS_EQUAL(transmit(cipher, again), 0U);
+  Bytes group = fromAp(hex("ffffffffffff"), 1U, 0U);
+  again = group;
+  IS_NOT_EQUAL(transmit(cipher, group), 0U);
+  IS_EQUAL(transmit(cipher, again), 0U);
+  const Bytes deauth = management(12U, station, ap, { 3U, 0U });
+  ApCipher other;
+  IS_TRUE(other.setPairwise(station.data(), tk.data(), true));
+  Bytes sealed = deauth;
+  sealed.resize(deauth.size() + ApCipher::overhead);
+  again = sealed;
+  IS_EQUAL(other.protectManagement(sealed.data(), deauth.size(), sealed.size(), 0U), sealed.size());
+  IS_EQUAL(other.protectManagement(again.data(), deauth.size(), again.size(), 0U), 0U);
+  END_IT
+}
+
+bool test_nothing_sent_without_a_key() {
+  IT("sends no group frame before it has a group key, and protects no data, cut or oversized frame as management");
+  ApCipher cipher;
+  Bytes group = fromAp(hex("ffffffffffff"), 0U, 5U);
+  IS_EQUAL(transmit(cipher, group), 0U);
+  IS_TRUE(cipher.setPairwise(station.data(), tk.data(), true));
+  Bytes deauth = management(12U, station, ap, { 3U, 0U });
+  const size_t length = deauth.size();
+  deauth.resize(length + ApCipher::overhead);
+  IS_EQUAL(cipher.protectManagement(deauth.data(), 23U, deauth.size(), 5U), 0U);
+  IS_EQUAL(cipher.protectManagement(deauth.data(), length, deauth.size() - 1U, 5U), 0U);
+  Bytes data = deauth;
+  data[0] = 0x08U;
+  IS_EQUAL(cipher.protectManagement(data.data(), length, data.size(), 5U), 0U);
+  IS_FALSE(cipher.protectsManagement(ap.data()));
+  IS_EQUAL(cipher.protectManagement(deauth.data(), length, deauth.size(), 5U), deauth.size());
+  END_IT
+}
+
 int main() {
   SUITE("ApCipher");
   test_transmit_unicast();
@@ -407,5 +505,9 @@ int main() {
   test_receive_management();
   test_admits_plain_management();
   test_ht_control();
+  test_cut_frames();
+  test_header_conditions();
+  test_first_packet_number_may_be_zero();
+  test_nothing_sent_without_a_key();
   FINISH
 }

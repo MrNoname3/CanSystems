@@ -123,6 +123,9 @@ bool test_keys() {
   IS_TRUE(receive(filter, sealed(own, 0U, 0U, 1U)) == Verdict::Pass);   // the refused one left no trace
   IS_TRUE(receive(filter, sealed(everyone, nonQos, 0U, 9U)) == Verdict::NoKey);
   IS_TRUE(receive(filter, sealed(everyone, nonQos, 2U, 9U)) == Verdict::NoKey);
+  filter.groupInstalled(4U, 0U, false);             // no such key ID: a frame carries two bits of it
+  for(const uint8_t keyId : { 0U, 2U, 3U }) { IS_TRUE(receive(filter, sealed(everyone, nonQos, keyId, 9U)) == Verdict::NoKey); }
+  IS_TRUE(receive(filter, sealed(everyone, nonQos, 1U, 9U)) == Verdict::Pass);
   END_IT
 }
 
