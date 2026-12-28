@@ -291,6 +291,42 @@ bool test_station_status() {
   END_IT
 }
 
+bool test_takes_sender() {
+  IT("takes a frame from another transmitter only when any station may send it");
+  const uint8_t bssid[6] = { 2, 0, 0, 0, 0, 1 };
+  uint8_t wh[24] = {};
+  const uint8_t apOnly[] = { 0x10, 0x30, 0xa0, 0xb0, 0xc0, 0x08, 0x88 };
+  memcpy(wh + 10, bssid, 6);
+  for(uint8_t kind : apOnly) {
+    wh[0] = kind;
+    IS_TRUE(Sta::takesSender(wh, bssid, false));
+    IS_TRUE(Sta::takesSender(wh, bssid, true));
+  }
+  wh[15] = 2;
+  for(uint8_t kind : apOnly) {
+    wh[0] = kind;
+    IS_FALSE(Sta::takesSender(wh, bssid, false));
+    IS_FALSE(Sta::takesSender(wh, bssid, true));
+  }
+  for(uint8_t kind : { 0x50, 0x80 }) {
+    wh[0] = kind;
+    IS_FALSE(Sta::takesSender(wh, bssid, false));
+    IS_TRUE(Sta::takesSender(wh, bssid, true));
+  }
+  wh[0] = 0xd0;
+  IS_TRUE(Sta::takesSender(wh, bssid, false));
+  END_IT
+}
+
+bool test_takes_data() {
+  IT("takes data only once associated");
+  for(int32_t state = 0; state < 8; ++state) {
+    IS_EQUAL(Sta::takesData(state, 0xc001U), state == 5 || state == 7);
+    IS_FALSE(Sta::takesData(state, 0U));
+  }
+  END_IT
+}
+
 int main() {
   SUITE("WifiNet80211Sta");
   test_assoc_elements();
@@ -303,5 +339,7 @@ int main() {
   test_channel_switch();
   test_channel_switch_country();
   test_station_status();
+  test_takes_sender();
+  test_takes_data();
   FINISH
 }

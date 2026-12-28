@@ -235,6 +235,8 @@ namespace Esp8266Net80211::InputRules {
     return length;
   }
 
+  bool carriesData(const uint8_t* wh) { return (wh[0] & 0x40U) == 0U; }
+
   bool bodyLengthOf(const uint8_t* wh, uint32_t received, uint16_t& length) {
     const uint32_t overhead = headerLengthOf(wh) + fcsLength;
     if(received < overhead) { return false; }

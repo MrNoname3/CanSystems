@@ -100,8 +100,6 @@ namespace {
   constexpr uint8_t subtypeDeauth = 0xc0U;
   constexpr uint8_t subtypeAction = 0xd0U;
   constexpr uint8_t subtypePsPoll = 0xa0U;
-  constexpr uint8_t subtypeNull = 0x40U;
-  constexpr uint8_t subtypeQosNull = 0xc0U;
   constexpr uint32_t dropped = 0xffU;
   constexpr int32_t reasonInactivity = 4;
   constexpr int32_t reasonLeaving = 2;
@@ -312,53 +310,6 @@ namespace {
     if(g_ic[0x208] == 1U && g_ic[0x209] != 0U) { g_ic[0x209]--; }
   }
 
-  void hostapInit() {
-    uint8_t* const vif = softApVif();
-    uint8_t* const block = static_cast<uint8_t*>(pvPortZalloc(0x1c, sourceFile, __LINE__));
-    hostapd(vif) = block;
-    if(block == nullptr) { return; }
-    uint8_t* const conf = static_cast<uint8_t*>(pvPortZalloc(0xcc, sourceFile, __LINE__));
-    field<uint8_t*>(block, 4) = conf;
-    // The receive path reads the authenticator through vif + 0xcc, so a freed block is not left there.
-    if(conf == nullptr) {
-      vPortFree(block, sourceFile, __LINE__);
-      hostapd(vif) = nullptr;
-      return;
-    }
-    uint32_t* const settings = static_cast<uint32_t*>(pvPortZalloc(0x4c, sourceFile, __LINE__));
-    if(settings == nullptr) {
-      vPortFree(conf, sourceFile, __LINE__);
-      vPortFree(block, sourceFile, __LINE__);
-      hostapd(vif) = nullptr;
-      return;
-    }
-    const uint8_t mode = g_ic[0x342];
-    if(mode == AUTH_WPA_PSK) { settings[0] = 1U; }
-    if(mode == AUTH_WPA2_PSK) { settings[0] = 2U; }
-    if(mode == AUTH_WPA_WPA2_PSK) { settings[0] = 3U; }
-    settings[1] = 2U;
-    settings[2] = 10U;
-    settings[3] = 2U;
-    settings[8] = 10U;
-    settings[10] = 2U;
-    const uint32_t ssidLength = field<uint32_t>(g_ic, 0x2bc);
-    memcpy(conf + 0x10, g_ic + 0x2c0, ssidLength);
-    field<uint32_t>(conf, 0x30) = ssidLength;
-    // A 64-character passphrase has no terminator in its slot: the copy is bounded and terminated.
-    uint8_t* const password = static_cast<uint8_t*>(pvPortZalloc(0x41, sourceFile, __LINE__));
-    field<uint8_t*>(conf, 0x3c) = password;
-    if(password != nullptr) { memcpy(password, g_ic + 0x2e0, strnlen(reinterpret_cast<const char*>(g_ic + 0x2e0), 0x40)); }
-    field<uint32_t>(conf, 0xb4) = 300U;
-    vif[0x54] = 3U;
-    field<uint32_t>(vif, 0x50) |= privacy;
-    field<uint32_t>(bssNode(vif), 8) |= authorized;
-    (void)hostapd_setup_wpa_psk(conf);
-    uint8_t mac[6];
-    wifi_get_macaddr(SOFTAP_IF, mac);
-    field<void*>(block, 0x18) = wpa_init(mac, settings, nullptr);
-    vPortFree(settings, sourceFile, __LINE__);
-  }
-
   void freeIfSet(void* p, int32_t line) {
     if(p != nullptr) { vPortFree(p, sourceFile, line); }
   }
@@ -385,6 +336,52 @@ namespace {
     vPortFree(block, sourceFile, __LINE__);
     hostapd(vif) = nullptr;
     ets_timer_disarm(&resend_eapol);
+  }
+
+  // Sets up the authenticator of a protected network. @return false without the heap for it: the
+  // access point must not start then, as without an authenticator it lets every station in.
+  bool hostapInit() {
+    uint8_t* const vif = softApVif();
+    uint8_t* const block = static_cast<uint8_t*>(pvPortZalloc(0x1c, sourceFile, __LINE__));
+    uint8_t* const conf = static_cast<uint8_t*>(pvPortZalloc(0xcc, sourceFile, __LINE__));
+    uint32_t* const settings = static_cast<uint32_t*>(pvPortZalloc(0x4c, sourceFile, __LINE__));
+    uint8_t* const password = static_cast<uint8_t*>(pvPortZalloc(0x41, sourceFile, __LINE__));
+    if(block == nullptr || conf == nullptr || settings == nullptr || password == nullptr) {
+      freeIfSet(password, __LINE__);
+      freeIfSet(settings, __LINE__);
+      freeIfSet(conf, __LINE__);
+      freeIfSet(block, __LINE__);
+      return false;
+    }
+    hostapd(vif) = block;
+    field<uint8_t*>(block, 4) = conf;
+    const uint8_t mode = g_ic[0x342];
+    if(mode == AUTH_WPA_PSK) { settings[0] = 1U; }
+    if(mode == AUTH_WPA2_PSK) { settings[0] = 2U; }
+    if(mode == AUTH_WPA_WPA2_PSK) { settings[0] = 3U; }
+    settings[1] = 2U;
+    settings[2] = 10U;
+    settings[3] = 2U;
+    settings[8] = 10U;
+    settings[10] = 2U;
+    const uint32_t ssidLength = field<uint32_t>(g_ic, 0x2bc);
+    memcpy(conf + 0x10, g_ic + 0x2c0, ssidLength);
+    field<uint32_t>(conf, 0x30) = ssidLength;
+    // A 64-character passphrase has no terminator in its slot: the copy is bounded and terminated.
+    field<uint8_t*>(conf, 0x3c) = password;
+    memcpy(password, g_ic + 0x2e0, strnlen(reinterpret_cast<const char*>(g_ic + 0x2e0), 0x40));
+    field<uint32_t>(conf, 0xb4) = 300U;
+    vif[0x54] = 3U;
+    field<uint32_t>(vif, 0x50) |= privacy;
+    field<uint32_t>(bssNode(vif), 8) |= authorized;
+    (void)hostapd_setup_wpa_psk(conf);
+    uint8_t mac[6];
+    wifi_get_macaddr(SOFTAP_IF, mac);
+    field<void*>(block, 0x18) = wpa_init(mac, settings, nullptr);
+    vPortFree(settings, sourceFile, __LINE__);
+    if(field<void*>(block, 0x18) != nullptr) { return true; }
+    hostapDeinit();
+    return false;
   }
 
   void deliverData(void* m) {
@@ -606,15 +603,15 @@ namespace {
       return false;
     }
     if((wh[1] & powerSave) != (field<uint32_t>(node, 8) & powerSave)) { ieee80211_node_pwrsave(node, static_cast<int32_t>(wh[1] & powerSave)); }
+    if(!Input::carriesData(wh)) { return false; }
     if((wh[1] & 0x40U) == 0U) {
       field<uint8_t*>(field<uint8_t*>(m, 4), 4) += headerLengthOf(m);
     } else {
       if((field<uint32_t>(vif, 0x50) & privacy) == 0U || ieee80211_crypto_decap(vif, m, header) == nullptr) { return false; }
       wh[1] &= 0xbfU;
     }
-    const uint8_t subtype = wh[0] & 0xf0U;
     m = ieee80211_decap(m, wh, length, header);
-    if(m == nullptr || subtype == subtypeNull || subtype == subtypeQosNull) { return false; }
+    if(m == nullptr) { return false; }
     uint8_t* const eh = frameOf(m);
     if(toAuthenticator(vif, node, m, eh)) { return false; }
     const bool group = (eh[0] & 1U) != 0U;
@@ -915,7 +912,6 @@ void freqcal_scan_done(void* /*argument*/, int32_t /*status*/) { freqCalibrate(n
 
 void ieee80211_hostap_attach(uint8_t* ic) {
   uint8_t* const vif = field<uint8_t*>(ic, 0x14);
-  if(ic[0x342] > AUTH_WEP && ic[0x342] < AUTH_MAX) { hostapInit(); }
   uint8_t mac[6];
   wifi_get_macaddr(SOFTAP_IF, mac);
   ic_bss_info_update(1, mac, 2, 100);
@@ -947,9 +943,12 @@ bool wifi_softap_start(int32_t light) {
     beacon.flags |= startDeferred;
     return true;
   }
+  if(light == 0 && field<void*>(vif, 0) == nullptr) {
+    field<void*>(vif, 0) = eagle_lwip_if_alloc(vif, softApMac(), reinterpret_cast<const uint32_t*>(info));
+    if(field<void*>(vif, 0) == nullptr) { return false; }
+  }
   ic_set_vif(1, 1, softApMac(), 1, 0);
   if(light == 0) {
-    if(field<void*>(vif, 0) == nullptr) { field<void*>(vif, 0) = eagle_lwip_if_alloc(vif, softApMac(), reinterpret_cast<const uint32_t*>(info)); }
     sdkNetifSetUp(field<void*>(vif, 0));
     sdkNetifSetDefault(field<void*>(vif, 0));
   } else {
@@ -969,9 +968,14 @@ bool wifi_softap_start(int32_t light) {
     ets_timer_arm_new(&ApFreqCalTimer, 1000, 0, 1);
   }
   wDev_EnableUcRx(1);
+  field<uint32_t>(vif, 0xd0) |= started;
+  // It installs the group key, which ic_set_vif() would clear.
+  if(g_ic[0x342] > AUTH_WEP && g_ic[0x342] < AUTH_MAX && !hostapInit()) {
+    (void)wifi_softap_stop(light);
+    return false;
+  }
   ieee80211_hostap_attach(g_ic);
   TmpSTAAPCloseAP = 0U;
-  field<uint32_t>(vif, 0xd0) |= started;
   return true;
 }
 

@@ -1115,9 +1115,21 @@ namespace Esp8266Wpa {
 
     // --- Data frames ----------------------------------------------------------------------
 
-    // Data from the AP on an RSN link; on another the SDK judges alone.
+    // Whether a frame to send is the station's own to its access point. The soft AP can have a
+    // station with the access point's address, and sends to it too.
+    bool sentOnLink(const uint8_t* frame) { return (memcmp(frame + 4, link.bssid, 6) == 0) && (memcmp(frame + 10, link.own, 6) == 0); }
+
+    // Whether the station is on no access point, nor associating with one.
+    bool leftAccessPoint() {
+      constexpr int32_t stateAuth = 2;
+      return (vif() == nullptr) || (*reinterpret_cast<const int32_t*>(vif() + 0x44) <= stateAuth);
+    }
+
+    // Data from the AP on an RSN link. Without one the SDK judges alone on an open network, and on
+    // a protected one (g_ic + 0x23c: 3) nothing passes.
     Delivery filterData(const uint8_t* frame, size_t length, uint8_t hardwareStatus) {
-      if(link.decision.verdict != Policy::Verdict::Rsn) { return Delivery::Pass; }
+      constexpr uint8_t protocolWpaRsn = 3U;
+      if(link.decision.verdict != Policy::Verdict::Rsn) { return (g_ic[0x23c] == protocolWpaRsn) ? Delivery::Drop : Delivery::Pass; }
       const DataFilter::Verdict verdict = link.data.receive(frame, length, link.bssid, hardwareStatus);
       if(verdict == DataFilter::Verdict::Pass) { return Delivery::Pass; }
       SECURITY_LOG("data dropped %u fc %02x%02x len %u status %u\n", static_cast<uint32_t>(verdict), frame[0], frame[1], static_cast<uint32_t>(length), hardwareStatus);
@@ -1505,7 +1517,8 @@ uint32_t sta_input(uint8_t* vifArg, void* m, int32_t rssi, int32_t nf) {
     return 0U;
   }
   const uint32_t result = net80211_sta_input(vifArg, m, rssi, nf);
-  if(teardown) { endLink(); }
+  // The SDK passes over one that is too short or a repeat, and then the link goes on.
+  if(teardown && leftAccessPoint()) { endLink(); }
   return result;
 }
 
@@ -1623,12 +1636,12 @@ int32_t ppTxPkt(void* m) {
   } else if((frame[0] == subtypeAssocRequest) || (frame[0] == subtypeReassocRequest)) {
     endLink();
     newLength = rewriteAssocRequest(frame, length, capacity);
-  } else if(pmf()->isActive() && ((frame[1] & flagProtected) == 0U) && (memcmp(frame + 4, link.bssid, 6) == 0) && Pmf::isRobust(frame, length)) {
+  } else if(pmf()->isActive() && ((frame[1] & flagProtected) == 0U) && sentOnLink(frame) && Pmf::isRobust(frame, length)) {
     newLength = protectManagement(frame, length, capacity);
     protectedHere = newLength > 0U;
   }
   newLength = protectAccessPointFrame(frame, newLength, capacity, protectedHere);
-  if(!actionPending && ((frame[0] == subtypeDeauth) || (frame[0] == subtypeDisassoc)) && (memcmp(frame + 4, link.bssid, 6) == 0)) { teardown = true; }
+  if(!actionPending && ((frame[0] == subtypeDeauth) || (frame[0] == subtypeDisassoc)) && sentOnLink(frame)) { teardown = true; }
 
   if(newLength == 0U) {
     // Not sendable as it should be: send nothing of substance rather than the SDK's frame.

@@ -7,6 +7,10 @@
 
 namespace Esp8266Pp::FrameRules {
 
+  /// @brief Whether a frame of received bytes, FCS included, reaches past its transmitter address,
+  /// which a control frame may end with.
+  inline bool holdsTransmitter(uint32_t received) { return received >= 16U + 4U; }
+
   /// @brief The 802.11 header's length: 30 with four addresses, 2 more for QoS data.
   inline uint32_t headerLengthOf(const uint8_t* frame) {
     uint32_t length = (frame[1] & 3U) == 3U ? 30U : 24U;

@@ -528,6 +528,8 @@ void freq_changle_scan_start(int32_t requester, ScanDone callback, void* argumen
 }
 
 int32_t scan_start(uint32_t type, uint8_t requester, ScanDone callback, void* argument) {
+  uint8_t* const vif = stationVif();
+  if(vif == nullptr || field<void*>(vif, 0) == nullptr) { return -1; }   // a deferred scan can outlive the station
   ScanState& s = scan();
   ets_timer_disarm(&wakeTimer);
   ets_timer_setfn(&wakeTimer, wakeTimeout, nullptr);
@@ -542,7 +544,6 @@ int32_t scan_start(uint32_t type, uint8_t requester, ScanDone callback, void* ar
     pm_scan_lock();
   }
   if(fpm_allow_tx() == 0) { fpm_do_wakeup(); }
-  uint8_t* const vif = stationVif();
   if(vif[0xd0] == 1U && inState(stateRunning)) { connect_scan_flag = 1U; }
   ets_timer_disarm(connectTimer(vif));
   ets_timer_setfn(connectTimer(vif), cnx_connect_timeout, nullptr);

@@ -105,7 +105,7 @@ namespace Esp8266Wpa {
     const uint8_t subtype = static_cast<uint8_t>(frame[0] & 0xfcU);
 
     if(isGroup(frame + 4)) { return receiveGroup(frame, length); }
-    if(memcmp(frame + 4, own, sizeof(own)) != 0) { return Rx::Pass; }
+    if(memcmp(frame + 4, own, sizeof(own)) != 0) { return Rx::Drop; }   // the SDK would take it for ours
 
     if((frame[1] & fcProtected) == 0U) {
       receiveUnprotected(frame, length, nowMs);

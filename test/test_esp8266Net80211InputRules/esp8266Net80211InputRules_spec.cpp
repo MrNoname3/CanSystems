@@ -529,6 +529,15 @@ bool test_body_length() {
   END_IT
 }
 
+bool test_carries_data() {
+  IT("counts no null data subtype as carrying data, CF and QoS ones included");
+  for(uint8_t subtype = 0; subtype < 16U; ++subtype) {
+    const uint8_t wh[24] = { static_cast<uint8_t>((subtype << 4U) | 8U) };
+    IS_EQUAL(Input::carriesData(wh), subtype < 4U || (subtype >= 8U && subtype < 12U));
+  }
+  END_IT
+}
+
 int main() {
   SUITE("WifiNet80211Input");
   test_beacon_fields();
@@ -550,5 +559,6 @@ int main() {
   test_holds_whole_frame();
   test_header_and_tid();
   test_body_length();
+  test_carries_data();
   FINISH
 }

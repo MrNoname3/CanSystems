@@ -322,6 +322,7 @@ namespace {
     field<uint32_t>(node, 8) &= ~2U;              // no QoS: the data path sends non-QoS frames
     if(elements.wme != nullptr && ieee80211_parse_wmeparams(node, elements.wme) >= 0) { ieee80211_wme_updateparams(); }
     if(elements.htcap != nullptr && elements.htinfo != nullptr && (field<uint32_t>(g_ic, 0x540) & (1UL << 19U)) != 0U) {
+      field<uint8_t*>(vif, 0xd4) = field<uint8_t*>(node, 0x78);   // unset when no beacon of it had HT elements
       ieee80211_ht_node_init(vif);
       ieee80211_ht_updateparams(vif, elements.htcap, elements.htinfo);
       (void)ieee80211_setup_htrates(vif, elements.htcap, 48);
@@ -471,7 +472,8 @@ namespace {
   // EAPOL ones to the supplicant. @return whether m was handed on.
   bool receiveData(uint8_t* vif, void*& m, const uint8_t* wh, uint16_t length, uint32_t header) {
     uint8_t* const bss = vifNode(vif);
-    if(bss == nullptr || length < header || (wh[1] & 3U) != 2U) { return false; }
+    if(bss == nullptr || length < header || (wh[1] & 3U) != 2U || !Input::carriesData(wh)) { return false; }
+    if(!Sta::takesData(vifState(vif), field<uint16_t>(bss, 0x1a))) { return false; }
     if((wh[1] & 0x40U) != 0U) {
       if(ieee80211_crypto_decap(vif, m, header) == nullptr) { return false; }
     } else {
@@ -540,8 +542,7 @@ uint32_t net80211_sta_input(uint8_t* vif, void* m, int32_t rssi, int32_t nf) {
   type = wh[0] & 0x0cU;
   const int32_t subtype = wh[0] & 0xf0;
   const uint8_t* const bss = vifNode(vif);
-  const bool action = type == 0U && subtype == subtypeAction;
-  if(bss != nullptr && (gScanStruct[0x46] & 1U) == 0U && memcmp(wh + 10, bss, 6) != 0 && !action) {
+  if(bss != nullptr && !Sta::takesSender(wh, bss, (gScanStruct[0x46] & 1U) != 0U)) {
     ppRecycleRxPkt(m);
     return type;
   }
@@ -570,6 +571,7 @@ bool wifi_station_start() {
   if((flags & 0x2000000U) == 0U) {
     if(field<void*>(vif, 0) == nullptr) {
       field<void*>(vif, 0) = eagle_lwip_if_alloc(vif, info + 0x1e, reinterpret_cast<const uint32_t*>(info + 0x0c));
+      if(field<void*>(vif, 0) == nullptr) { return false; }
       wpa_attach(g_ic);
     }
     ic_set_vif(0, 1, info + 0x1e, 0, 0);

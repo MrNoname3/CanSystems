@@ -82,11 +82,20 @@ bool test_short_tim() {
   END_IT
 }
 
+bool test_holds_transmitter() {
+  IT("tells a frame that ends before its transmitter address, FCS counted");
+  IS_FALSE(Frame::holdsTransmitter(0U));
+  IS_FALSE(Frame::holdsTransmitter(19U));
+  IS_TRUE(Frame::holdsTransmitter(20U));
+  END_IT
+}
+
 int main() {
   SUITE("FrameRules");
   test_body_length();
   test_beacon();
   test_beacon_unusable();
   test_short_tim();
+  test_holds_transmitter();
   FINISH
 }

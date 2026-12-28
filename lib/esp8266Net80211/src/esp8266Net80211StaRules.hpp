@@ -12,6 +12,15 @@
 
 namespace Esp8266Net80211::StaRules {
 
+  /// @brief Whether a station that has chosen the BSS bssid takes the frame wh (24 bytes at least)
+  /// by its transmitter. Action frames come from any station; beacons and probe responses do while
+  /// scanning. Everything else is the access point's to send.
+  bool takesSender(const uint8_t* wh, const uint8_t* bssid, bool scanning);
+
+  /// @brief Whether a station takes data frames: associated by the SDK's state machine, and with the
+  /// node's association ID set. Joining again while connected leaves the state, not the ID.
+  bool takesData(int32_t state, uint16_t associationId);
+
   /// @brief What an association response carries besides its fixed fields; of each, the last.
   struct AssocElements {
     const uint8_t* rates;

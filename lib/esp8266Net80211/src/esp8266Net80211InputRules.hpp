@@ -103,6 +103,10 @@ namespace Esp8266Net80211::InputRules {
   /// @brief The length of a received frame's 802.11 header: four addresses and QoS counted.
   uint32_t headerLengthOf(const uint8_t* wh);
 
+  /// @brief Whether the data frame wh is of a subtype that carries data. The others (null data and
+  /// its CF and QoS kinds) have no body to look at, whatever follows their header.
+  bool carriesData(const uint8_t* wh);
+
   /// @brief The body length of a received data or management frame of received bytes, FCS included.
   /// @return false when the frame is shorter than its header and FCS.
   bool bodyLengthOf(const uint8_t* wh, uint32_t received, uint16_t& length);
