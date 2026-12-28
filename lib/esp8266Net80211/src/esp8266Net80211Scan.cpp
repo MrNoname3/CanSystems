@@ -20,12 +20,14 @@
 #include "esp8266PhyApi.hpp"
 #include "esp8266PpApi.hpp"
 #include "esp8266WpaApi.hpp"
+#include "esp8266WpaIe.hpp"
 #include "esp8266Net80211InputRules.hpp"
 #include "esp8266Net80211ScanRules.hpp"
 
 using Esp8266Main::field;
 using Esp8266Net80211::connectTimer;
 using Esp8266Net80211::stationVif;
+using Esp8266Wpa::Ie::legacySecurity;
 
 namespace Input = Esp8266Net80211::InputRules;
 namespace Scan = Esp8266Net80211::ScanRules;
@@ -632,6 +634,8 @@ int32_t scan_profile_check(const uint8_t* wh, const Input::Beacon* params) {
   if(security == Scan::securityRsn) {
     field<uint32_t>(vif, 0x50) |= 0x10U;
     (void)ieee80211_parse_rsn(params);
+  } else if(!legacySecurity) {
+    return 0;
   } else if(security == Scan::securityWpa) {
     field<uint32_t>(vif, 0x50) |= 0x10U;
     (void)ieee80211_parse_wpa(params);

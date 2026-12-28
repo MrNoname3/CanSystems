@@ -14,13 +14,17 @@
 ///
 /// The SSID and password come from the station configuration as usual (WiFi.begin()). Nothing
 /// here needs a call for the defaults; configure() changes the policy.
+///
+/// WEP and WPA (version 1) networks are never joined, an open one only without a password. With
+/// ESP8266_WPA_NO_LEGACY defined the station joins WPA2 and WPA3 alone, open networks and TKIP
+/// group keys are refused whatever the settings are, and the code for TKIP and WEP is not linked.
 
 namespace Esp8266Wpa {
 
   struct Settings {
     Policy::Mode mode = Policy::Mode::Auto;
     Policy::Pmf pmf = Policy::Pmf::Optional;
-    bool allowTkipGroup = false;                  ///< join WPA/WPA2 mixed APs (CCMP pairwise, TKIP group)
+    bool allowTkipGroup = false;                  ///< join WPA/WPA2 mixed APs (CCMP pairwise, TKIP group); no effect with ESP8266_WPA_NO_LEGACY
   };
 
   /// @brief Replaces the policy; it applies from the next connection attempt.

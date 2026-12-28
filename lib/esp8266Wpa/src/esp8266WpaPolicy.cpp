@@ -26,7 +26,7 @@ namespace Esp8266Wpa::Policy {
     // only when no password is configured.
     Decision decideWithoutRsn(const Settings& settings, bool privacy) {
       Decision decision;
-      if(!privacy && !settings.havePassword && (settings.mode == Mode::Auto) && (settings.pmf == Pmf::Optional)) {
+      if(Ie::legacySecurity && !privacy && !settings.havePassword && (settings.mode == Mode::Auto) && (settings.pmf == Pmf::Optional)) {
         decision.verdict = Verdict::Open;
       }
       return decision;
@@ -35,7 +35,8 @@ namespace Esp8266Wpa::Policy {
     // CCMP for unicast, and CCMP for group traffic unless TKIP is allowed there.
     bool ciphersUsable(const Ie::Rsn& ap, const Settings& settings) {
       if((ap.pairwise & Ie::suiteBit(Ie::cipherCcmp)) == 0U) { return false; }
-      return (ap.groupCipher == Ie::cipherCcmp) || ((ap.groupCipher == Ie::cipherTkip) && settings.allowTkipGroup);
+      // cppcheck-suppress knownConditionTrueFalse ; constant with ESP8266_WPA_NO_LEGACY
+      return (ap.groupCipher == Ie::cipherCcmp) || (Ie::isTkip(ap.groupCipher) && settings.allowTkipGroup);
     }
 
   }  // namespace
@@ -45,7 +46,7 @@ namespace Esp8266Wpa::Policy {
     Decision decision;
     Ie::Rsn ap;
     if(!Ie::parseRsn(rsn, rsnLength, ap) || !settings.havePassword || !ciphersUsable(ap, settings)) { return decision; }
-    const bool tkipGroup = ap.groupCipher == Ie::cipherTkip;
+    const bool tkipGroup = Ie::isTkip(ap.groupCipher);
 
     const bool apMfpc = (ap.capabilities & Ie::capabilityMfpc) != 0U;
     const bool apMfpr = (ap.capabilities & Ie::capabilityMfpr) != 0U;
@@ -62,6 +63,7 @@ namespace Esp8266Wpa::Policy {
     decision.verdict = Verdict::Rsn;
     decision.groupCipher = ap.groupCipher;
     // PMF is not combined with a TKIP group key either, so such an AP must not require it.
+    // cppcheck-suppress knownConditionTrueFalse ; constant with ESP8266_WPA_NO_LEGACY
     decision.pmf = pmfPossible && !tkipGroup;
     if(!decision.pmf && (apMfpr || (settings.pmf == Pmf::Required))) {
       decision.verdict = Verdict::Reject;

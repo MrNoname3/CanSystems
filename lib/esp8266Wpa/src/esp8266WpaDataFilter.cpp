@@ -1,4 +1,5 @@
 #include "esp8266WpaDataFilter.hpp"
+#include "esp8266WpaIe.hpp"
 
 #include <string.h>
 
@@ -73,7 +74,7 @@ namespace Esp8266Wpa {
     // A group key protects group frames alone: every station has it, so any could forge another's.
     if(group ? !groups[keyId].installed : (!pairwise || (keyId != 0U))) { return Verdict::NoKey; }
     uint64_t& last = group ? groups[keyId].pn : unicastPn[qos ? (frame[shortHeader] & 0x0fU) : nonQosSlot];
-    const uint64_t pn = packetNumber(iv, group && groups[keyId].tkip);
+    const uint64_t pn = packetNumber(iv, Ie::legacySecurity && group && groups[keyId].tkip);
     if(pn <= last) { return Verdict::Replay; }
     last = pn;
     protectedEapol = isEapol(iv + cipherHeader, length - header - cipherHeader);
