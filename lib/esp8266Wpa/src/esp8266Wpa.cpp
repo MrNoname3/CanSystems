@@ -1115,11 +1115,11 @@ namespace Esp8266Wpa {
     // --- Data frames ----------------------------------------------------------------------
 
     // Data from the AP on an RSN link; on another the SDK judges alone.
-    Delivery filterData(const uint8_t* frame, size_t length, uint8_t status) {
+    Delivery filterData(const uint8_t* frame, size_t length, uint8_t hardwareStatus) {
       if(link.decision.verdict != Policy::Verdict::Rsn) { return Delivery::Pass; }
-      const DataFilter::Verdict verdict = link.data.receive(frame, length, link.bssid, status);
+      const DataFilter::Verdict verdict = link.data.receive(frame, length, link.bssid, hardwareStatus);
       if(verdict == DataFilter::Verdict::Pass) { return Delivery::Pass; }
-      SECURITY_LOG("data dropped %u fc %02x%02x len %u status %u\n", static_cast<uint32_t>(verdict), frame[0], frame[1], static_cast<uint32_t>(length), status);
+      SECURITY_LOG("data dropped %u fc %02x%02x len %u status %u\n", static_cast<uint32_t>(verdict), frame[0], frame[1], static_cast<uint32_t>(length), hardwareStatus);
       switch(verdict) {
         case DataFilter::Verdict::Fragment: counters.droppedFragments++; break;
         case DataFilter::Verdict::Plain: counters.droppedUnprotected++; break;

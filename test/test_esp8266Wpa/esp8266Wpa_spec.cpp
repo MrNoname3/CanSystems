@@ -532,6 +532,7 @@ bool test_cut_protected_frames() {
 bool test_bip_needs_the_element() {
   IT("BIP refuses a correctly signed frame whose last element is not a whole MME");
   const std::vector<uint8_t> igtk = hex("4ea9543e09cf2b1eca66ffc58bdecbcf");
+  // cppcheck-suppress useStlAlgorithm
   for(const size_t at : { size_t{ 26U }, size_t{ 27U } }) {   // the element's ID and length
     std::vector<uint8_t> frame = hex("c0000000ffffffffffff020000000000020000000000090002004c1004000400000000000000000000000000");
     frame[at] ^= 0x01U;

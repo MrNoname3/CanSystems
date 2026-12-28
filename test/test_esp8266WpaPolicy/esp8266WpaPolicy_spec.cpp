@@ -630,6 +630,7 @@ bool test_parse_rsn_cut_at_every_length() {
 bool test_rsnx_forms() {
   IT("reads hash-to-element only from a whole RSNXE with its bit set");
   const Bytes forms[] = { { 244U, 1U, 0x20U }, { 244U, 1U }, { 244U, 0U, 0x20U }, { 244U, 2U, 0x20U }, { 243U, 1U, 0x20U }, { 244U, 1U, 0xdfU } };
+  // cppcheck-suppress useStlAlgorithm
   for(const Bytes& form : forms) { IS_EQUAL(Ie::rsnxHasH2e(form.data(), form.size()), &form == &forms[0]); }
   uint8_t out[3];
   IS_EQUAL(Ie::buildRsnxH2e(out, 2U), 0U);
@@ -640,6 +641,7 @@ bool test_wmm_needs_every_octet() {
   IT("recognises WMM by each octet of its header");
   const Bytes info = { 221U, 7U, 0x00, 0x50, 0xf2, 2U, 0U, 1U, 0U };
   IS_TRUE(Ie::hasWmm(info.data(), info.size()));
+  // cppcheck-suppress useStlAlgorithm
   for(const size_t at : { 0U, 2U, 3U, 4U, 5U, 7U }) {
     Bytes other = info;
     other[at] ^= 0x04U;
@@ -666,9 +668,9 @@ bool test_key_data_forms() {
   };
   struct Case {
     Bytes data;
-    bool gtk;
-    bool igtk;
-    bool transition;
+    bool gtk = false;
+    bool igtk = false;
+    bool transition = false;
   };
   Bytes renamed = kde(0U, 1U, 18U);
   renamed[0] = 220U;
@@ -857,6 +859,7 @@ bool test_pmf_group_frames() {
   IS_TRUE(receive(signedFrame(zeroKey, 5U, 9U, 0U)) == Pmf::Rx::Drop);
   IS_TRUE(pmf.setIgtk(5U, start, igtk));
   IS_TRUE(receive(signedFrame(zeroKey, 4U, 9U, 0U)) == Pmf::Rx::Drop);
+  // cppcheck-suppress useStlAlgorithm
   for(const uint16_t keyId : { uint16_t{ 0U }, uint16_t{ 3U }, uint16_t{ 6U }, uint16_t{ 261U } }) {
     IS_TRUE(receive(signedFrame(igtk, keyId, 9U, 0U)) == Pmf::Rx::Drop);
   }

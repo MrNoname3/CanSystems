@@ -36,6 +36,11 @@ namespace Esp8266Wpa {
       return pn;
     }
 
+    // A fragment by either of its marks, or an A-MSDU.
+    bool isPartOrBundle(const uint8_t* frame, bool qos) {
+      return ((frame[1] & moreFragments) != 0U) || ((frame[22] & 0x0fU) != 0U) || (qos && ((frame[shortHeader] & aMsdu) != 0U));
+    }
+
   }  // namespace
 
   void DataFilter::pairwiseInstalled() {
@@ -57,8 +62,7 @@ namespace Esp8266Wpa {
     // With the Order bit an HT Control field lengthens the header, which this station never offers
     // to take. The bit is outside the MIC, so anyone can set it and shift where the fields are read.
     if((length < header) || (qos && ((frame[1] & order) != 0U))) { return Verdict::Malformed; }
-    if(((frame[1] & moreFragments) != 0U) || ((frame[22] & 0x0fU) != 0U)) { return Verdict::Fragment; }
-    if(qos && ((frame[shortHeader] & aMsdu) != 0U)) { return Verdict::Fragment; }
+    if(isPartOrBundle(frame, qos)) { return Verdict::Fragment; }
     if((frame[1] & protectedFrame) == 0U) { return isEapol(frame + header, length - header) ? Verdict::Pass : Verdict::Plain; }
     if(status != 0U) { return Verdict::Undecrypted; }
     if(length < header + cipherHeader) { return Verdict::Malformed; }

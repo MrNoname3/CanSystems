@@ -459,9 +459,9 @@ bool test_malformed_token_request() {
   const Bytes longest(SaeAuth::maxTokenLength, 0x5aU);
   const Bytes tooLong(SaeAuth::maxTokenLength + 1U, 0x5aU);
   struct Case {
-    bool h2e;
+    bool h2e = false;
     Bytes tail;            // what follows the group
-    bool taken;
+    bool taken = false;
   };
   const auto wrapped = [](const Bytes& token) -> Bytes {
     Bytes b = { 255U, static_cast<uint8_t>(1U + token.size()), 93U };
@@ -524,7 +524,7 @@ bool test_rejected_groups_only_with_h2e() {
   pwe(element);
   struct Case {
     Bytes tail;
-    bool taken;            // with hash-to-element
+    bool taken = false;            // with hash-to-element
   };
   const Case cases[] = {
     { { 255U, 3U, 92U, 19U, 0U }, false },

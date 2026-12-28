@@ -583,6 +583,7 @@ bool test_malformed_token() {
   empty.shrink_to_fit();
   IS_TRUE(ap.receive(stationB, empty.data(), empty.size(), 2000U) == SaeResponder::Outcome::Sent);
   IS_EQUAL(ap.openExchanges(), 1U);
+  // cppcheck-suppress useStlAlgorithm
   for(const Sent& sent : fromAp) { IS_EQUAL(le16(sent.body, 4), SaeResponder::statusAntiClogging); }
   Bytes behind = bare;                             // another element may come before it
   behind.insert(behind.end(), { 0xfe, 0x01, 0x5d });
@@ -660,13 +661,16 @@ bool test_accepted_table() {
   }
   IS_TRUE(join(8U, now += 1000U));                 // full: the oldest goes
   IS_FALSE(holds(1U));
+  // cppcheck-suppress useStlAlgorithm
   for(const uint8_t i : { 0U, 2U, 3U, 4U, 5U, 6U, 7U, 8U }) { IS_TRUE(holds(i)); }
   uint8_t peer[6];
   address(3U, peer);
   ap.forget(peer);
+  // cppcheck-suppress useStlAlgorithm
   for(const uint8_t i : { 0U, 2U, 4U, 5U, 6U, 7U, 8U }) { IS_TRUE(holds(i)); }
   IS_FALSE(holds(3U));
   IS_TRUE(join(9U, now += 1000U));                 // the free place, not the oldest's
+  // cppcheck-suppress useStlAlgorithm
   for(const uint8_t i : { 0U, 2U, 4U, 5U, 6U, 7U, 8U, 9U }) { IS_TRUE(holds(i)); }
   const uint8_t zero[6] = { 0U };                  // an empty place belongs to nobody
   ap.forget(peer);

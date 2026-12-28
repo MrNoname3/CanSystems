@@ -187,6 +187,7 @@ bool test_comeback_read() {
 
 bool test_a_new_query_after_the_last() {
   IT("asks a station again that associates anew after its last query ended, answered or not");
+  // cppcheck-suppress useStlAlgorithm
   for(const bool answered : { false, true }) {
     ApSaQuery q(callbacks());
     const Bytes request = frame(0x00U, station, assocBody);

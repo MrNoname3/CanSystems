@@ -328,7 +328,7 @@ namespace {
   // which waits in `answer`; with the station's keys the test can sign what it likes instead.
   struct Reached {
     Pair pair;
-    Eapol::Ptk ptk;
+    Eapol::Ptk ptk{};
     Bytes answer;
 
     bool reach(uint8_t which) {
