@@ -89,6 +89,8 @@ namespace {
     uint8_t lastingKey[keyLength] = {};
     uint8_t mac[6] = {};
     bool peerSet = false;
+    bool inFlight = false;                        // a frame whose transmit report is still to come
+    uint8_t overtaken = 0U;                       // reports to come of frames the peer has answered already
   };
 
   // What the beacon, probe and scan code finds at g_ic + 0x1e0.
@@ -166,7 +168,9 @@ namespace {
     const uint8_t length = (frame == frameKey) ? keyLength : 0U;
     uint8_t element[headerLength + keyLength];
     (void)ieee80211_add_ie_vendor_esp_simple_pair(element, frame, flag, 0U, withKey, (length != 0U) ? pairing->lastingKey : nullptr, length);
-    return ieee80211_send_action_vendor_spec(Espnow::interfaceOf(pairing->interface), pairing->mac, element, headerLength + length, static_cast<uint32_t>(txCallbackId), vendorSlot);
+    const int32_t result = ieee80211_send_action_vendor_spec(Espnow::interfaceOf(pairing->interface), pairing->mac, element, headerLength + length, static_cast<uint32_t>(txCallbackId), vendorSlot);
+    if(result == 0) { pairing->inFlight = true; }
+    return result;
   }
 
   int32_t sendOrRetry() {
@@ -229,6 +233,11 @@ namespace {
   void transmitted(void* m) {
     const int32_t acknowledged = Espnow::acknowledged(m);
     if(pairing == nullptr || acknowledged < 0) { return; }
+    if(pairing->overtaken != 0U) {
+      pairing->overtaken--;
+      return;
+    }
+    pairing->inFlight = false;
     if(acknowledged == 0) {
       arm(pairing->resend, resendMs);
       return;
@@ -245,6 +254,20 @@ namespace {
         report(unknownError);
         break;
     }
+  }
+
+  // The peer's answer to a frame says that it arrived, whether its transmit report is still on
+  // its way or said that no acknowledgment came: the state moves on as if it had been reported.
+  void answered(uint8_t frame) {
+    const bool early = (frame == frameAnswer && pairing->state == requesting) || (frame == frameKey && pairing->state == confirming);
+    if(!early) { return; }
+    ets_timer_disarm(&pairing->resend);
+    pairing->resends = 0U;
+    if(pairing->inFlight) {
+      pairing->inFlight = false;
+      pairing->overtaken++;
+    }
+    (void)simple_pair_enter_state(pairing->state + 1U);
   }
 
   void receive(const uint8_t* address, const uint8_t* element, uint8_t /*length*/) {
@@ -265,6 +288,7 @@ namespace {
     }
     if(memcmp(pairing->mac, address, sizeof(pairing->mac)) != 0) { return; }
     if(frame == frameKey && (flag || element[10] == 0U || element[1] < minKeyElement)) { return; }
+    answered(frame);
     ets_timer_disarm(&pairing->timeout);
     if(frame == frameAnswer) {
       if(!flag) {
