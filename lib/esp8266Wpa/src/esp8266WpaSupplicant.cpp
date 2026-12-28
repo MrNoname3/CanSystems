@@ -242,7 +242,8 @@ namespace Esp8266Wpa {
       memcpy(pendingRsc, key + offRsc, sizeof(pendingRsc));
       pendingIgtk = association.pmf;
       if(pendingIgtk) { memcpy(pendingIgtkKde, kd.igtk, igtkKdeLength); }
-      pendingTransitionDisable = kd.hasTransitionDisable;
+      // It counts only on a connection made with the algorithm it leaves on (WPA3 9.3.2).
+      pendingTransitionDisable = kd.hasTransitionDisable && (association.akm == Ie::akmSae);
       pendingTransitionBitmap = kd.transitionDisable;
       state = State::InstallPending;
     }

@@ -727,6 +727,28 @@ bool test_transition_disable_is_reported_after_completion() {
   END_IT
 }
 
+bool test_transition_disable_needs_sae() {
+  IT("ignores a Transition Disable KDE on a WPA2 connection, which it would lock out");
+  for(const uint8_t akm : { Ie::akmPsk, Ie::akmPskSha256 }) {
+    fresh();
+    Authenticator a;
+    a.akm = akm;
+    a.setupElements();
+    Supplicant s(callbacks());
+    IS_TRUE(s.begin(a.association()));
+    IS_TRUE(deliver(s, a.message1()) == Supplicant::Outcome::Answered);
+    a.derive(record.sent.back());
+    Bytes kd = a.defaultKeyData();
+    const uint8_t wfa[3] = { 0x50, 0x6f, 0x9a };
+    Authenticator::addKde(kd, wfa, 0x20U, Bytes{ 0x01U });
+    IS_TRUE(deliver(s, a.message3(kd)) == Supplicant::Outcome::Answered);
+    s.transmitted();
+    IS_EQUAL(record.completions, 1);
+    IS_EQUAL(record.transitionDisables, 0);
+  }
+  END_IT
+}
+
 bool test_tkip_group_swaps_michael_keys() {
   IT("installs a TKIP group key with its two Michael keys swapped");
   fresh();
@@ -1143,6 +1165,7 @@ int main() {
   test_group_tx_bit_ignored();
   test_group_message_before_completion_is_ignored();
   test_transition_disable_is_reported_after_completion();
+  test_transition_disable_needs_sae();
   test_tkip_group_swaps_michael_keys();
   test_bad_key_wrap_is_ignored();
   test_reset_wipes_state();

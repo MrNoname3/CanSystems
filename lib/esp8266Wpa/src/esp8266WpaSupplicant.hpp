@@ -38,7 +38,7 @@ namespace Esp8266Wpa {
       void (*completed)(void* context) = nullptr;
       /// The handshake failed in a way that ends the association.
       void (*deauthenticate)(void* context, uint16_t reason) = nullptr;
-      /// The AP sent a Transition Disable KDE (WPA3 13) in a verified message 3.
+      /// The AP sent a Transition Disable KDE (WPA3 9.3) in a verified message 3 of an SAE connection.
       void (*transitionDisable)(void* context, uint8_t bitmap) = nullptr;
       /// Fills a buffer from a cryptographically secure generator.
       void (*random)(uint8_t* out, size_t length) = nullptr;
