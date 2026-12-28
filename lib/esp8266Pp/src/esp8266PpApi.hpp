@@ -193,6 +193,9 @@ void wDev_SetRxPolicy(uint32_t policy, uint32_t interface, const uint8_t* bssid)
 void wDev_EnableUcRx(uint32_t interface);
 void wDev_DisableUcRx(uint32_t interface);
 int32_t wDev_Is_Mac_Key_Exist(const uint8_t* mac, uint32_t keyIndex);
+uint32_t wDevKeyVersion(uint32_t entry);
+uint32_t wDevKeyStale(const EsfBuf* buffer);
+void lmacAwaitStale();
 void wDev_remove_KeyEntry(uint32_t entry);
 void wDev_remove_KeyEntry_all_cnx(uint32_t interface);
 void wDev_Crypto_Conf(uint32_t interface, uint32_t algorithm);

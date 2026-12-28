@@ -243,8 +243,6 @@ namespace {
 
   inline __attribute__((always_inline)) volatile uint32_t& reg(uint32_t address) { return *reinterpret_cast<volatile uint32_t*>(address); }
 
-  inline __attribute__((always_inline)) TxControl* controlOf(const EsfBuf* buffer) { return reinterpret_cast<TxControl*>(buffer->control); }
-
   [[noreturn]] void IRAM_ATTR halt(uint32_t line) {
     ets_printf(assertFormat, assertName, line);
     while(true) {}
@@ -1359,7 +1357,7 @@ EsfBuf* IRAM_ATTR ppFetchTxQFirstAvail(uint32_t tid) {
   if(tid >= queueCount || txq->queues[tid].group != 0U) { return nullptr; }
   TxQueue& txQueue = txq->queues[tid];
   EsfBuf* const buffer = txQueue.head;
-  if(buffer == nullptr || (controlOf(buffer)->flags & flagCiphered) != 0U) { return nullptr; }
+  if(buffer == nullptr || (controlOf(buffer)->flags & flagCiphered) != 0U || wDevKeyStale(buffer) != 0U) { return nullptr; }
   txQueue.head = buffer->next;
   if(txQueue.head == nullptr) { txQueue.tail = &txQueue.head; }
   buffer->next = nullptr;

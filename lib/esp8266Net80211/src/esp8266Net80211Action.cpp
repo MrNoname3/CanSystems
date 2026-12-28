@@ -15,6 +15,7 @@
 
 #include "esp8266MainSdk.hpp"
 #include "esp8266Net80211Api.hpp"
+#include "esp8266PpApi.hpp"
 #include "esp8266WpaApi.hpp"
 #include "esp8266Net80211InputRules.hpp"
 
@@ -256,6 +257,7 @@ int32_t ieee80211_send_action_vendor_spec(uint8_t* vif, const uint8_t* da, const
     uint8_t index = key[0];
     if(field<uint8_t*>(g_ic, 0x14) == vif) { index |= 0x80U; }
     field<uint8_t>(reinterpret_cast<uint8_t*>(&control(m, 0)), 12) = index;
+    field<uint8_t>(reinterpret_cast<uint8_t*>(&control(m, 0)), 14) = static_cast<uint8_t>(wDevKeyVersion(key[0]));
     control(m, 3) = (control(m, 3) & 0xfffff0ffU) | ((field<const Cipher*>(key, 0x98)->id & 0xfU) << 8);
   }
   control(m, 0) |= 0x400U;

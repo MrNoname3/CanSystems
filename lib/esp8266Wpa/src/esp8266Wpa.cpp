@@ -1245,7 +1245,8 @@ namespace Esp8266Wpa {
         }
         if((slot.m == nullptr) && (vacant == nullptr)) { vacant = &slot; }
       }
-      uint8_t* const copy = (apTxCallbackRegistered && (vacant != nullptr)) ? static_cast<uint8_t*>(malloc(length + ccmpMicLength)) : nullptr;
+      const bool current = wDevKeyStale(static_cast<const EsfBuf*>(m)) == 0U;
+      uint8_t* const copy = (current && apTxCallbackRegistered && (vacant != nullptr)) ? static_cast<uint8_t*>(malloc(length + ccmpMicLength)) : nullptr;
       size_t newLength = 0U;
       if(copy != nullptr) {
         memcpy(copy, frame, length);
