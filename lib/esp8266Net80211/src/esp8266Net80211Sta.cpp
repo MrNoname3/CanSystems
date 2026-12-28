@@ -322,6 +322,7 @@ namespace {
     field<uint32_t>(node, 8) &= ~2U;              // no QoS: the data path sends non-QoS frames
     if(elements.wme != nullptr && ieee80211_parse_wmeparams(node, elements.wme) >= 0) { ieee80211_wme_updateparams(); }
     if(elements.htcap != nullptr && elements.htinfo != nullptr && (field<uint32_t>(g_ic, 0x540) & (1UL << 19U)) != 0U) {
+      field<uint8_t*>(vif, 0xd4) = field<uint8_t*>(node, 0x78);   // unset when no beacon of it had HT elements
       ieee80211_ht_node_init(vif);
       ieee80211_ht_updateparams(vif, elements.htcap, elements.htinfo);
       (void)ieee80211_setup_htrates(vif, elements.htcap, 48);
