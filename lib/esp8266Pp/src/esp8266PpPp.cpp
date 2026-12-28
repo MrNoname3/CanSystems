@@ -700,11 +700,15 @@ namespace {
     return 0U;
   }
 
-  // Hands received frames to net80211.
+  // Hands received frames to net80211, but for those too short to say who sent them.
   void rxDrain() {
     while(EsfBuf* const buffer = popLocked(txq->received)) {
       uint8_t* const rxHeader = buffer->data;
       buffer->first->buffer = rxHeader + 12;
+      if(!Esp8266Pp::FrameRules::holdsTransmitter(rxLength(rxHeader))) {
+        ppRecycleRxPkt(buffer);
+        continue;
+      }
       if(processRxHeader(buffer, rxHeader) != 0U) { continue; }
       const uint32_t word = *reinterpret_cast<const uint32_t*>(rxHeader);
       const int8_t rssi = static_cast<int8_t>(rxHeader[0]);
