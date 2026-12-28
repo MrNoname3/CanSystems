@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fuzz the ESP8266 Wi-Fi libraries' frame parsers and handshake state machines.
 
-What these read comes off the air from anyone in range, so each of the five targets in
+What these read comes off the air from anyone in range, so each of the six targets in
 test/fuzz/fuzz_wifi.cpp hands them libFuzzer's frames under ASan and UBSan. The build and the runs
 happen in a container (podman or docker) without a network, or with --here on this machine, which
 then needs clang with libFuzzer; the corpus, which later runs start from, and the findings stay in
@@ -27,7 +27,7 @@ WORK_DIR = PROJECT_DIR / ".pio" / "fuzz"
 BEARSSL_DIR = WORK_DIR / "bearssl"
 BEARSSL_URL = "https://github.com/MrNoname3/bearssl-esp8266.git"
 IMAGE = "localhost/cansystems-fuzz"
-TARGETS = (1, 2, 3, 4, 5)
+TARGETS = (1, 2, 3, 4, 5, 6)
 
 BUILD = """
 B=bearssl; W=$S/lib/esp8266Wpa/src; N=$S/lib/esp8266Net80211/src
@@ -36,7 +36,7 @@ F="$BR -std=c++17 -fsanitize=address,undefined,fuzzer-no-link -fno-sanitize-reco
 rm -rf obj; mkdir -p obj/br obj/wifi bin
 find $B/src -name '*.c' | xargs -P"$(nproc)" -I{} sh -c "clang -w $BR -fsanitize=address -I$B/src -c {} -o obj/br/\\$(echo {} | tr / _).o"
 llvm-ar rc obj/br.a obj/br/*.o
-{ for m in ApCipher ApSaQuery Authenticator Crypto Eapol Ie Parse Pmf Policy Sae SaeAuth SaeResponder Supplicant; do
+{ for m in ApCipher ApSaQuery Authenticator Crypto DataFilter Eapol Ie Parse Pmf Policy Sae SaeAuth SaeResponder Supplicant; do
     echo $W/esp8266Wpa$m.cpp; done; ls $N/*Rules.cpp $N/*ScanIe.cpp; } |
   xargs -P"$(nproc)" -I{} sh -c "clang++ $F -c {} -o obj/wifi/\\$(basename {}).o"
 for t in "$@"; do echo $t; done | xargs -P"$(nproc)" -I{} \\

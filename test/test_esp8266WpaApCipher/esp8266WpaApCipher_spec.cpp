@@ -379,6 +379,17 @@ bool test_admits_plain_management() {
   END_IT
 }
 
+bool test_ht_control() {
+  IT("refuses a frame replayed with the Order bit set, which the MIC does not cover");
+  ApCipher cipher;
+  IS_TRUE(cipher.setPairwise(station.data(), tk.data()));
+  Bytes frame = fromStation(tk, 3U, 9U);
+  IS_TRUE(accept(cipher, frame));
+  frame[1] |= 0x80U;
+  IS_FALSE(accept(cipher, frame));
+  END_IT
+}
+
 int main() {
   SUITE("ApCipher");
   test_transmit_unicast();
@@ -395,5 +406,6 @@ int main() {
   test_protect_management_group();
   test_receive_management();
   test_admits_plain_management();
+  test_ht_control();
   FINISH
 }
