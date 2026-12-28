@@ -5,6 +5,7 @@
 #ifdef ESP8266
 #include <ESP8266WiFi.h>                                            /// WiFi driver for ESP8266.
 #include <ENC28J60lwIP.h>                                           /// Ethernet driver for ENC28J60 on ESP8266.
+#include <esp8266Wpa.hpp>                                           /// Which Wi-Fi security is in use.
 #include <optional>                                                 /// Optional instances.
 #elif defined ESP32
 #include <WiFi.h>                                                   /// WiFi driver for ESP32.
@@ -119,6 +120,12 @@ private:
   /// @brief Builds a unique hostname from the PIO env name (without "project_" prefix) and the last 3 MAC bytes.
   /// Must be called after mac[] is populated. Result is stored in hostnameBuffer.
   void buildHostname();
+#ifdef ESP8266
+
+  /// @brief Logs what the finished handshake of the Wi-Fi connection used, not what the access point
+  /// offers: once for each connection.
+  void logWifiSecurity();
+#endif
 #ifdef ESP32
   /// @brief Handles ESP32-specific Ethernet events.
   /// @param event The Wi-Fi event type.
@@ -145,6 +152,7 @@ private:
   static volatile bool ethConnected;                                // Ethernet connection status.
 #elif defined ESP8266
   std::optional<ENC28J60lwIP> ethernetEnc28j60;                     // Optional instance for ENC28J60 on ESP8266.
+  uint8_t loggedSecurity = 0U;                                      // What logWifiSecurity() printed last, 0 for nothing.
 #endif
   Interface networkInterface = Interface::UNKNOWN;                  // Current network interface.
   wl_status_t interfaceStatus = WL_DISCONNECTED;                    // Current network interface status.

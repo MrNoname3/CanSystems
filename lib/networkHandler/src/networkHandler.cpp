@@ -101,6 +101,7 @@ NetworkHandler::NetworkErrorType NetworkHandler::connectWifi(void (*resetWdt)())
   WiFi.hostname(hostnameBuffer);
 #elif defined ESP32
   WiFi.setHostname(hostnameBuffer);
+  WiFi.setMinSecurity(WIFI_AUTH_WPA2_PSK);          // Neither WEP nor WPA (version 1).
 #endif
   WiFi.begin(ssid, password);
   Logger::get()->printf_P(logConnecting);
@@ -117,6 +118,9 @@ NetworkHandler::NetworkErrorType NetworkHandler::connectWifi(void (*resetWdt)())
   Logger::get()->printf_P(logIp, WiFi.localIP().toString().c_str());
   Logger::get()->printf_P(logGw, WiFi.gatewayIP().toString().c_str());
   Logger::get()->printf_P(logSnm, WiFi.subnetMask().toString().c_str());
+#ifdef ESP8266
+  logWifiSecurity();
+#endif
   return networkErrState.getRawErrorState();
 }
 
@@ -221,8 +225,30 @@ bool NetworkHandler::isNetworkAvailable() {
     Logger::get()->printf_P(PSTR("[NETWORK] Status changed: %s -> %s\r\n"), getIntStatusStr(interfaceStatus), getIntStatusStr(actualInterfaceStatus));
     interfaceStatus = actualInterfaceStatus;
   }
+#ifdef ESP8266
+  if(networkInterface == Interface::WIFI) { logWifiSecurity(); }
+#endif
   return (interfaceStatus == WL_CONNECTED);
 }
+
+#ifdef ESP8266
+void NetworkHandler::logWifiSecurity() {
+  const Esp8266Wpa::Status wpa = Esp8266Wpa::status();
+  // The keys come from this AKM, and the access point has proved that it has the same ones.
+  const uint8_t security = wpa.completed ? static_cast<uint8_t>(wpa.akm | (wpa.pmf ? 0x80U : 0U)) : 0U;
+  if(security == loggedSecurity) { return; }
+  loggedSecurity = security;
+  if(security == 0U) { return; }
+  const char* name = PSTR("unknown");
+  switch(wpa.akm) {
+    case Esp8266Wpa::Ie::akmPsk: name = PSTR("WPA2-PSK"); break;
+    case Esp8266Wpa::Ie::akmPskSha256: name = PSTR("WPA2-PSK-SHA256"); break;
+    case Esp8266Wpa::Ie::akmSae: name = PSTR("WPA3-SAE"); break;
+    default: break;
+  }
+  Logger::get()->printf_P(PSTR("[NETWORK] Wi-Fi security: %s, PMF: %s\r\n"), name, wpa.pmf ? PSTR("on") : PSTR("off"));
+}
+#endif
 
 bool NetworkHandler::getMacAddress(uint8_t (&macAddress)[macAddressSize]) {
   memcpy(macAddress, mac, sizeof(mac));
