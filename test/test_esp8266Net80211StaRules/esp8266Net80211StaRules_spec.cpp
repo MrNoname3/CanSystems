@@ -318,6 +318,15 @@ bool test_takes_sender() {
   END_IT
 }
 
+bool test_takes_data() {
+  IT("takes data only once associated");
+  for(int32_t state = 0; state < 8; ++state) {
+    IS_EQUAL(Sta::takesData(state, 0xc001U), state == 5 || state == 7);
+    IS_FALSE(Sta::takesData(state, 0U));
+  }
+  END_IT
+}
+
 int main() {
   SUITE("WifiNet80211Sta");
   test_assoc_elements();
@@ -331,5 +340,6 @@ int main() {
   test_channel_switch_country();
   test_station_status();
   test_takes_sender();
+  test_takes_data();
   FINISH
 }

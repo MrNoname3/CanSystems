@@ -11,6 +11,9 @@ namespace Esp8266Net80211::StaRules {
     constexpr uint8_t kindBeacon = 0x80U;
     constexpr uint8_t kindAction = 0xd0U;
 
+    constexpr int32_t stateRun = 5;
+    constexpr int32_t stateRunPowerSave = 7;
+
     constexpr uint8_t ieRates = 1U;
     constexpr uint8_t ieChallenge = 16U;
     constexpr uint8_t ieHtCap = 45U;
@@ -121,6 +124,8 @@ namespace Esp8266Net80211::StaRules {
     const uint8_t kind = wh[0] & 0xfcU;
     return kind == kindAction || (scanning && (kind == kindBeacon || kind == kindProbeResponse));
   }
+
+  bool takesData(int32_t state, uint16_t associationId) { return associationId != 0U && (state == stateRun || state == stateRunPowerSave); }
 
   void setStatus(uint8_t* status, uint8_t value) {
     uint8_t& last = status[0];

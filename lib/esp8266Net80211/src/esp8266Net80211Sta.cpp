@@ -472,6 +472,7 @@ namespace {
   bool receiveData(uint8_t* vif, void*& m, const uint8_t* wh, uint16_t length, uint32_t header) {
     uint8_t* const bss = vifNode(vif);
     if(bss == nullptr || length < header || (wh[1] & 3U) != 2U) { return false; }
+    if(!Sta::takesData(vifState(vif), field<uint16_t>(bss, 0x1a))) { return false; }
     if((wh[1] & 0x40U) != 0U) {
       if(ieee80211_crypto_decap(vif, m, header) == nullptr) { return false; }
     } else {
