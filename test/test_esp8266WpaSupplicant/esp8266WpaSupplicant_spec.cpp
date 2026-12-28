@@ -237,8 +237,8 @@ namespace {
       return out;
     }
 
-    Bytes igtkKde() const {
-      Bytes body = { 4U, 0U, 7U, 0U, 0U, 0U, 0U, 0U };
+    Bytes igtkKde(uint8_t keyId = 4U) const {
+      Bytes body = { keyId, 0U, 7U, 0U, 0U, 0U, 0U, 0U };
       body.insert(body.end(), igtk.begin(), igtk.end());
       Bytes out;
       const uint8_t oui[3] = { 0x00, 0x0f, 0xac };
@@ -602,6 +602,56 @@ bool test_group_rekey_installs_new_gtk_once() {
   END_IT
 }
 
+bool test_earlier_group_keys_are_not_reinstalled() {
+  IT("keeps the counters of a GTK and an IGTK the AP comes back to after another one");
+  fresh();
+  Authenticator a;
+  a.pmf = true;
+  a.setupElements();
+  Supplicant s(callbacks());
+  IS_TRUE(s.begin(a.association()));
+  IS_TRUE(handshake(s, a));
+  const Bytes firstGtk = a.gtk;
+  const Bytes firstIgtk = a.igtk;
+  const Bytes other = Bytes(16U, 0x31U);
+  a.gtk = other;
+  a.igtk = other;
+  Bytes keys = a.gtkKde(2U);
+  Bytes integrity = a.igtkKde(5U);
+  keys.insert(keys.end(), integrity.begin(), integrity.end());
+  IS_TRUE(deliver(s, a.group1(keys), true) == Supplicant::Outcome::Answered);
+  IS_EQUAL(record.groupInstalls, 2);
+  IS_EQUAL(record.igtkInstalls, 2);
+  a.gtk = firstGtk;
+  a.igtk = firstIgtk;
+  keys = a.gtkKde(1U);
+  integrity = a.igtkKde(4U);
+  keys.insert(keys.end(), integrity.begin(), integrity.end());
+  IS_TRUE(deliver(s, a.group1(keys), true) == Supplicant::Outcome::Answered);
+  IS_EQUAL(record.groupInstalls, 2);
+  IS_EQUAL(record.igtkInstalls, 2);
+  END_IT
+}
+
+bool test_igtk_without_pmf_is_ignored() {
+  IT("takes the GTK of a group message that also carries an IGTK nobody asked for");
+  fresh();
+  Authenticator a;
+  a.setupElements();
+  Supplicant s(callbacks());
+  IS_TRUE(s.begin(a.association()));
+  IS_TRUE(handshake(s, a));
+  a.gtk = Bytes(16U, 0x31U);
+  Bytes keys = a.gtkKde(2U);
+  const Bytes integrity = a.igtkKde();
+  keys.insert(keys.end(), integrity.begin(), integrity.end());
+  IS_TRUE(deliver(s, a.group1(keys)) == Supplicant::Outcome::Answered);
+  IS_EQUAL(record.groupInstalls, 2);
+  IS_EQUAL(record.igtkInstalls, 0);
+  IS_EQUAL(record.deauths, 0);
+  END_IT
+}
+
 bool test_group_tx_bit_ignored() {
   IT("installs a GTK as receive-only even when the AP sets its Tx bit");
   fresh();
@@ -719,6 +769,8 @@ int main() {
   test_plaintext_message1_after_pmf_install_is_ignored();
   test_answers_go_as_the_request_came();
   test_group_rekey_installs_new_gtk_once();
+  test_earlier_group_keys_are_not_reinstalled();
+  test_igtk_without_pmf_is_ignored();
   test_group_tx_bit_ignored();
   test_group_message_before_completion_is_ignored();
   test_transition_disable_is_reported_after_completion();

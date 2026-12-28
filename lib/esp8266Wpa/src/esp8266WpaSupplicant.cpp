@@ -83,8 +83,8 @@ namespace Esp8266Wpa {
     secureZero(&association, sizeof(association));
     secureZero(&tptk, sizeof(tptk));
     secureZero(&ptk, sizeof(ptk));
-    secureZero(gtk, sizeof(gtk));
-    secureZero(igtk, sizeof(igtk));
+    secureZero(&gtks, sizeof(gtks));
+    secureZero(&igtks, sizeof(igtks));
     secureZero(pendingGtkKde, sizeof(pendingGtkKde));
     secureZero(pendingIgtkKde, sizeof(pendingIgtkKde));
     secureZero(snonce, sizeof(snonce));
@@ -98,8 +98,6 @@ namespace Esp8266Wpa {
     tptkSet = false;
     ptkSet = false;
     ptkInstalled = false;
-    gtkLength = 0U;
-    igtkSet = false;
     pendingGtkKdeLength = 0U;
     pendingIgtk = false;
     pendingTransitionDisable = false;
@@ -291,8 +289,8 @@ namespace Esp8266Wpa {
     const uint8_t keyId = static_cast<uint8_t>(kde[0] & 0x03U);
     if(keyId == 0U) { return false; }               // key ID 0 belongs to the pairwise key
     const uint8_t* const newKey = kde + 2;
-    // Never reinstall the key in use: that would reset its replay counter (KRACK).
-    if((gtkLength == keyLength) && (memcmp(gtk, newKey, keyLength) == 0)) { return true; }
+    // Never reinstall a key in use, an older one included: that would reset its replay counter (KRACK).
+    if(gtks.contains(newKey)) { return true; }
     uint8_t key[32];
     memcpy(key, newKey, keyLength);
     if(association.groupCipher == Ie::cipherTkip) {
@@ -305,8 +303,7 @@ namespace Esp8266Wpa {
     const bool ok = callbacks.installGroup(callbacks.context, association.groupCipher, keyId, false, key, keyLength, rsc);
     secureZero(key, sizeof(key));
     if(!ok) { return false; }
-    memcpy(gtk, newKey, keyLength);
-    gtkLength = keyLength;
+    gtks.hold(keyId - 1U, newKey);
     return true;
   }
 
@@ -318,10 +315,9 @@ namespace Esp8266Wpa {
     if((keyId > 4095U) && (((keyId & 0xffU) == 4U) || ((keyId & 0xffU) == 5U))) { keyId = static_cast<uint16_t>(keyId & 0xffU); }
     if((keyId != 4U) && (keyId != 5U)) { return false; }
     const uint8_t* const newKey = kde + 8;
-    if(igtkSet && (memcmp(igtk, newKey, sizeof(igtk)) == 0)) { return true; }
+    if(igtks.contains(newKey)) { return true; }
     if((callbacks.installIntegrityGroup == nullptr) || !callbacks.installIntegrityGroup(callbacks.context, keyId, kde + 2, newKey)) { return false; }
-    memcpy(igtk, newKey, sizeof(igtk));
-    igtkSet = true;
+    igtks.hold(keyId - 4U, newKey);
     return true;
   }
 
@@ -331,7 +327,7 @@ namespace Esp8266Wpa {
     Ie::KeyData kd;
     if(!Ie::parseKeyData(keyData, keyDataLength, kd) || ((kd.gtk == nullptr) && (kd.igtk == nullptr))) { return Outcome::Ignored; }
     if((kd.gtk != nullptr) && !installGtk(kd.gtk, kd.gtkLength, key + offRsc)) { return fail(reasonUnspecified); }
-    if((kd.igtk != nullptr) && (!association.pmf || !installIgtk(kd.igtk, kd.igtkLength))) { return fail(reasonUnspecified); }
+    if(association.pmf && (kd.igtk != nullptr) && !installIgtk(kd.igtk, kd.igtkLength)) { return fail(reasonUnspecified); }
 
     const uint16_t reply = static_cast<uint16_t>((info & infoIndexMask) | descriptorVersion() | infoSecure | infoMic);
     if(!sendKey(key, reply, nullptr, nullptr, 0U, ptk.kck, false, true)) { return Outcome::Ignored; }
