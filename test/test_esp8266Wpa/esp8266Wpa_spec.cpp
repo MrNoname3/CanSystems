@@ -225,6 +225,32 @@ bool test_ccmp_ignores_retry_bit() {
   END_IT
 }
 
+bool test_ccmp_peer_action_frame() {
+  IT("protects an ESP-NOW peer's action frame with a data frame's AAD and nonce, as computed independently, and takes it back in place");
+  const std::vector<uint8_t> tk = hex("000102030405060708090a0b0c0d0e0f");
+  const std::vector<uint8_t> header = hex("d04000000200000000010200000000020200000000011040010000e000000000");
+  const std::vector<uint8_t> body = hex("7f18fe3401020304dd0718fe340401aabb");
+  const std::vector<uint8_t> sealed = hex("b024d0e3a52a7faa3363994b92294fdf63552ccac8b50cfad5");
+  std::vector<uint8_t> frame = header;
+  frame.insert(frame.end(), body.begin(), body.end());
+  const size_t plainLength = frame.size();
+  frame.resize(plainLength + 8U);
+  std::vector<uint8_t> expected = header;
+  expected.insert(expected.end(), sealed.begin(), sealed.end());
+  IS_EQUAL(Crypto::ccmpEncryptPeer(tk.data(), frame.data(), plainLength), expected.size());
+  IS_TRUE(frame == expected);
+  uint64_t pn = 0U;
+  std::vector<uint8_t> asManagement = expected;
+  IS_EQUAL(Crypto::ccmpUnprotectManagement(tk.data(), asManagement.data(), asManagement.size(), &pn), 0U);
+  IS_TRUE(Crypto::ccmpDecryptPeer(tk.data(), frame.data(), frame.size(), &pn));
+  IS_EQUAL(pn, 1U);
+  IS_TRUE(std::equal(body.begin(), body.end(), frame.begin() + 32));
+  IS_EQUAL(frame[1], 0x40U);
+  expected[40] ^= 1U;
+  IS_FALSE(Crypto::ccmpDecryptPeer(tk.data(), expected.data(), expected.size(), &pn));
+  END_IT
+}
+
 bool ccmpEncryptsTo(const char* tkHex, const char* plainHex, const char* protectedHex) {
   const std::vector<uint8_t> tk = hex(tkHex);
   const std::vector<uint8_t> plain = hex(plainHex);
@@ -629,6 +655,7 @@ int main() {
   test_ccmp_management_roundtrip();
   test_ccmp_management_rejects_tampering();
   test_ccmp_ignores_retry_bit();
+  test_ccmp_peer_action_frame();
   test_ccmp_data_vectors();
   test_ccmp_data_decrypt();
   test_bip_verifies_broadcast_deauth();

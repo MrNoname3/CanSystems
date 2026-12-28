@@ -645,6 +645,35 @@ bool test_pairing_resends() {
   END_IT
 }
 
+bool test_pairing_early_answers() {
+  IT("takes an answer that comes before the report of the frame it answers, and then not that report for the next one's");
+  startPairing(0U);
+  (void)simple_pair_sta_enter_scan_mode();
+  (void)simple_pair_sta_start_negotiate();
+  deliver(1U, peerA, { 3U, 0U, 0U, 0U });
+  IS_EQUAL(simple_pair_get_state(), 4U);
+  acknowledge(9, peerA, true);                              // of the request
+  IS_EQUAL(simple_pair_get_state(), 4U);
+  Bytes keyFrame = { 5U, 0U, 0U, 1U };
+  const Bytes lasting = bytes(fipsCipher);
+  keyFrame.insert(keyFrame.end(), lasting.begin(), lasting.end());
+  deliver(1U, peerA, keyFrame);
+  IS_EQUAL(simple_pair_get_state(), 6U);
+  acknowledge(9, peerA, true);                              // of the confirmation
+  IS_EQUAL(simple_pair_get_state(), 6U);
+  IS_EQUAL(events.size(), 0U);
+  fireTimer();
+  IS_EQUAL(events.back().value, 0);
+  (void)simple_pair_sta_enter_scan_mode();
+  (void)simple_pair_sta_start_negotiate();
+  acknowledge(9, peerA, false);                             // only the acknowledgment was lost
+  deliver(1U, peerA, { 3U, 0U, 0U, 0U });
+  acknowledge(9, peerA, true);
+  IS_EQUAL(simple_pair_get_state(), 5U);
+  simple_pair_deinit();
+  END_IT
+}
+
 bool test_pairing_errors() {
   IT("ends on a timeout, a step out of order, a key already there and a missing entry");
   startPairing(0U);
@@ -726,6 +755,7 @@ int main() {
   test_pairing_access_point();
   test_pairing_refused();
   test_pairing_resends();
+  test_pairing_early_answers();
   test_pairing_errors();
   test_pairing_start_and_stop();
   FINISH

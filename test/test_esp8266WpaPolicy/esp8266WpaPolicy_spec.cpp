@@ -785,6 +785,27 @@ bool test_pmf_robust_frames() {
   END_IT
 }
 
+bool test_pmf_peer_frames() {
+  IT("tells an ESP-NOW peer's protected action frame by its key id");
+  Bytes f = header(0xd0U, staMac);
+  f[1] = 0x40U;
+  f.insert(f.end(), { 1U, 0U, 0U, 0xe0U, 0U, 0U, 0U, 0U });
+  f.resize(f.size() + 8U);
+  IS_TRUE(Pmf::isPeerProtected(f.data(), f.size()));
+  IS_FALSE(Pmf::isPeerProtected(f.data(), f.size() - 1U));
+  for(const uint8_t flags : { 0x20U, 0x60U, 0xa0U, 0xc0U }) {   // a link's key, two group keys, no ExtIV
+    f[27] = flags;
+    IS_FALSE(Pmf::isPeerProtected(f.data(), f.size()));
+  }
+  f[27] = 0xe0U;
+  f[1] = 0U;
+  IS_FALSE(Pmf::isPeerProtected(f.data(), f.size()));
+  f[1] = 0x40U;
+  f[0] = 0xc0U;
+  IS_FALSE(Pmf::isPeerProtected(f.data(), f.size()));
+  END_IT
+}
+
 bool test_pmf_leaves_foreign_frames() {
   IT("neither judges nor counts a frame of another type or sender, or one too short for a header, and drops one for another receiver");
   freshPmf();
@@ -994,6 +1015,7 @@ int main() {
   test_policy_refusals();
   test_policy_akm_needs_its_conditions();
   test_pmf_robust_frames();
+  test_pmf_peer_frames();
   test_pmf_leaves_foreign_frames();
   test_pmf_which_unprotected_frames_ask();
   test_pmf_group_frames();

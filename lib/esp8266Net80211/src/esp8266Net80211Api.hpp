@@ -35,6 +35,7 @@ int32_t ieee80211_recv_action_register(int32_t category, uint32_t action, RecvAc
 int32_t ieee80211_recv_action(uint8_t* vif, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm);
 int32_t ieee80211_avs_fetch_key_idx();
 void ieee80211_avs_clear_key_idx(int32_t index);
+uint8_t* get_iav_key(const uint8_t* address, uint32_t index);
 int32_t register_ieee80211_action_vendor_get_key_cb(uint32_t index, VendorGetKey callback);
 void unregister_ieee80211_action_vendor_get_key_cb(uint32_t index);
 int32_t register_ieee80211_action_vendor_spec_cb(uint32_t index, VendorReceive callback);

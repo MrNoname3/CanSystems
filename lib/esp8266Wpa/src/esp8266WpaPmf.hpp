@@ -58,6 +58,10 @@ namespace Esp8266Wpa {
     /// @brief Whether a management frame must be protected when sent.
     static bool isRobust(const uint8_t* frame, size_t length);
 
+    /// @brief Whether a frame may be one of ESP-NOW's or simple pair's under a peer's own key: a
+    /// protected action frame with their key id, 3, which no pairwise key of a link has.
+    static bool isPeerProtected(const uint8_t* frame, size_t length);
+
     /// @brief Protects an outgoing unicast robust management frame in place; it needs
     /// `overhead` bytes of room after `length`. @return The new length, or 0.
     size_t protect(uint8_t* frame, size_t length, size_t capacity);

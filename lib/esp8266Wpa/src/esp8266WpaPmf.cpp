@@ -96,6 +96,14 @@ namespace Esp8266Wpa {
     }
   }
 
+  bool Pmf::isPeerProtected(const uint8_t* frame, size_t length) {
+    if((length < headerLength + overhead) || (frame[0] != subtypeAction) || ((frame[1] & fcProtected) == 0U)) { return false; }
+    constexpr uint8_t extIv = 0x20U;
+    constexpr uint8_t peerKeyId = 3U;
+    const uint8_t flags = frame[headerLength + 3U];
+    return ((flags & extIv) != 0U) && ((flags >> 6) == peerKeyId);
+  }
+
   Pmf::Rx Pmf::receive(uint8_t* frame, size_t& length, uint32_t nowMs) {
     if((length < headerLength) || ((frame[0] & 0x0cU) != 0U)) { return Rx::Pass; }
     // Without a key a protected frame cannot be checked: it belongs to an association that is gone.

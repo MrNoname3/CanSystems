@@ -60,25 +60,37 @@ def container_command() -> list[str]:
     sys.exit("fuzz: needs podman or docker")
 
 
+def fetch_commit(directory: Path, url: str, commit: str, parts: tuple[str, ...] = ()) -> None:
+    """Checks out `commit` of `url` in `directory`, or only its `parts`, unless it is there already."""
+    git = ["git", "-C", str(directory)]
+    subprocess.run(["git", "init", "-q", str(directory)], check=True)
+    if subprocess.run([*git, "rev-parse", "-q", "--verify", "HEAD"], capture_output=True, text=True, check=False).stdout.strip() == commit:
+        return
+    if parts:
+        subprocess.run([*git, "sparse-checkout", "set", *parts], check=True)
+    subprocess.run([*git, "fetch", "-q", "--depth=1", "--filter=blob:none", url, commit], check=True)
+    subprocess.run([*git, "checkout", "-q", "--force", commit], check=True)
+
+
 def fetch_bearssl() -> None:
-    """Checks out the BearSSL commit platformio.ini pins for the native tests, unless it is there already."""
+    """The BearSSL commit platformio.ini pins for the native tests."""
     pin = native_pin((PROJECT_DIR / "platformio.ini").read_text(encoding="utf-8"))
     if pin is None:
         sys.exit("fuzz: platformio.ini pins no BearSSL commit")
-    git = ["git", "-C", str(BEARSSL_DIR)]
-    subprocess.run(["git", "init", "-q", str(BEARSSL_DIR)], check=True)
-    if subprocess.run([*git, "rev-parse", "-q", "--verify", "HEAD"], capture_output=True, text=True, check=False).stdout.strip() != pin:
-        subprocess.run([*git, "fetch", "-q", "--depth=1", BEARSSL_URL, pin], check=True)
-        subprocess.run([*git, "checkout", "-q", "--force", pin], check=True)
+    fetch_commit(BEARSSL_DIR, BEARSSL_URL, pin)
 
 
-def shell_command(engine: list[str], script: str, *arguments: str) -> list[str]:
-    """`script` in the work directory, the repository's path in $S: in the container, where the
+def build_image(engine: list[str]) -> None:
+    subprocess.run([*engine, "build", "-q", "-t", IMAGE, str(SOURCE_DIR)], check=True, stdout=subprocess.DEVNULL)
+
+
+def shell_command(engine: list[str], script: str, *arguments: str, directory: str = ".") -> list[str]:
+    """`script` in `directory` of the work directory, the repository's path in $S: in the container, where the
     repository is read-only, or on this machine when there is no engine."""
     if not engine:
-        return ["env", "-C", str(WORK_DIR), f"S={PROJECT_DIR}", "sh", "-ec", script, "sh", *arguments]
+        return ["env", "-C", str(WORK_DIR / directory), f"S={PROJECT_DIR}", "sh", "-ec", script, "sh", *arguments]
     return [*engine, "run", "--rm", "--network=none", "--security-opt", "label=disable",
-            "-v", f"{PROJECT_DIR}:/s:ro", "-v", f"{WORK_DIR}:/f", "-w", "/f", "-e", "S=/s",
+            "-v", f"{PROJECT_DIR}:/s:ro", "-v", f"{WORK_DIR}:/f", "-w", f"/f/{directory}", "-e", "S=/s",
             IMAGE, "sh", "-ec", script, "sh", *arguments]
 
 
@@ -88,6 +100,17 @@ def summary(log: str) -> str:
     coverage = [line for line in lines if "cov:" in line]
     findings = [line for line in lines if line.startswith(("INVARIANT", "SUMMARY", "Base64:")) or "runtime error" in line]
     return "\n  ".join([coverage[-1].strip() if coverage else "no coverage line", *findings])
+
+
+def report(prefix: str, runs: dict[int, "subprocess.Popen[bytes]"], directory: Path) -> int:
+    """Waits for the runs and prints each one's summary from its log in `directory`. 1 when any has failed."""
+    failed = False
+    for number, run in runs.items():
+        code = run.wait()
+        failed |= code != 0
+        log = (directory / f"log-{prefix}{number}.txt").read_text(encoding="utf-8", errors="replace")
+        print(f"{prefix}{number}: {'ok' if code == 0 else f'FAILED ({code})'}\n  {summary(log)}")
+    return 1 if failed else 0
 
 
 def main() -> int:
@@ -105,7 +128,7 @@ def main() -> int:
     fetch_bearssl()
     engine = [] if args.here else container_command()
     if engine:
-        subprocess.run([*engine, "build", "-q", "-t", IMAGE, str(SOURCE_DIR)], check=True, stdout=subprocess.DEVNULL)
+        build_image(engine)
     subprocess.run(shell_command(engine, BUILD, *map(str, targets)), check=True)
 
     if args.replay:
@@ -113,12 +136,7 @@ def main() -> int:
         return subprocess.run(shell_command(engine, './bin/t"$1" replay', str(targets[0])), check=False).returncode
 
     runs = {t: subprocess.Popen(shell_command(engine, RUN, str(t), str(args.seconds))) for t in targets}
-    failed = False
-    for target, run in runs.items():
-        code = run.wait()
-        failed |= code != 0
-        print(f"t{target}: {'ok' if code == 0 else f'FAILED ({code})'}\n  {summary((WORK_DIR / f'log-t{target}.txt').read_text())}")
-    return 1 if failed else 0
+    return report("t", runs, WORK_DIR)
 
 
 if __name__ == "__main__":

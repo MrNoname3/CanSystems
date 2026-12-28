@@ -1,6 +1,7 @@
 name: Fuzz
 
-# The Wi-Fi libraries' frame handling under libFuzzer (scripts/fuzz_wifi.py), apart from the gate: a
+# The Wi-Fi libraries under libFuzzer, apart from the gate: their parsers one by one
+# (scripts/fuzz_wifi.py) and the whole stack around an imitated chip (scripts/fuzz_stack.py). A
 # random search has no fixed answer, so no push waits for it. Each run starts from the corpus the
 # last one saved. A failure's log has the input that caused it, in Base64.
 
@@ -21,7 +22,11 @@ defaults:
     shell: bash
 
 jobs:
-  wifi:
+  fuzz:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [wifi, stack]
     runs-on: ubuntu-latest
     timeout-minutes: 45   # five minutes a target, side by side; on the slowest runner the build takes longer
     steps:
@@ -36,21 +41,21 @@ jobs:
           if [ "$(id -u)" != 0 ]; then as_root=(sudo); fi
           "${as_root[@]}" apt-get update -qq
           "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            clang libclang-rt-dev llvm > /dev/null
+            clang g++-multilib libclang-rt-dev llvm > /dev/null
 
       - name: Restore the corpus
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .pio/fuzz/corpus
-          key: fuzz-corpus-${{ github.run_id }}
-          restore-keys: fuzz-corpus-
+          path: ${{ matrix.part == 'stack' && '.pio/fuzz/stack/corpus' || '.pio/fuzz/corpus' }}
+          key: fuzz-corpus-${{ matrix.part }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.part }}-
 
       - name: Fuzz
-        run: python3 scripts/fuzz_wifi.py --here --seconds 300
+        run: python3 scripts/fuzz_${{ matrix.part }}.py --here --seconds 300
 
       - name: Save the corpus
         if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .pio/fuzz/corpus
-          key: fuzz-corpus-${{ github.run_id }}
+          path: ${{ matrix.part == 'stack' && '.pio/fuzz/stack/corpus' || '.pio/fuzz/corpus' }}
+          key: fuzz-corpus-${{ matrix.part }}-${{ github.run_id }}
