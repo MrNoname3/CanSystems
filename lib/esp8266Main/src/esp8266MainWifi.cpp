@@ -316,6 +316,8 @@ namespace {
     ets_memcpy(config->password, params + kPassword, 64U);
     config->bssid_set = params[kBssidSet];
     ets_memcpy(config->bssid, params + kBssid, 6U);
+    config->threshold.rssi = static_cast<int8_t>(params[kRssiThreshold]);
+    config->threshold.authmode = (params[kAuthThreshold] < 4U) ? static_cast<AUTH_MODE>(params[kAuthThreshold]) : AUTH_OPEN;
     if(!current) { freeParams(params, 0x886); }
     return true;
   }
