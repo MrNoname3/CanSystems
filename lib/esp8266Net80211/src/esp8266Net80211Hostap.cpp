@@ -100,8 +100,6 @@ namespace {
   constexpr uint8_t subtypeDeauth = 0xc0U;
   constexpr uint8_t subtypeAction = 0xd0U;
   constexpr uint8_t subtypePsPoll = 0xa0U;
-  constexpr uint8_t subtypeNull = 0x40U;
-  constexpr uint8_t subtypeQosNull = 0xc0U;
   constexpr uint32_t dropped = 0xffU;
   constexpr int32_t reasonInactivity = 4;
   constexpr int32_t reasonLeaving = 2;
@@ -606,15 +604,15 @@ namespace {
       return false;
     }
     if((wh[1] & powerSave) != (field<uint32_t>(node, 8) & powerSave)) { ieee80211_node_pwrsave(node, static_cast<int32_t>(wh[1] & powerSave)); }
+    if(!Input::carriesData(wh)) { return false; }
     if((wh[1] & 0x40U) == 0U) {
       field<uint8_t*>(field<uint8_t*>(m, 4), 4) += headerLengthOf(m);
     } else {
       if((field<uint32_t>(vif, 0x50) & privacy) == 0U || ieee80211_crypto_decap(vif, m, header) == nullptr) { return false; }
       wh[1] &= 0xbfU;
     }
-    const uint8_t subtype = wh[0] & 0xf0U;
     m = ieee80211_decap(m, wh, length, header);
-    if(m == nullptr || subtype == subtypeNull || subtype == subtypeQosNull) { return false; }
+    if(m == nullptr) { return false; }
     uint8_t* const eh = frameOf(m);
     if(toAuthenticator(vif, node, m, eh)) { return false; }
     const bool group = (eh[0] & 1U) != 0U;
