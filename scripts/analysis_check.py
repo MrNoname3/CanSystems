@@ -68,10 +68,13 @@ TIDY_UNDEFINES = ("-U__FLT32_DIG__", "-U__FLT64_DIG__")
 # library's member functions are its interface, whatever state they happen to touch today.
 # PROGMEM comes from a framework header, and only the project's own include directories are given.
 # Each test suite links into a program of its own, so a class name two suites share is no ODR
-# violation.
+# violation. The imitated chip of the stack fuzzer has the SDK's structures and callback types as they
+# are, and measures the stack's data by the distance of the objects linked around it.
 CPPCHECK_FLAGS = ("--enable=warning,style,performance,portability", "--inline-suppr",
                   "--suppress=*:*.pio/*", "--suppress=cstyleCast", "--suppress=functionStatic",
                   "--suppress=ctuOneDefinitionRuleViolation:*test/*", "-DPROGMEM=",
+                  *(f"--suppress={check}:*test/fuzz/stack/*" for check in
+                    ("unusedStructMember", "constParameterCallback", "subtractPointers", "useStlAlgorithm")),
                   "--platform=unspecified")
 CPPCHECK_REPORTED = ("error", "warning", "style", "performance", "portability")
 

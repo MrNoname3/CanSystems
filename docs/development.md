@@ -177,7 +177,10 @@ PRs would land where they cannot be merged.
 - **Wi-Fi fuzzing:** `python scripts/fuzz_wifi.py [--seconds 60] [--target N]` runs the frame parsers
   and handshake state machines of `lib/esp8266Wpa` and `lib/esp8266Net80211` under libFuzzer with
   ASan and UBSan, in a container. Worth a run after a change to either library; it exits 1 on a
-  finding, which `--replay` runs again. `.github/workflows/fuzz.yml` runs it every Sunday.
+  finding, which `--replay` runs again. `.github/workflows/fuzz.yml` runs it every Sunday, and with it
+  `python scripts/fuzz_stack.py [--seconds 60] [--scenario N]`: every source of the ESP8266 Wi-Fi
+  libraries but the PHY's, as one 32-bit program around an imitated chip. Worth a run after a change
+  to any of them; the script's docstring has the scenarios.
 - **Wi-Fi security bench:** `pio run -e esp8266_wifi_bench -t upload`, then `pio device monitor`,
   runs `lib/esp8266Wpa` on its own and prints its status every 3 s: the AKM (8 SAE, 6 PSK-SHA256,
   2 PSK), PMF, H2E, and what the frame filter dropped. It joins the device's configured network,
