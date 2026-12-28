@@ -1,9 +1,15 @@
+#include <string.h>
+
 #include "esp8266Net80211Bytes.hpp"
 #include "esp8266Net80211StaRules.hpp"
 
 namespace Esp8266Net80211::StaRules {
 
   namespace {
+
+    constexpr uint8_t kindProbeResponse = 0x50U;  // type and subtype of the frame control
+    constexpr uint8_t kindBeacon = 0x80U;
+    constexpr uint8_t kindAction = 0xd0U;
 
     constexpr uint8_t ieRates = 1U;
     constexpr uint8_t ieChallenge = 16U;
@@ -108,6 +114,12 @@ namespace Esp8266Net80211::StaRules {
     channel = ie[3];
     count = ie[4];
     return true;
+  }
+
+  bool takesSender(const uint8_t* wh, const uint8_t* bssid, bool scanning) {
+    if(memcmp(wh + 10, bssid, 6) == 0) { return true; }
+    const uint8_t kind = wh[0] & 0xfcU;
+    return kind == kindAction || (scanning && (kind == kindBeacon || kind == kindProbeResponse));
   }
 
   void setStatus(uint8_t* status, uint8_t value) {

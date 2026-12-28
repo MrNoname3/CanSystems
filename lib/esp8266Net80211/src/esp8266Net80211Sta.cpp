@@ -540,8 +540,7 @@ uint32_t net80211_sta_input(uint8_t* vif, void* m, int32_t rssi, int32_t nf) {
   type = wh[0] & 0x0cU;
   const int32_t subtype = wh[0] & 0xf0;
   const uint8_t* const bss = vifNode(vif);
-  const bool action = type == 0U && subtype == subtypeAction;
-  if(bss != nullptr && (gScanStruct[0x46] & 1U) == 0U && memcmp(wh + 10, bss, 6) != 0 && !action) {
+  if(bss != nullptr && !Sta::takesSender(wh, bss, (gScanStruct[0x46] & 1U) != 0U)) {
     ppRecycleRxPkt(m);
     return type;
   }
