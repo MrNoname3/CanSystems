@@ -580,15 +580,20 @@ int32_t ieee80211_send_nulldata(uint8_t* vif) {
   field<uint16_t>(m, 0x16) = 0U;                  // a pooled buffer has the lengths of its last frame
   setDescriptor(m);
   uint8_t* const wh = field<uint8_t*>(m, 0x10);
+  const bool notStation = staVif() != vif;
+  // The node is the access point of a station, but the receiver of a soft access point's frame.
+  const uint8_t* const own = netifAddress(vif);
+  const uint8_t* const da = notStation ? node : vif + 0x48;
+  const uint8_t* const bssid = notStation ? own : node;
   if((flags & 2U) == 0U) {
-    ieee80211_send_setup(vif, m, 0x48, 0x10, netifAddress(vif), vif + 0x48, node);
+    ieee80211_send_setup(vif, m, 0x48, 0x10, own, da, bssid);
   } else {
-    ieee80211_send_setup(vif, m, 0xc8, 0, netifAddress(vif), vif + 0x48, node);
+    ieee80211_send_setup(vif, m, 0xc8, 0, own, da, bssid);
     wh[24] = (node[0x67] != 0U) ? 0x20U : 0U;
     wh[25] = 0;
   }
-  if((field<uint32_t>(node, 8) & 0x10U) != 0U) { wh[1] |= 0x10U; }
-  const bool notStation = staVif() != vif;
+  // Of a soft access point's node the flag says that the receiver sleeps.
+  if(!notStation && (field<uint32_t>(node, 8) & 0x10U) != 0U) { wh[1] |= 0x10U; }
   const uint16_t aid = notStation ? field<uint16_t>(node, 0x1a) : 0U;
   control(m, 1) = (control(m, 1) & 0xff8fffffU) | 0x200000U;
   control(m, 1) &= 0xfffffff0U;
