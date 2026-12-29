@@ -884,6 +884,9 @@ void cnx_node_remove(uint8_t* node) {
     vPortFree(keyBuffer(node[0xe8]), sourceFile, __LINE__);
     keyBuffer(node[0xe8]) = nullptr;
     pwrsave_flushq(node, 1);
+    // A frame of no station in particular, ESP-NOW's for one, counts its sequence number in the
+    // interface's current node.
+    if(vifNode(softApVif()) == node) { vifNode(softApVif()) = softApStation(0U); }
     vPortFree(node, sourceFile, __LINE__);
     slot = nullptr;
     return;
