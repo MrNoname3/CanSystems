@@ -732,7 +732,42 @@ namespace {
     }
   }
 
-  void nullTimerFired(void* /*argument*/) { rearm(&pmc.nullTimer, nullTimeoutMs); }
+  // Holds a watched null frame back while the other one is out, or while scanning.
+  bool nullHeldBack(uint32_t sleeping) {
+    if(pmc.sleepNullOut != 0U) {
+      pmc.nullDeferred = sleeping != 0U ? 0U : 2U;
+    } else if(pmc.wakeNullOut != 0U) {
+      pmc.nullDeferred = sleeping != 0U ? 1U : 0U;
+    } else if((pmc.flags & flagScanning) != 0U) {
+      pmc.nullDeferred = sleeping != 0U ? 1U : 2U;
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  // Sends the null frame held back, if any.
+  bool sendDeferredNull() {
+    const uint8_t deferred = pmc.nullDeferred;
+    pmc.nullDeferred = 0U;
+    if(deferred == 1U) {
+      if(state() != stateSleepNull) { halt(2091U); }
+      pm_send_nullfunc(1U, 1U);
+    } else if(deferred == 2U) {
+      if(state() != stateWakeNull) { halt(2098U); }
+      pm_send_nullfunc(0U, 1U);
+    }
+    return deferred != 0U;
+  }
+
+  // The null frame timer: one held back for want of a buffer is tried again.
+  void nullTimerFired(void* /*argument*/) {
+    if(pmc.nullOut != 0U) {
+      rearm(&pmc.nullTimer, nullTimeoutMs);
+    } else if((pmc.flags & flagScanning) == 0U) {
+      (void)sendDeferredNull();
+    }
+  }
 
   // The keep-active timer: while kept active, sleep again once nothing marked activity.
   void activeTimerFired(void* /*argument*/) {
@@ -751,16 +786,7 @@ namespace {
   void unlockScan() {
     pmc.flags &= ~flagScanning;
     if((pmc.flags & flagOpen) == 0U || pmc.nullOut != 0U) { return; }
-    const uint8_t deferred = pmc.nullDeferred;
-    if(deferred == 1U) {
-      pmc.nullDeferred = 0U;
-      if(state() != stateSleepNull) { halt(2091U); }
-      pm_send_nullfunc(1U, 1U);
-    } else if(deferred == 2U) {
-      pmc.nullDeferred = 0U;
-      if(state() != stateWakeNull) { halt(2098U); }
-      pm_send_nullfunc(0U, 1U);
-    } else if(pm_is_waked() != 0) {
+    if(!sendDeferredNull() && pm_is_waked() != 0) {
       pp_disable_idle_timer();
       pp_enable_idle_timer();
     }
@@ -1136,21 +1162,21 @@ void pm_attach() {
 }
 
 // A null frame to the access point, with the power management bit when sleeping. Watched, it is
-// held back while scanning or while the other one is out, and its transmit callback reports it.
+// held back while scanning, while the other one is out or while no buffer is free, and its
+// transmit callback reports it.
 void pm_send_nullfunc(uint32_t sleeping, uint32_t watched) {
-  if(watched != 0U) {
-    if(pmc.sleepNullOut != 0U) {
-      pmc.nullDeferred = sleeping != 0U ? 0U : 2U;
-      return;
-    }
-    if(pmc.wakeNullOut != 0U) {
-      pmc.nullDeferred = sleeping != 0U ? 1U : 0U;
-      return;
-    }
-    if((pmc.flags & flagScanning) != 0U) {
+  if(watched != 0U && nullHeldBack(sleeping)) { return; }
+  uint8_t* body = nullptr;
+  EsfBuf* const buffer = static_cast<EsfBuf*>(ieee80211_getmgtframe(&body, 24, 0));
+  if(buffer == nullptr) {
+    if(watched != 0U) {
       pmc.nullDeferred = sleeping != 0U ? 1U : 2U;
-      return;
+      rearm(&pmc.nullTimer, nullTimeoutMs);
     }
+    return;
+  }
+  if(watched != 0U) {
+    pmc.nullDeferred = 0U;
     pmc.nullOut = 1U;
     if(sleeping != 0U) {
       pmc.sleepNullOut = 1U;
@@ -1158,9 +1184,6 @@ void pm_send_nullfunc(uint32_t sleeping, uint32_t watched) {
       pmc.wakeNullOut = 1U;
     }
   }
-  uint8_t* body = nullptr;
-  EsfBuf* const buffer = static_cast<EsfBuf*>(ieee80211_getmgtframe(&body, 24, 0));
-  if(buffer == nullptr) { halt(1990U); }
   uint8_t* const frame = buffer->first->buffer;
   ets_bzero(frame, 24U);
   buffer->length = 0U;

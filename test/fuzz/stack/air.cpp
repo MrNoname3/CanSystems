@@ -30,6 +30,8 @@ void* lwipAlloc(int32_t layer, uint16_t length, int32_t type) asm("pbuf_alloc");
 uint8_t lwipFree(void* p) asm("pbuf_free");
 uint8_t* get_iav_key(const uint8_t* address, uint32_t index);
 uint32_t simple_pair_get_state();
+void* esf_buf_alloc(void* pbuf, uint32_t type, uint32_t length);
+void esf_buf_recycle(void* buffer, uint32_t type);
 }
 using namespace Esp8266Wpa;
 
@@ -66,6 +68,8 @@ namespace {
   bool answersQuery;                              // the far end answers an SA Query
   u8 commit[8 + 96], commitLength;                // the client's last SAE commit
   uint32_t espnowNumber;                          // the packet number of the peers' protected frames
+  void* held[8];                                  // buffers a step keeps from the stack
+  uint32_t heldBuffers;
   bool allocationsFail;                           // one may have, so a station may be told yes and get no place
   u8 welcomed[6];                                 // the station last told that it is authenticated
   bool sentFreely;                                // wifi_send_pkt_freedom() has sent bytes of any kind
@@ -802,6 +806,17 @@ namespace {
     }
   }
 
+  // Keeps `count` of the pool's buffers for frames up to 64 bytes from the stack, which has eight.
+  void holdSmallBuffers(uint32_t count) {
+    constexpr uint32_t typeSmall = 5U;
+    while(heldBuffers != 0U) { esf_buf_recycle(held[--heldBuffers], typeSmall); }
+    while(heldBuffers < count) {
+      void* const buffer = esf_buf_alloc(nullptr, typeSmall, 0U);
+      if(buffer == nullptr) { return; }
+      held[heldBuffers++] = buffer;
+    }
+  }
+
   void step(In& in) {
     static Frame f;
     const u8 op = in.byte();
@@ -908,7 +923,11 @@ namespace {
       }
       case 12U:
         allocationsFail = true;
-        worldFailAlloc(1 + in.byte() % 32);
+        if(op < 128U) {
+          worldFailAlloc(1 + in.byte() % 32);
+        } else {
+          holdSmallBuffers(in.byte() % 9U);
+        }
         break;
       case 13U: worldTxResult(in.byte() % 5U, static_cast<u8>(1U + in.byte() % 40U)); break;
       case 14U: {                                 // an ESP-NOW or pairing frame
