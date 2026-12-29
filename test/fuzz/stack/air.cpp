@@ -65,6 +65,7 @@ namespace {
   bool answersQuery;                              // the far end answers an SA Query
   u8 commit[8 + 96], commitLength;                // the client's last SAE commit
   uint32_t espnowNumber;                          // the packet number of the peers' protected frames
+  bool sentFreely;                                // wifi_send_pkt_freedom() has sent bytes of any kind
   bool requireProtection;                         // of ESP-NOW's peers with a key
   bool protectedAction;                           // one has been sent: a pairing may be past its plain steps
   struct {
@@ -538,6 +539,7 @@ namespace {
       case 8U: {
         u8 data[300];
         const size_t n = in.take(data, a);
+        sentFreely = true;
         (void)wifi_send_pkt_freedom(data, static_cast<int>(n), (a & 1U) != 0U);
         break;
       }
@@ -1031,6 +1033,7 @@ void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
   }
   if(worldVerbose) { fprintf(stderr, "%u.%03u <- %02x%02x %zu bytes to %02x..%02x\n", worldNow() / 1000000U, worldNow() / 1000U % 1000U, f[0], f[1], n, f[4], f[9]); }
   if(n < 24U) { return; }
+  if(!sentFreely && memcmp(f + 10, own[0], 6) != 0 && memcmp(f + 10, own[1], 6) != 0) { broken("a frame sent under another's address"); }
   const u8 subtype = f[0];
   const bool toClient = memcmp(f + 4, clientMac, 6) == 0;
   if(subtype == 0xd0U && (f[1] & 0x40U) != 0U && answersQuery) {
