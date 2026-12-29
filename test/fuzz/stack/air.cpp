@@ -65,6 +65,8 @@ namespace {
   bool answersQuery;                              // the far end answers an SA Query
   u8 commit[8 + 96], commitLength;                // the client's last SAE commit
   uint32_t espnowNumber;                          // the packet number of the peers' protected frames
+  bool allocationsFail;                           // one may have, so a station may be told yes and get no place
+  u8 welcomed[6];                                 // the station last told that it is authenticated
   bool sentFreely;                                // wifi_send_pkt_freedom() has sent bytes of any kind
   bool requireProtection;                         // of ESP-NOW's peers with a key
   bool protectedAction;                           // one has been sent: a pairing may be past its plain steps
@@ -217,6 +219,7 @@ namespace {
     const bool authorized = clientAuthorized();
     const bool joining = timerRuns(cnx_auth_timeout);   // a new attempt has ended the station's link by itself
     if(frame[0] == 0xd0U && (frame[1] & 0x40U) != 0U) { protectedAction = true; }
+    memset(welcomed, 0, 6);                         // an answer the radio held back is not this frame's
     if(!worldReceive(reinterpret_cast<const u8*>(rx), whole, n, snifferOn)) { return false; }
     worldRun();
     const bool data = (frame[0] & 0x0cU) == 8U, plain = (frame[1] & 0x40U) == 0U;
@@ -225,6 +228,7 @@ namespace {
     if(!station && client.pmf && client.done && authorized && plain && (frame[0] == 0xc0U || frame[0] == 0xa0U) && stationsLost != stations) { broken("an unprotected deauthentication ended a station's link with PMF"); }
     constexpr uint32_t pairDone = 6U, pairSendingKey = 11U, pairKeySent = 12U;   // esp8266EspnowSimplePair.cpp
     const uint32_t pair = simple_pair_get_state();
+    if(!allocationsFail && welcomed[0] == 0x0aU && wifi_get_opmode() >= SOFTAP_MODE && cnx_node_search(welcomed) == nullptr) { broken("a station told that it is authenticated has no place"); }
     if(!protectedAction && (pair == pairDone || pair == pairSendingKey || pair == pairKeySent)) { broken("a plain frame passed for a pairing's protected step"); }
     return true;
   }
@@ -748,9 +752,9 @@ namespace {
         break;
       case 4U: answersQuery = (a & 1U) != 0U; break;
       case 5U:                                    // the same commit from other stations
-        for(u8 n = 0U; commitLength != 0U && n < 1U + a % 8U; n++) {
+        for(u8 n = 0U; n < 1U + a % 8U; n++) {    // or, without one, open authentications
           const u8 mac[6] = { 0x0a, 9, 9, 9, a, n };
-          answerAuth(own[1], mac, commit, commitLength, 0, 0);
+          answerAuth(own[1], mac, commitLength != 0U ? commit : nullptr, commitLength, 1, 0);
         }
         break;
       case 6U:                                    // past the group rekey's minute
@@ -893,7 +897,10 @@ namespace {
         (void)send(f.b, f.n);
         break;
       }
-      case 12U: worldFailAlloc(1 + in.byte() % 32); break;
+      case 12U:
+        allocationsFail = true;
+        worldFailAlloc(1 + in.byte() % 32);
+        break;
       case 13U: worldTxResult(in.byte() % 5U, static_cast<u8>(1U + in.byte() % 40U)); break;
       case 14U: {                                 // an ESP-NOW or pairing frame
         const u8 kind = in.byte();
@@ -1035,6 +1042,7 @@ void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
   if(n < 24U) { return; }
   if(!sentFreely && memcmp(f + 10, own[0], 6) != 0 && memcmp(f + 10, own[1], 6) != 0) { broken("a frame sent under another's address"); }
   const u8 subtype = f[0];
+  if(subtype == 0xb0U && n >= 30U && memcmp(f + 24, "\0\0\2\0\0\0", 6) == 0) { memcpy(welcomed, f + 4, 6); }
   const bool toClient = memcmp(f + 4, clientMac, 6) == 0;
   if(subtype == 0xd0U && (f[1] & 0x40U) != 0U && answersQuery) {
     answerQuery(f, n, toClient);
