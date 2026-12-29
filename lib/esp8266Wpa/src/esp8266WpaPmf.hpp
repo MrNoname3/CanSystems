@@ -21,6 +21,7 @@ namespace Esp8266Wpa {
     struct Callbacks {
       void* context = nullptr;
       /// Sends an action frame body (category onwards) to the AP; it goes out protected.
+      /// @return False when it cannot go out now, as away from the AP's channel.
       bool (*sendAction)(void* context, const uint8_t* body, size_t length) = nullptr;
       /// The SA Query went unanswered: the AP no longer knows this association.
       void (*disconnect)(void* context, uint16_t reason) = nullptr;

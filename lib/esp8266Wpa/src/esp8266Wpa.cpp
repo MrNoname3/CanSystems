@@ -662,8 +662,12 @@ namespace Esp8266Wpa {
     size_t actionLength = 0U;
     bool actionPending = false;
 
+    // Away from the home channel the SDK holds a frame back and hands it to ppTxPkt() on its return,
+    // when nothing says any more what it should become.
+    bool sentAtOnce() { return chm_check_same_channel() != 0; }
+
     bool sendAction(void* /*context*/, const uint8_t* body, size_t length) {
-      if((length > sizeof(actionBody)) || (vif() == nullptr)) { return false; }
+      if((length > sizeof(actionBody)) || (vif() == nullptr) || !sentAtOnce()) { return false; }
       memcpy(actionBody, body, length);
       actionLength = length;
       actionPending = true;
@@ -763,9 +767,11 @@ namespace Esp8266Wpa {
     void saeTransmit() {
       if(!sae->bodyReady || !saeTargetCurrent()) { return; }
       sae->bodyReady = false;
-      sae->sending = true;
-      (void)net80211_send_mgmt(vif(), subtypeAuth, 1U);
-      sae->sending = false;
+      if(sentAtOnce()) {                           // otherwise the retransmission brings it
+        sae->sending = true;
+        (void)net80211_send_mgmt(vif(), subtypeAuth, 1U);
+        sae->sending = false;
+      }
       holdJoinTimer(joinTimerHoldMs);
     }
 
@@ -1462,7 +1468,7 @@ namespace Esp8266Wpa {
 
   bool sendAccessPointManagement(const uint8_t peer[6], uint8_t subtype, const uint8_t* body, size_t length) {
     uint8_t* const apVif = *reinterpret_cast<uint8_t**>(g_ic + 0x14);
-    if((apVif == nullptr) || (length > maxApAuthBody) || (length < 4U) || (wifi_get_opmode() < SOFTAP_MODE)) { return false; }
+    if((apVif == nullptr) || (length > maxApAuthBody) || (length < 4U) || (wifi_get_opmode() < SOFTAP_MODE) || !sentAtOnce()) { return false; }
     // As the SDK's own wifi_softap_deauth() addresses a station: sent as the broadcast node to
     // the address at + 72, so no node needs to exist yet. The SDK builds an Authentication
     // frame, whose subtype and body the transmit path replaces.
