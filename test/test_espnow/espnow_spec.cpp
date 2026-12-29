@@ -714,6 +714,24 @@ bool test_pairing_errors() {
   END_IT
 }
 
+bool test_pairing_stranger() {
+  IT("times out as an access point although a stranger keeps asking");
+  startPairing(1U);
+  (void)simple_pair_ap_enter_announce_mode();
+  (void)simple_pair_ap_start_negotiate();
+  acknowledge(9, peerA, true);
+  IS_EQUAL(simple_pair_get_state(), 10U);
+  deliver(1U, peerB, { 2U, 1U, 0U, 0U });
+  IS_TRUE(events.back().mac == bytes(peerB));
+  IS_EQUAL(armed.size(), 1U);
+  fireTimer();
+  IS_EQUAL(events.back().value, 3);
+  IS_EQUAL(simple_pair_get_state(), 0U);
+  IS_EQUAL(usedEntries(), 0U);
+  simple_pair_deinit();
+  END_IT
+}
+
 bool test_pairing_start_and_stop() {
   IT("starts once, stops with a key installed, and undoes a failed start");
   startPairing(1U);
@@ -772,6 +790,7 @@ int main() {
   test_pairing_resends();
   test_pairing_early_answers();
   test_pairing_errors();
+  test_pairing_stranger();
   test_pairing_start_and_stop();
   FINISH
 }
