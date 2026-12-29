@@ -206,6 +206,8 @@ namespace {
   constexpr uint32_t scanRegisterBit = 0x10U;
   volatile uint32_t& macClock() { return *reinterpret_cast<volatile uint32_t*>(0x60000600U + 0x24U); }
 
+  bool stationStarted() { return stationVif() != nullptr && (field<uint32_t>(stationVif(), 0xd0) & 0x2000000U) != 0U; }
+
   bool isListed(const uint8_t* candidate) {
     const uint8_t* const* const end = state.list + std::min<size_t>(state.count, Cnx::candidateSlots);
     return std::find(static_cast<const uint8_t* const*>(state.list), end, candidate) != end;
@@ -537,7 +539,7 @@ void cnx_csa_fn(void* candidate) {
   sdkPrintf(switchText, g_ic[0x20a]);
   if(candidate != nullptr) {
     // The station can have been stopped, and the list emptied, since the timer was armed.
-    if(stationVif() != nullptr && isListed(static_cast<const uint8_t*>(candidate))) { (void)cnx_connect_to_bss(static_cast<uint8_t*>(candidate)); }
+    if(stationStarted() && isListed(static_cast<const uint8_t*>(candidate))) { (void)cnx_connect_to_bss(static_cast<uint8_t*>(candidate)); }
   } else if(chm_acquire_lock(requesterChannel, nullptr, nullptr) == 0) {
     // receiveChannelSwitch() takes only a channel of the table, 1 to 14.
     const uint8_t* const channel = g_ic + 0x78 + 12U * g_ic[0x20a];

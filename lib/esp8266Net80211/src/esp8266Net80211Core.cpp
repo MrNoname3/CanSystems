@@ -17,6 +17,7 @@
 
 #include "esp8266MainSdk.hpp"
 #include "esp8266Net80211Api.hpp"
+#include "esp8266Net80211Vif.hpp"
 #include "esp8266PhyApi.hpp"
 #include "esp8266PpApi.hpp"
 
@@ -110,6 +111,9 @@ namespace {
   void freeVif(size_t slot, size_t nodeOffset, int32_t line) {
     uint8_t*& vif = field<uint8_t*>(g_ic, slot);
     if(vif == nullptr) { return; }
+    // Its timers lie in the block.
+    ets_timer_disarm(Esp8266Net80211::connectTimer(vif));
+    ets_timer_disarm(Esp8266Net80211::beaconTimer(vif));
     vPortFree(field<uint8_t*>(vif, nodeOffset), sourceFile, line);
     vPortFree(vif, sourceFile, line + 1);
     vif = nullptr;
