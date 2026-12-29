@@ -90,6 +90,7 @@ namespace {
   int32_t failAllocation;                         // the how manieth from now fails; 0: none
   int32_t sendResult;
   int32_t freeEntries;
+  uint32_t randomCalls;
   std::vector<ETSTimer*> armed;
   uint8_t vifs[2][4];
 
@@ -238,6 +239,7 @@ int ic_set_key(uint32_t interface, uint32_t /*algorithm*/, uint32_t /*keyIndex*/
   entries[entry] = { true, interface, Bytes(address, address + 6), Bytes(key, key + keyLength) };
   return 0;
 }
+uint32_t phy_get_rand() { return ++randomCalls * 0x9e3779b9U; }
 void ic_remove_key(uint32_t entry) { entries[entry].used = false; }
 
 int wDev_Is_Mac_Key_Exist(const uint8_t* mac, uint32_t /*keyIndex*/) {
@@ -404,6 +406,22 @@ bool test_key_encryption() {
   IS_EQUAL(length, 16U);
   IS_TRUE(out == fipsPlain);
   (void)esp_now_deinit();
+  END_IT
+}
+
+bool test_packet_number_start() {
+  IT("starts a key's packet numbers at random, with room left before they wrap");
+  uint64_t starts[2] = { 0U, 0U };
+  for(uint64_t& number : starts) {                // the same key after each start
+    start();
+    (void)esp_now_add_peer(peerA.data(), 1U, 1U, fipsKey.data(), 16U);
+    const uint8_t* const block = keyLookups[0](peerA.data());
+    memcpy(&number, block + 0x90, sizeof(number));
+    (void)esp_now_deinit();
+  }
+  IS_TRUE(starts[0] != 0U && starts[1] != 0U);
+  IS_TRUE(starts[0] != starts[1]);
+  IS_TRUE((starts[0] >> 46U) == 0U && (starts[1] >> 46U) == 0U);
   END_IT
 }
 
@@ -778,6 +796,7 @@ int main() {
   test_limits();
   test_failures_leave_nothing();
   test_key_encryption();
+  test_packet_number_start();
   test_changing_keys();
   test_sending();
   test_interface_by_role();
