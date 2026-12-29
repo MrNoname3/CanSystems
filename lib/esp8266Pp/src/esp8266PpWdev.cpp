@@ -803,6 +803,9 @@ uint32_t IRAM_ATTR wDevKeyStale(const EsfBuf* buffer) {
   return entry >= keyEntries || keyVersions[entry] + 1U != control->keyVersion ? 1U : 0U;
 }
 
+// The interface a key entry was installed for: the MAC uses it for no frame of the other one.
+uint32_t wDevKeyInterface(uint32_t entry) { return (reg(keyEntry(entry) + 4U) >> 24U) & 1U; }
+
 // Writes a key entry: the peer's address, the cipher and its mode, the interface and key index,
 // and the key. Algorithm 5 is CCMP in the mode 1 entries flag.
 void wDev_Insert_KeyEntry(uint32_t algorithm, uint32_t interface, uint32_t keyIndex, const uint8_t* mac, uint32_t entry, const uint8_t* key, uint32_t keyLength) {

@@ -20,6 +20,7 @@ extern "C" {
 extern uint32_t delivered;
 uint8_t* cnx_node_search(const uint8_t* address);
 void cnx_csa_fn(void* candidate);
+uint32_t wDevKeyInterface(uint32_t entry);
 extern ETSTimer* timer_list;
 extern uint8_t g_ic[];
 void* eagle_lwip_getif(uint32_t index);
@@ -1016,6 +1017,8 @@ void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
     const uint32_t control = **reinterpret_cast<uint32_t* const*>(reinterpret_cast<const u8*>(buffer) + 0x24);
     const uint32_t interfaceCrypto = REG((control & 2U) != 0U ? 0x50f20804U : 0x50f20800U);
     if((control & 0x40U) == 0U || (interfaceCrypto & 1U) == 0U) { broken("a peer's protected frame left readable"); }
+    const uint32_t key = (*reinterpret_cast<uint32_t* const*>(reinterpret_cast<const u8*>(buffer) + 0x24))[3] & 0x7fU;
+    if(wDevKeyInterface(key) != ((control >> 1U) & 1U)) { broken("a peer's frame under a key of the other interface"); }
   }
   if(worldVerbose) { fprintf(stderr, "%u.%03u <- %02x%02x %zu bytes to %02x..%02x\n", worldNow() / 1000000U, worldNow() / 1000U % 1000U, f[0], f[1], n, f[4], f[9]); }
   if(n < 24U) { return; }

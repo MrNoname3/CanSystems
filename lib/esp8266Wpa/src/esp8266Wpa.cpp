@@ -167,6 +167,7 @@ namespace Esp8266Wpa {
     constexpr int32_t eapolTxCallbackId = Esp8266Pp::txCallbackEapol;
     constexpr uint32_t txControlHardwareEncrypt = 0x40U;   // word 0
     constexpr uint32_t txControlKeyMask = 0xfffU;           // word 3: key and cipher
+    constexpr uint32_t txControlKeyEntryMask = 0x7fU;       // of it: the hardware entry
     constexpr uint32_t txControlStationKey0 = 0U;
     constexpr uint32_t txControlAccessPointKey0 = 0x80U;
     constexpr uint32_t apTxCallbackId = Esp8266Pp::txCallbackAccessPointCipher;
@@ -1166,10 +1167,11 @@ namespace Esp8266Wpa {
 
     // Whether the hardware encrypts the access point's data. A frame protected in software leaves
     // untouched only through an interface whose encryption is off, and a station with PMF sends
-    // such frames: so the access point's is on only while there is no station interface. It is
-    // switched with nothing queued, or a frame would leave under the other rule.
+    // such frames: so the access point's is on only while there is no station interface and none
+    // left its encryption on, as a link or an ESP-NOW peer's key does. It is switched with nothing
+    // queued, or a frame would leave under the other rule.
     bool accessPointEncryptsInHardware() {
-      const bool wanted = wifi_get_opmode() == SOFTAP_MODE;
+      const bool wanted = (wifi_get_opmode() == SOFTAP_MODE) && ((*cryptoConfStation & cryptoConfEncrypt) == 0U);
       const bool on = (*cryptoConfAccessPoint & cryptoConfEncrypt) != 0U;
       if((wanted == on) || (ppCheckTxIdle(1) != 0)) { return on; }
       *cryptoConfAccessPoint = *cryptoConfAccessPoint ^ cryptoConfEncrypt;
@@ -1323,13 +1325,15 @@ namespace Esp8266Wpa {
     }
 
     // Whether a peer's frame is to be encrypted here: the interface it leaves through does not
-    // encrypt. A key switches that on only for the interface it was installed on, and the operating
-    // mode can have changed since.
+    // encrypt, or its key is the other one's. A key is installed for one interface and switches
+    // encryption on for that one alone, and the operating mode can have changed since.
     bool peerNeedsSoftware(const void* m, const uint8_t* frame, size_t length) {
       const uint32_t* const control = *reinterpret_cast<uint32_t* const*>(static_cast<const uint8_t*>(m) + 0x24);
       constexpr uint32_t throughAccessPoint = 0x2U;
       if(((control[0] & txControlHardwareEncrypt) == 0U) || !Pmf::isPeerProtected(frame, length + ccmpMicLength)) { return false; }
-      return ((control[0] & throughAccessPoint) != 0U) ? !accessPointEncryptsInHardware() : ((*cryptoConfStation & cryptoConfEncrypt) == 0U);
+      const uint32_t interface = ((control[0] & throughAccessPoint) != 0U) ? 1U : 0U;
+      if(wDevKeyInterface(control[3] & txControlKeyEntryMask) != interface) { return true; }
+      return (interface != 0U) ? !accessPointEncryptsInHardware() : ((*cryptoConfStation & cryptoConfEncrypt) == 0U);
     }
 
     // Encrypts what the hardware does not: a peer's frame, and a robust one of a link with PMF.
