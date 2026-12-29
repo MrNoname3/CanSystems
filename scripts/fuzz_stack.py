@@ -11,6 +11,8 @@ is where an input starts:
     0 a station joining a WPA2 network    3 a soft AP with a WPA2 client
     1 a station on a WPA2 network         4 a station on a network, with ESP-NOW peers
     2 a station on a WPA3 network         5 a soft AP with ESP-NOW peers, waiting to be paired
+    6 a soft AP with a WPA3 client        7 a station on a WPA3 network without hash-to-element
+    8 a station on a WPA2 network and a soft AP with a client at once, with ESP-NOW peers
 
     python scripts/fuzz_stack.py [--seconds 60] [--scenario N ...]
     python scripts/fuzz_stack.py --scenario 1 --replay .pio/fuzz/stack/crashes/s1-crash-...
@@ -35,7 +37,7 @@ CORE_DIR = fuzz_wifi.WORK_DIR / "core"
 CORE_PIN = re.compile(r"framework-arduinoespressif8266@(https://\S+?\.git)#([0-9a-f]{40})\b")
 CORE_PARTS = ("tools/sdk/include", "tools/sdk/lwip2/include", "cores/esp8266", "variants/generic")
 LIBRARIES = ("Wpa", "Net80211", "Pp", "Main", "Espnow", "Phy")
-SCENARIOS = (0, 1, 2, 3, 4, 5)
+SCENARIOS = (0, 1, 2, 3, 4, 5, 6, 7, 8)
 
 # The chip's 0x3fexxxxx and 0x3ffxxxxx addresses are AddressSanitizer's shadow on i386: they move here.
 CHIP_ADDRESS = re.compile(r"0x3f([ef])(?!fffff)([0-9a-fA-F]{5})")

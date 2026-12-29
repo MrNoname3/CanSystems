@@ -563,10 +563,16 @@ void* pbuf_alloc(int32_t layer, uint16_t length, int32_t type) {
   *p = { nullptr, type == 2 ? nullptr : reinterpret_cast<uint8_t*>(p + 1) + room + link, length, length, static_cast<uint8_t>(type), 0U, 1U, nullptr };
   return p;
 }
+// As the lwIP 2 glue's: a pbuf in use elsewhere stays, and what one names as its frame goes to the
+// receive chain, whatever kind of frame that is.
 uint8_t pbuf_free(Pbuf* p) {
   if(p->ref == 0U) { die("pbuf_free of a freed pbuf"); }
-  if(--p->ref != 0U) { return 0U; }
-  if(p->eb != nullptr) { ppRecycleRxPkt(p->eb); }
+  if(p->next != nullptr || p->ref != 1U || (p->type != 0U && p->type != 2U)) { return 0U; }
+  if(p->eb != nullptr) {
+    if(*static_cast<const EsfBuf*>(p->eb)->control != 0U && static_cast<const EsfBuf*>(p->eb)->pbuf == p && p->type == 0U) { die("a sent frame goes to the receive chain"); }
+    ppRecycleRxPkt(p->eb);
+  }
+  p->ref = 0U;
   give(p);
   return 1U;
 }
