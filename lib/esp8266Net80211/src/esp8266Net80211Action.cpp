@@ -273,7 +273,8 @@ int32_t ieee80211_send_action_vendor_spec(uint8_t* vif, const uint8_t* da, const
 
 // Checks a received vendor frame's length, drops a retry of the frame seen last, and hands its
 // element to the callback of its type (4 or 5) with the sender's address. A protected frame
-// has its packet number kept in the key of its type; without one it is dropped.
+// has its packet number kept in the key of its type; without one it is dropped. So is a plain
+// frame of a simple pair once the temporary key is installed: anybody could have sent it.
 int32_t ieee80211_recv_action_vendor_spec(uint8_t* /*vif*/, const uint8_t* wh, const uint8_t* frm, const uint8_t* efrm) {
   const bool protectedFrame = (wh[1] & 0x40U) != 0U;
   const uint32_t length = static_cast<uint32_t>(efrm - frm);
@@ -310,6 +311,8 @@ int32_t ieee80211_recv_action_vendor_spec(uint8_t* /*vif*/, const uint8_t* wh, c
     if((frm[3] & extIv) == 0U) { return -3; }
     field<uint32_t>(key, 8) = frm[0] | (static_cast<uint32_t>(frm[1]) << 8) | (static_cast<uint32_t>(frm[4]) << 16) | (static_cast<uint32_t>(frm[5]) << 24);
     field<uint32_t>(key, 0x0c) = frm[6] | (static_cast<uint32_t>(frm[7]) << 8U);
+  } else if(index == 1U && get_iav_key(sender, index) != nullptr) {
+    return -3;                                    // a simple pair's steps under the temporary key, never sent plain
   }
   const VendorReceive callback = vendorReceive[index];
   if(callback != nullptr) { callback(sender, element, static_cast<uint8_t>(element[1] + 2U)); }
