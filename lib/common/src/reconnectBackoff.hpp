@@ -8,7 +8,7 @@
 /// device hold off longer before its very first retry, delete leading entries of `delaysMs` - the
 /// ladder simply starts further along, no other code changes.
 /// @details Kept free of the network stack and of the persistent store so it can be unit-tested on
-/// the host: the caller decides when a wait has elapsed and where the rung is kept across a reset.
+/// the host: the caller supplies the clock and decides where the rung is kept across a reset.
 class ReconnectBackoff final {
 public:
   /// @brief Wait before each successive attempt; the last entry is the ceiling and repeats.
@@ -32,6 +32,14 @@ public:
   /// @brief The rung in use; persist this to carry the backoff across a reset.
   [[nodiscard]] uint8_t getStepIndex() const { return stepIndex; }
 
+  /// @brief Starts the wait over: called while the link is up, and once more when an attempt has ended.
+  /// @param nowMs Current millis(), read after the attempt rather than before it.
+  void startWait(uint32_t nowMs) { waitStartMs = nowMs; }
+
+  /// @brief Whether the current rung has been waited out.
+  /// @param nowMs Current millis().
+  [[nodiscard]] bool isDue(uint32_t nowMs) const { return Time::hasElapsed(nowMs, waitStartMs, getDelayMs()); }
+
   /// @brief Registers a failed attempt: one rung up, stopping at the top.
   void onFailure() {
     if((stepIndex + 1U) < stepCount) { stepIndex++; }
@@ -48,5 +56,6 @@ public:
   }
 
 private:
+  uint32_t waitStartMs = 0U;                                        // When the wait in progress began.
   uint8_t stepIndex = 0U;                                           // Rung of `delaysMs` the next attempt waits out.
 };

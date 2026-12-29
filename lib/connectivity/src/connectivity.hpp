@@ -281,7 +281,6 @@ private:
   uint32_t deviceResetTimer = 0U;                                   // Timer for detecting prolonged offline states.
   void (*debugLed)(bool state);                                     // Function pointer for controlling the debug LED.
   void (*resetWdt)();                                               // Function pointer for resetting the watchdog timer.
-  uint32_t reconnectTimer = 0U;                                     // Timer for managing MQTT reconnections.
   uint32_t onlineSinceTimer = 0U;                                   // When the current connection came up, for the settle check.
   ReconnectBackoff backoff;                                         // Wait before the next reconnect attempt; climbs on failure.
   DisconnectDiag disconnectDiag;                                    // Outage cause, duration and reconnect count for the [DIAG] message.

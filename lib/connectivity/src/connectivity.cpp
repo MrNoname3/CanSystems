@@ -333,12 +333,8 @@ bool Connectivity::run() {
   const bool actualNetworkState = networkHandler.isNetworkAvailable();
   if(actualNetworkState != networkState) {
     networkState = actualNetworkState;
-    if(networkState) {
-      resetWatchdogTimer();
-      (void)connectToMqttServer();
-    } else {
-      shutdownMqtt();
-    }
+    // A network that came back is connected over below, so that it owes the same wait as any attempt.
+    if(!networkState) { shutdownMqtt(); }
   }
   const PubSubClient::State actualMqttState = mqttClient.state();
   if(mqttState != actualMqttState) {
@@ -347,15 +343,16 @@ bool Connectivity::run() {
   }
 
   if(mqttClient.loop()) {
-    reconnectTimer = actualTime;
+    backoff.startWait(actualTime);
   } else {
-    if(networkState && Time::hasElapsed(actualTime, reconnectTimer, backoff.getDelayMs())) {
-      reconnectTimer = actualTime;
+    if(networkState && backoff.isDue(actualTime)) {
       resetWatchdogTimer();
       if(!connectToMqttServer()) {
         backoff.onFailure();
         RtcStore::write(RtcStore::Slot::BackoffStep, backoff.getStepIndex());
       }
+      // Read again: a handshake the server lets hang lasts longer than the lower rungs.
+      backoff.startWait(millis());
     }
   }
 
