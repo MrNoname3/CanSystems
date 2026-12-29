@@ -615,9 +615,9 @@ namespace {
   void sleepNullSent(void* packet) {
     const EsfBuf* const buffer = static_cast<const EsfBuf*>(packet);
     ets_timer_disarm(&pmc.nullTimer);
-    if(state() == stateIdle) { return; }
     pmc.sleepNullOut = 0U;
     pmc.nullOut = 0U;
+    if(state() == stateIdle) { return; }
     if(reinterpret_cast<const TxControl*>(buffer->control)->status == 1U) {
       pmc.sleepNullTries = 0U;
       pmc.flags |= flagPowerSave;
@@ -654,9 +654,9 @@ namespace {
   void wakeNullSent(void* packet) {
     EsfBuf* const buffer = static_cast<EsfBuf*>(packet);
     ets_timer_disarm(&pmc.nullTimer);
-    if(state() == stateIdle) { return; }
     pmc.wakeNullOut = 0U;
     pmc.nullOut = 0U;
+    if(state() == stateIdle) { return; }
     TxControl* const control = reinterpret_cast<TxControl*>(buffer->control);
     if(pmc.wakeNullTries >= 16U) { control->status = 1U; }
     if(control->status == 1U) {

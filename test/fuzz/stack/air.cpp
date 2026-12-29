@@ -25,6 +25,7 @@ void cnx_auth_timeout(void* arg);
 uint32_t wDevKeyInterface(uint32_t entry);
 extern ETSTimer* timer_list;
 extern uint8_t g_ic[];
+extern uint8_t pmc[];                             // nullOut, sleepNullOut and wakeNullOut from byte 54
 void* eagle_lwip_getif(uint32_t index);
 void* lwipAlloc(int32_t layer, uint16_t length, int32_t type) asm("pbuf_alloc");   // lwIP 2's headers rename the plain names
 uint8_t lwipFree(void* p) asm("pbuf_free");
@@ -1204,6 +1205,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* p, size_t n) {
   for(uint32_t steps = 0U; in.n != 0U && steps < 64U; steps++) {
     step(in);
     worldRun();
+    if(pmc[54] != 0U || pmc[55] != 0U || pmc[56] != 0U) { broken("a null frame counted as out when none is"); }
     const uint8_t* const vif = *reinterpret_cast<uint8_t* const*>(g_ic + 0x10);
     if(Esp8266Wpa::status().completed && (vif == nullptr || *reinterpret_cast<uint8_t* const*>(vif + 0x90) == nullptr)) { broken("a link outlives its access point's node"); }
   }
