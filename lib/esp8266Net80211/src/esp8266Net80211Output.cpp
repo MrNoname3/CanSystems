@@ -577,6 +577,8 @@ int32_t ieee80211_send_nulldata(uint8_t* vif) {
   void* const m = ieee80211_getmgtframe(&body, header, 0);
   if(m == nullptr) { return 1; }
   field<uint16_t>(m, 0x14) = header;
+  field<uint16_t>(m, 0x16) = 0U;                  // a pooled buffer has the lengths of its last frame
+  setDescriptor(m);
   uint8_t* const wh = field<uint8_t*>(m, 0x10);
   if((flags & 2U) == 0U) {
     ieee80211_send_setup(vif, m, 0x48, 0x10, netifAddress(vif), vif + 0x48, node);
