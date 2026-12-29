@@ -202,6 +202,13 @@ namespace {
     return node != nullptr && (node[8] & 1U) != 0U;
   }
 
+  // Whether the station is associated, and not on its way to a new association.
+  bool stationLinked() {
+    constexpr uint32_t stateRun = 5U;
+    const u8* const vif = *reinterpret_cast<u8* const*>(g_ic + 0x10);
+    return vif != nullptr && *reinterpret_cast<const uint32_t*>(vif + 0x44) == stateRun && !timerRuns(cnx_auth_timeout);
+  }
+
   bool send(const u8* frame, size_t n, u8 filters = 0U, u8 status = 0U) {
     u8 whole[1600];
     if(n > sizeof(whole) - 4U) { n = sizeof(whole) - 4U; }
@@ -217,14 +224,15 @@ namespace {
     if(worldVerbose) { fprintf(stderr, "%u.%03u -> %02x%02x %zu bytes, to %02x..%02x from %02x..%02x, filters %x\n", worldNow() / 1000000U, worldNow() / 1000U % 1000U, frame[0], frame[1], n, n > 15U ? frame[4] : 0, n > 15U ? frame[9] : 0, n > 15U ? frame[10] : 0, n > 15U ? frame[15] : 0, bits >> 28U); }
     const uint32_t before = delivered, lost = disconnects, stations = stationsLost;
     const bool authorized = clientAuthorized();
-    const bool joining = timerRuns(cnx_auth_timeout);   // a new attempt has ended the station's link by itself
+    const bool linked = stationLinked();          // a new attempt has ended the link by itself
     if(frame[0] == 0xd0U && (frame[1] & 0x40U) != 0U) { protectedAction = true; }
     memset(welcomed, 0, 6);                         // an answer the radio held back is not this frame's
     if(!worldReceive(reinterpret_cast<const u8*>(rx), whole, n, snifferOn)) { return false; }
     worldRun();
     const bool data = (frame[0] & 0x0cU) == 8U, plain = (frame[1] & 0x40U) == 0U;
     if(data && delivered != before && (plain || status != 0U) && !(openAccessPoint && (!station || memcmp(frame + 4, own[1], 6) == 0))) { broken(plain ? "an unprotected data frame reached lwIP" : "a data frame the MAC rejected reached lwIP"); }
-    if(station && ap.pmf && ap.done && !joining && plain && (frame[0] == 0xc0U || frame[0] == 0xa0U) && disconnects != lost) { broken("an unprotected deauthentication ended a link with PMF"); }
+    if(station && ap.pmf && ap.done && linked && plain && (frame[0] == 0xc0U || frame[0] == 0xa0U) && disconnects != lost) { broken("an unprotected deauthentication ended a link with PMF"); }
+    if(station && ap.pmf && ap.done && linked && (frame[0] == 0x80U || frame[0] == 0x50U) && disconnects != lost) { broken("a beacon ended a link with PMF"); }
     if(!station && client.pmf && client.done && authorized && plain && (frame[0] == 0xc0U || frame[0] == 0xa0U) && stationsLost != stations) { broken("an unprotected deauthentication ended a station's link with PMF"); }
     constexpr uint32_t pairDone = 6U, pairSendingKey = 11U, pairKeySent = 12U;   // esp8266EspnowSimplePair.cpp
     const uint32_t pair = simple_pair_get_state();

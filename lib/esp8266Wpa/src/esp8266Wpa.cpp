@@ -1528,6 +1528,8 @@ namespace Esp8266Wpa {
   // The farewell frame ends the link as well, but only when there is a buffer to send it in.
   void stationLeft() { endLink(); }
 
+  bool linkProtectsManagement() { return counters.completed && pmf()->isActive(); }
+
   void onTransitionDisable(TransitionDisableHandler handler) { transitionHandler = handler; }
 
   void setTransitionDisabled(bool disabled) {

@@ -419,6 +419,13 @@ namespace {
     if(wifi_station_get_reconnect_policy()) { cnx_connect_timeout(nullptr); }
   }
 
+  // A beacon is not authenticated. On a link with protected management frames, one that no longer
+  // fits the configuration is ignored: an access point that changed says so in frames that are.
+  bool contradictsProtectedLink(const uint8_t* candidate, const Input::Beacon& beacon, const uint8_t* bssid) {
+    if(candidate == nullptr || candidate != field<uint8_t*>(stationVif(), 0x90) || !Esp8266Wpa::linkProtectsManagement()) { return false; }
+    return Scan::securityOf(beacon) != Scan::securityRsn || !Scan::profileMatches(target(), beacon, bssid);
+  }
+
   // @return false when there is no room for a new candidate.
   bool updateCandidate(uint8_t* candidate, void* m, Input::Beacon* beacon, const uint8_t* wh, uint8_t* channel, int32_t probeResponse) {
     const ScanState& s = scan();
@@ -662,6 +669,7 @@ int32_t scan_parse_beacon(void* m, Input::Beacon* params, int32_t probeResponse)
   if(hook != nullptr && *hook != nullptr) { (*hook)(params); }
   if(field<uint32_t>(g_ic, 0x218) != 0U && s.requester != requesterUser) {
     uint8_t* const candidate = cnx_rc_search(wh + 16);
+    if(contradictsProtectedLink(candidate, *params, wh + 16)) { return 0; }
     if(candidate != nullptr || Scan::isCandidate(target(), params->ssid, wh + 16)) {
       if(scan_profile_check(wh, params) != 0) {
         if(!updateCandidate(candidate, m, params, wh, channel, probeResponse)) { return 0; }

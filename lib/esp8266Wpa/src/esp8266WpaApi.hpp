@@ -15,6 +15,9 @@ namespace Esp8266Wpa {
   // The station has left its access point: ends the handshake and forgets the link's keys.
   void stationLeft();
 
+  // Whether the station's link is up and protects its management frames.
+  bool linkProtectsManagement();
+
 }  // namespace Esp8266Wpa
 
 extern "C" {
