@@ -12,6 +12,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <algorithm>
+
 #include "esp8266MainSdk.hpp"
 #include "esp8266Net80211Vif.hpp"
 #include "esp8266Net80211Api.hpp"
@@ -203,6 +205,11 @@ namespace {
   volatile uint32_t& scanRegister() { return *reinterpret_cast<volatile uint32_t*>(0x3ff1fe00U + 0x26cU); }
   constexpr uint32_t scanRegisterBit = 0x10U;
   volatile uint32_t& macClock() { return *reinterpret_cast<volatile uint32_t*>(0x60000600U + 0x24U); }
+
+  bool isListed(const uint8_t* candidate) {
+    const uint8_t* const* const end = state.list + std::min<size_t>(state.count, Cnx::candidateSlots);
+    return std::find(static_cast<const uint8_t* const*>(state.list), end, candidate) != end;
+  }
 
   bool isZeroAddress(const uint8_t* address) {
     for(size_t i = 0U; i < 6U; i++) {
@@ -529,7 +536,8 @@ int32_t cnx_do_handoff() {
 void cnx_csa_fn(void* candidate) {
   sdkPrintf(switchText, g_ic[0x20a]);
   if(candidate != nullptr) {
-    (void)cnx_connect_to_bss(static_cast<uint8_t*>(candidate));
+    // The list can have been emptied, and the candidates cleared, since the timer was armed.
+    if(isListed(static_cast<const uint8_t*>(candidate))) { (void)cnx_connect_to_bss(static_cast<uint8_t*>(candidate)); }
   } else {
     if(chm_acquire_lock(requesterChannel, nullptr, nullptr) != 0) { return; }
     // receiveChannelSwitch() takes only a channel of the table, 1 to 14.
