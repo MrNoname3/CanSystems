@@ -159,6 +159,19 @@ void ieee80211_mlme_connect_bss(uint8_t* bss, void* /*config*/, uint32_t reassoc
 
 // --- ieee80211_power.o -----------------------------------------------------------------------
 
+namespace {
+
+  // Frees a queued frame and its pbuf. A pbuf of the PBUF_RAM type (+ 0x0c, 0) names the frame it
+  // is sent with at + 0x10, where pbuf_free() looks for a received one to give back to the MAC.
+  void drop(uint8_t* m) {
+    uint8_t* const pbuf = field<uint8_t*>(m, 0);
+    if(pbuf[0x0c] == 0U) { field<void*>(pbuf, 0x10) = nullptr; }
+    (void)sdkPbufFree(pbuf);
+    esf_buf_recycle(m, 1);
+  }
+
+}  // namespace
+
 void ieee80211_psq_init(uint8_t* psq) {
   memset(psq, 0, 4U);
   field<uint32_t>(psq, 4) = psqDefaultLength;
@@ -183,8 +196,7 @@ uint32_t ieee80211_pwrsave(uint8_t* node, void* packet) {
   const int32_t queued = field<int32_t>(node, 0xc0);
   if(queued >= field<int32_t>(node, 0xc4)) {
     ++field<uint32_t>(node, 0xc8);
-    (void)sdkPbufFree(field<void*>(m, 0));
-    esf_buf_recycle(m, 1);
+    drop(m);
     return 1U;
   }
   uint8_t* const tail = field<uint8_t*>(node, 0xd0);
@@ -226,8 +238,7 @@ void pwrsave_flushq(uint8_t* node, uint32_t age) {
         const uint32_t queuedAt = field<uint32_t*>(m, 0x24)[6];
         if(*macClock - queuedAt < age) { return; }
       }
-      (void)sdkPbufFree(field<void*>(m, 0));
-      esf_buf_recycle(m, 1);
+      drop(m);
     }
     field<uint8_t*>(node, 0xcc) = next;
     m = next;
