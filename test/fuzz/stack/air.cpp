@@ -1173,7 +1173,12 @@ extern "C" int LLVMFuzzerInitialize(int*, char***) {
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* p, size_t n) {
   worldRestore(0);
   In in = { p, n };
-  for(uint32_t steps = 0U; in.n != 0U && steps < 64U; steps++) { step(in); }
+  for(uint32_t steps = 0U; in.n != 0U && steps < 64U; steps++) {
+    step(in);
+    worldRun();
+    const uint8_t* const vif = *reinterpret_cast<uint8_t* const*>(g_ic + 0x10);
+    if(Esp8266Wpa::status().completed && (vif == nullptr || *reinterpret_cast<uint8_t* const*>(vif + 0x90) == nullptr)) { broken("a link outlives its access point's node"); }
+  }
   if(g_ic[0x208] == 1U) {                         // a channel switch announced: its timer must be running
     if(!timerRuns(cnx_csa_fn)) { broken("a channel switch is pending for ever"); }
   }

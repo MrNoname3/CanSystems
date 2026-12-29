@@ -801,6 +801,7 @@ void cnx_sta_leave(uint8_t* vif, uint8_t* node) {
   state.current = nullptr;
   field<uint32_t>(node, 8) &= ~1U;
   vifNode(vif) = nullptr;
+  Esp8266Wpa::stationLeft();
 }
 
 void send_ap_probe() {
