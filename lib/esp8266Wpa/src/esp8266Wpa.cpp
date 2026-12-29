@@ -574,7 +574,8 @@ namespace Esp8266Wpa {
       return true;
     }
 
-    // The access point's crypto configuration register.
+    // The interfaces' crypto configuration registers.
+    volatile uint32_t* const cryptoConfStation = reinterpret_cast<volatile uint32_t*>(0x3ff20800U);
     volatile uint32_t* const cryptoConfAccessPoint = reinterpret_cast<volatile uint32_t*>(0x3ff20804U);
     constexpr uint32_t cryptoConfEncrypt = 0x1U;            // encrypts what the interface sends
 
@@ -1315,13 +1316,14 @@ namespace Esp8266Wpa {
       return (frame[typeOffset] == typeSimplePair) ? 1U : 0U;
     }
 
-    // Whether a peer's frame is to be encrypted here: it leaves through the access point's
-    // interface while that one's encryption is off.
+    // Whether a peer's frame is to be encrypted here: the interface it leaves through does not
+    // encrypt. A key switches that on only for the interface it was installed on, and the operating
+    // mode can have changed since.
     bool peerNeedsSoftware(const void* m, const uint8_t* frame, size_t length) {
       const uint32_t* const control = *reinterpret_cast<uint32_t* const*>(static_cast<const uint8_t*>(m) + 0x24);
       constexpr uint32_t throughAccessPoint = 0x2U;
-      return ((control[0] & txControlHardwareEncrypt) != 0U) && ((control[0] & throughAccessPoint) != 0U) && Pmf::isPeerProtected(frame, length + ccmpMicLength) &&
-             !accessPointEncryptsInHardware();
+      if(((control[0] & txControlHardwareEncrypt) == 0U) || !Pmf::isPeerProtected(frame, length + ccmpMicLength)) { return false; }
+      return ((control[0] & throughAccessPoint) != 0U) ? !accessPointEncryptsInHardware() : ((*cryptoConfStation & cryptoConfEncrypt) == 0U);
     }
 
     // Encrypts what the hardware does not: a peer's frame, and a robust one of a link with PMF.
