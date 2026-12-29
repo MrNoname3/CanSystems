@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "BDDTest.h"
+#include "esp8266Espnow.hpp"
 #include "esp8266EspnowPeers.hpp"
 #include "esp8266EspnowSdk.hpp"
 
@@ -80,6 +81,7 @@ namespace {
   // The rest of the stack, as far as the library sees it.
   VendorReceive receivers[2];
   VendorGetKey keyLookups[2];
+  std::array<bool, 2> protectedOnly = { false, true };
   void (*txCallbacks[10])(void* m);
   std::vector<Frame> sent;
   std::array<Entry, 25> entries;
@@ -198,6 +200,7 @@ int register_ieee80211_action_vendor_get_key_cb(uint32_t index, VendorGetKey cal
   return 0;
 }
 void unregister_ieee80211_action_vendor_get_key_cb(uint32_t index) { keyLookups[index] = nullptr; }
+void ieee80211_action_vendor_require_protection(uint32_t index, bool required) { protectedOnly[index] = required; }
 
 int ieee80211_send_action_vendor_spec(uint8_t* vif, const uint8_t* da, const uint8_t* data, uint32_t length, uint32_t callbackId, uint32_t keyIndex) {
   if(sendResult != 0) { return sendResult; }
@@ -739,6 +742,17 @@ bool test_pairing_start_and_stop() {
   END_IT
 }
 
+bool test_require_protection() {
+  IT("asks for protected frames alone from ESP-NOW's peers, and leaves simple pair's rule as it is");
+  Espnow::requireProtection(true);
+  IS_TRUE(protectedOnly[0]);
+  IS_TRUE(protectedOnly[1]);
+  Espnow::requireProtection(false);
+  IS_FALSE(protectedOnly[0]);
+  IS_TRUE(protectedOnly[1]);
+  END_IT
+}
+
 int main() {
   test_not_running();
   test_peers();
@@ -750,6 +764,7 @@ int main() {
   test_sending();
   test_interface_by_role();
   test_receiving();
+  test_require_protection();
   test_send_status();
   test_pairing_station();
   test_pairing_access_point();

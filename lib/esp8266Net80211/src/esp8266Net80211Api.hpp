@@ -40,6 +40,7 @@ int32_t register_ieee80211_action_vendor_get_key_cb(uint32_t index, VendorGetKey
 void unregister_ieee80211_action_vendor_get_key_cb(uint32_t index);
 int32_t register_ieee80211_action_vendor_spec_cb(uint32_t index, VendorReceive callback);
 void unregister_ieee80211_action_vendor_spec_cb(uint32_t index);
+void ieee80211_action_vendor_require_protection(uint32_t index, bool required);
 int32_t ieee80211_send_action_vendor_spec(uint8_t* vif, const uint8_t* da, const uint8_t* data, uint32_t length, uint32_t queue, uint32_t keyIndex);
 int32_t ieee80211_action_vendor_spec_attach();
 

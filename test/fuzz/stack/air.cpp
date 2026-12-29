@@ -5,6 +5,7 @@
 #include <new>
 #include <stdio.h>
 
+#include "esp8266Espnow.hpp"
 #include "esp8266PpTypes.hpp"
 #include "esp8266Wpa.hpp"
 #include "esp8266WpaCrypto.hpp"
@@ -54,6 +55,7 @@ namespace {
   bool station, connected;                       // the scenario's side; events seen
   uint32_t disconnects;
   uint32_t espnowNumber;                          // the packet number of the peers' protected frames
+  bool requireProtection;                         // of ESP-NOW's peers with a key
   bool protectedAction;                           // one has been sent: a pairing may be past its plain steps
   struct {
     u8 kind, count;
@@ -409,6 +411,7 @@ namespace {
     touch(mac, 6);
     touch(data, n);
     if(worldVerbose) { fprintf(stderr, "esp-now: %u bytes\n", n); }
+    if(requireProtection && !protectedAction && get_iav_key(mac, 0U) != nullptr) { broken("a plain ESP-NOW frame passed for a protected one"); }
   }
   void espnowSent(u8* mac, u8 status) {
     touch(mac, 6);
@@ -608,6 +611,10 @@ namespace {
       case 30U: (void)wifi_station_set_reconnect_policy((a & 1U) != 0U); break;
       default: {
         station_config c[5];
+        if((a & 128U) != 0U) {
+          requireProtection = (a & 64U) != 0U;
+          Espnow::requireProtection(requireProtection);
+        }
         touched += wifi_station_get_ap_info(c);
         break;
       }
