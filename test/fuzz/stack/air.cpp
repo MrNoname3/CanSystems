@@ -20,6 +20,7 @@ extern "C" {
 extern uint32_t delivered;
 uint8_t* cnx_node_search(const uint8_t* address);
 void cnx_csa_fn(void* candidate);
+void cnx_auth_timeout(void* arg);
 uint32_t wDevKeyInterface(uint32_t entry);
 extern ETSTimer* timer_list;
 extern uint8_t g_ic[];
@@ -184,6 +185,13 @@ namespace {
   bool snifferOn = false;                         // it copies a fixed length out of the receive buffer
   bool openAccessPoint = false;                   // set so by a call: plain data is right then
 
+  // cppcheck-suppress constParameterPointer ; it points at a function
+  bool timerRuns(ETSTimerFunc* fn) {
+    const ETSTimer* t = timer_list;
+    while(t != nullptr && t->timer_func != fn) { t = t->timer_next; }
+    return t != nullptr;
+  }
+
   // Whether the chip's soft AP has taken the client's message 4: the port of its node is open.
   bool clientAuthorized() {
     const bool up = *reinterpret_cast<u8* const*>(g_ic + 0x14) != nullptr;
@@ -206,12 +214,13 @@ namespace {
     if(worldVerbose) { fprintf(stderr, "%u.%03u -> %02x%02x %zu bytes, to %02x..%02x from %02x..%02x, filters %x\n", worldNow() / 1000000U, worldNow() / 1000U % 1000U, frame[0], frame[1], n, n > 15U ? frame[4] : 0, n > 15U ? frame[9] : 0, n > 15U ? frame[10] : 0, n > 15U ? frame[15] : 0, bits >> 28U); }
     const uint32_t before = delivered, lost = disconnects, stations = stationsLost;
     const bool authorized = clientAuthorized();
+    const bool joining = timerRuns(cnx_auth_timeout);   // a new attempt has ended the station's link by itself
     if(frame[0] == 0xd0U && (frame[1] & 0x40U) != 0U) { protectedAction = true; }
     if(!worldReceive(reinterpret_cast<const u8*>(rx), whole, n, snifferOn)) { return false; }
     worldRun();
     const bool data = (frame[0] & 0x0cU) == 8U, plain = (frame[1] & 0x40U) == 0U;
     if(data && delivered != before && (plain || status != 0U) && !(openAccessPoint && (!station || memcmp(frame + 4, own[1], 6) == 0))) { broken(plain ? "an unprotected data frame reached lwIP" : "a data frame the MAC rejected reached lwIP"); }
-    if(station && ap.pmf && ap.done && plain && (frame[0] == 0xc0U || frame[0] == 0xa0U) && disconnects != lost) { broken("an unprotected deauthentication ended a link with PMF"); }
+    if(station && ap.pmf && ap.done && !joining && plain && (frame[0] == 0xc0U || frame[0] == 0xa0U) && disconnects != lost) { broken("an unprotected deauthentication ended a link with PMF"); }
     if(!station && client.pmf && client.done && authorized && plain && (frame[0] == 0xc0U || frame[0] == 0xa0U) && stationsLost != stations) { broken("an unprotected deauthentication ended a station's link with PMF"); }
     constexpr uint32_t pairDone = 6U, pairSendingKey = 11U, pairKeySent = 12U;   // esp8266EspnowSimplePair.cpp
     const uint32_t pair = simple_pair_get_state();
@@ -1155,9 +1164,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* p, size_t n) {
   In in = { p, n };
   for(uint32_t steps = 0U; in.n != 0U && steps < 64U; steps++) { step(in); }
   if(g_ic[0x208] == 1U) {                         // a channel switch announced: its timer must be running
-    const ETSTimer* t = timer_list;
-    while(t != nullptr && t->timer_func != cnx_csa_fn) { t = t->timer_next; }
-    if(t == nullptr) { broken("a channel switch is pending for ever"); }
+    if(!timerRuns(cnx_csa_fn)) { broken("a channel switch is pending for ever"); }
   }
   return 0;
 }
