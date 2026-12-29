@@ -24,6 +24,7 @@ extern uint8_t ccmp[];                            // the CCMP cipher's operation
 void* pvPortZalloc(size_t size, const char* file, int32_t line);
 void vPortFree(void* pointer, const char* file, int32_t line);  // NOLINT(readability-redundant-declaration): some SDK headers have it, the host none
 void ets_delay_us(uint32_t microseconds);
+uint32_t phy_get_rand();
 }
 
 namespace Espnow {

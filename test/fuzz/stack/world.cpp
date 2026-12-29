@@ -129,6 +129,8 @@ namespace {
     uint32_t tickRemainder;
     uint32_t firedAt;
     bool fired;
+    bool passed;                                  // a delay went past the alarm at passedAt, which is still to fire
+    uint32_t passedAt;
     uint32_t random;
     uint32_t txPending;
     uint8_t txCode, txCount;
@@ -322,7 +324,13 @@ void worldAdvance(uint32_t microseconds) {
     const uint32_t ahead = REG(frc2Alarm) - REG(frc2Count);
     uint64_t step = left;
     bool alarm = false;
-    if(!(s.fired && s.firedAt == REG(frc2Alarm)) && ahead <= left) {
+    uint32_t alarmAt = REG(frc2Alarm);            // the driver may have set another since a delay went past one
+    if(s.passed) {
+      step = 0U;
+      alarm = true;
+      alarmAt = s.passedAt;
+      s.passed = false;
+    } else if(!(s.fired && s.firedAt == REG(frc2Alarm)) && ahead <= left) {
       step = ahead;
       alarm = true;
     }
@@ -354,7 +362,7 @@ void worldAdvance(uint32_t microseconds) {
     }
     if(alarm) {
       s.fired = true;
-      s.firedAt = REG(frc2Alarm);
+      s.firedAt = alarmAt;
       if(s.isrs[10].fn != nullptr) { s.isrs[10].fn(s.isrs[10].argument, nullptr); }
     }
     worldRun();
@@ -427,7 +435,13 @@ unsigned long micros() { return static_cast<uint32_t>(s.us); }
 void delayMicroseconds(unsigned int) {}
 void ets_delay_us(uint32_t us) {
   s.us += us;
-  REG(frc2Count) = REG(frc2Count) + us * 5U / (timer2_ms_flag != 0U ? 16U : 1U);
+  const uint32_t ticks = us * 5U / (timer2_ms_flag != 0U ? 16U : 1U);
+  const uint32_t ahead = REG(frc2Alarm) - REG(frc2Count);
+  if(ahead <= ticks && !(s.fired && s.firedAt == REG(frc2Alarm))) {
+    s.passed = true;
+    s.passedAt = REG(frc2Alarm);
+  }
+  REG(frc2Count) = REG(frc2Count) + ticks;
   setClocks();
 }
 void esp8266WpaRunOnStack(void (*fn)(void*), void* argument, void*) { fn(argument); }

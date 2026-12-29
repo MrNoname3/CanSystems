@@ -103,4 +103,12 @@ namespace Esp8266Net80211::HostapRules {
 
   bool repeats(bool retry, uint16_t sequence, uint16_t last) { return retry && sequence == last; }
 
+  size_t placeToFree(const Place* places, size_t count) {
+    size_t found = count;
+    for(size_t i = 0U; i < count; i++) {
+      if(places[i].association == 0U && (found == count || places[i].silence > places[found].silence)) { found = i; }
+    }
+    return found;
+  }
+
 } // namespace Esp8266Net80211::HostapRules

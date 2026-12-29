@@ -54,4 +54,15 @@ namespace Esp8266Net80211::HostapRules {
   ///        control.
   bool repeats(bool retry, uint16_t sequence, uint16_t last);
 
+  /// @brief What decides whether a station can give its place to another.
+  struct Place {
+    uint16_t association = 0U;                    ///< its association ID, 0 without one
+    uint32_t silence = 0U;                        ///< the time since its last frame, in any unit
+  };
+
+  /// @brief The place to free for a new station when all are taken: of the stations that have
+  ///        authenticated but not associated, the one silent for the longest.
+  /// @return its index, or count when every station is associated.
+  size_t placeToFree(const Place* places, size_t count);
+
 } // namespace Esp8266Net80211::HostapRules

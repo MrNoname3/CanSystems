@@ -10,6 +10,7 @@ namespace {
   // + 0x94 the transmit one, + 0x98 -> the cipher's operations, + 0xa0 the key, + 0xb0 its length,
   // + 0xb1 the key id, + 0xb2 the hardware entry again.
   constexpr size_t blockSize = 184U;
+  constexpr size_t sendNumberOffset = 0x90U;
   constexpr size_t cipherOffset = 0x98U;
   constexpr size_t keyOffset = 0xa0U;
   constexpr size_t lengthOffset = 0xb0U;
@@ -43,6 +44,11 @@ namespace Espnow::VendorKey {
     block[entryOffset] = static_cast<uint8_t>(entry);
     block[lengthOffset] = keyLength;
     block[keyIdOffset] = keyId;
+    // The packet number is the cipher's nonce, and the key outlives a restart: counting from zero
+    // each time would encrypt other data under the same nonces. Receivers take any number; the top
+    // two of its 48 bits stay clear, so that it cannot wrap.
+    Espnow::setField<uint32_t>(block, sendNumberOffset, phy_get_rand());
+    Espnow::setField<uint32_t>(block, sendNumberOffset + 4U, phy_get_rand() & 0x3fffU);
     program(block, interface, mac, key);
     return Result::ok;
   }

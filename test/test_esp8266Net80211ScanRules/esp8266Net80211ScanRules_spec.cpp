@@ -216,6 +216,15 @@ bool test_esp_element_length() {
   END_IT
 }
 
+bool test_list_room() {
+  IT("keeps heap free once the list has its first entries");
+  IS_TRUE(Scan::listHasRoom(0U, 0U));
+  IS_TRUE(Scan::listHasRoom(Scan::listAlways - 1U, 0U));
+  IS_FALSE(Scan::listHasRoom(Scan::listAlways, Scan::listHeapReserve - 1U));
+  IS_TRUE(Scan::listHasRoom(Scan::listAlways, Scan::listHeapReserve));
+  END_IT
+}
+
 bool test_next_channel() {
   IT("walks the channels the scan type and the regulatory domain allow");
   const std::vector<uint8_t> table = channelTable();
@@ -250,6 +259,7 @@ int main() {
   test_entry_fields();
   test_entry_security();
   test_esp_element_length();
+  test_list_room();
   test_next_channel();
   FINISH
 }

@@ -195,11 +195,14 @@ namespace {
     }
   }
 
-  bool inBssQueue(const uint8_t* bssid) {
+  // Whether the scan list takes an entry for this access point: not when it has one already.
+  bool listTakes(const uint8_t* bssid) {
+    size_t entries = 0U;
     for(const bss_info* entry = static_cast<const bss_info*>(bssHead()); entry != nullptr; entry = entry->next.stqe_next) {
-      if(memcmp(entry->bssid, bssid, 6) == 0) { return true; }
+      if(memcmp(entry->bssid, bssid, 6) == 0) { return false; }
+      entries++;
     }
-    return false;
+    return Scan::listHasRoom(entries, system_get_free_heap_size());
   }
 
   void sendProbe() {
@@ -417,6 +420,13 @@ namespace {
     }
     candidate[6] = static_cast<uint8_t>(static_cast<uint32_t>(candidate[6]) & ~4U);
     if(wifi_station_get_reconnect_policy()) { cnx_connect_timeout(nullptr); }
+  }
+
+  // A beacon is not authenticated. On a link with protected management frames, one that no longer
+  // fits the configuration is ignored: an access point that changed says so in frames that are.
+  bool contradictsProtectedLink(const uint8_t* candidate, const Input::Beacon& beacon, const uint8_t* bssid) {
+    if(candidate == nullptr || candidate != field<uint8_t*>(stationVif(), 0x90) || !Esp8266Wpa::linkProtectsManagement()) { return false; }
+    return Scan::securityOf(beacon) != Scan::securityRsn || !Scan::profileMatches(target(), beacon, bssid);
   }
 
   // @return false when there is no room for a new candidate.
@@ -654,7 +664,7 @@ int32_t scan_parse_beacon(void* m, Input::Beacon* params, int32_t probeResponse)
   if(s.filter.hiddenToo == 0U && Scan::isHidden(params->ssid)) { return 0; }
   if(ieee80211_chan2ieee(channel) != params->channel) { return -1; }
   const uint8_t* const wh = frameOf(m);
-  if(s.callback != nullptr && s.argument != nullptr && !inBssQueue(wh + 10) && inState(stateRunning) && Scan::listAccepts(s.filter, params->ssid, wh + 10)) {
+  if(s.callback != nullptr && s.argument != nullptr && inState(stateRunning) && Scan::listAccepts(s.filter, params->ssid, wh + 10) && listTakes(wh + 10)) {
     addEntry(wh, *params, static_cast<int8_t>(static_cast<int8_t>(*field<uint8_t*>(m, 0x10)) - rssiOffset), field<int16_t>(m, 0x18));
   }
   if(g_ic[0x1de] == 1U) { return 0; }
@@ -662,6 +672,7 @@ int32_t scan_parse_beacon(void* m, Input::Beacon* params, int32_t probeResponse)
   if(hook != nullptr && *hook != nullptr) { (*hook)(params); }
   if(field<uint32_t>(g_ic, 0x218) != 0U && s.requester != requesterUser) {
     uint8_t* const candidate = cnx_rc_search(wh + 16);
+    if(contradictsProtectedLink(candidate, *params, wh + 16)) { return 0; }
     if(candidate != nullptr || Scan::isCandidate(target(), params->ssid, wh + 16)) {
       if(scan_profile_check(wh, params) != 0) {
         if(!updateCandidate(candidate, m, params, wh, channel, probeResponse)) { return 0; }

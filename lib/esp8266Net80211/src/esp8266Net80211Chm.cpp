@@ -74,18 +74,18 @@ namespace {
   void endOpTimeout(void* /*argument*/) { chm_end_op(0); }
 
   // Tunes to the operation's channel, starts it, and ends it after its first time when that is the
-  // shorter, else after its last; at once when it has neither.
+  // shorter, else after its last. One with neither is over before its start callback runs, which
+  // may start the next.
   void changeChannel() {
     const OpCallback start = chm.op.start;
     const void* const argument = chm.op.argument;
-    if(frequencyOf(chm.current) != frequencyOf(chm.op.channel)) { chm_set_current_channel(chm.op.channel); }
-    if(start != nullptr) { start(argument, 0); }
     const uint32_t first = chm.op.firstMs;
     const uint32_t last = chm.op.lastMs;
-    if(first == 0U && last == 0U) {
-      memset(&chm.op, 0, sizeof(chm.op));
-      return;
-    }
+    if(frequencyOf(chm.current) != frequencyOf(chm.op.channel)) { chm_set_current_channel(chm.op.channel); }
+    const bool timed = first != 0U || last != 0U;
+    if(!timed) { memset(&chm.op, 0, sizeof(chm.op)); }
+    if(start != nullptr) { start(argument, 0); }
+    if(!timed) { return; }
     if(first != 0U && first < last) {
       ets_timer_disarm(&chm.firstTimer);
       ets_timer_arm_new(&chm.firstTimer, static_cast<int32_t>(first), 0, 1);

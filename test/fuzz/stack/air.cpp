@@ -20,15 +20,19 @@ extern "C" {
 extern uint32_t delivered;
 uint8_t* cnx_node_search(const uint8_t* address);
 void cnx_csa_fn(void* candidate);
+int32_t chm_check_same_channel();
 void cnx_auth_timeout(void* arg);
 uint32_t wDevKeyInterface(uint32_t entry);
 extern ETSTimer* timer_list;
 extern uint8_t g_ic[];
+extern uint8_t pmc[];                             // nullOut, sleepNullOut and wakeNullOut from byte 54
 void* eagle_lwip_getif(uint32_t index);
 void* lwipAlloc(int32_t layer, uint16_t length, int32_t type) asm("pbuf_alloc");   // lwIP 2's headers rename the plain names
 uint8_t lwipFree(void* p) asm("pbuf_free");
 uint8_t* get_iav_key(const uint8_t* address, uint32_t index);
 uint32_t simple_pair_get_state();
+void* esf_buf_alloc(void* pbuf, uint32_t type, uint32_t length);
+void esf_buf_recycle(void* buffer, uint32_t type);
 }
 using namespace Esp8266Wpa;
 
@@ -65,6 +69,10 @@ namespace {
   bool answersQuery;                              // the far end answers an SA Query
   u8 commit[8 + 96], commitLength;                // the client's last SAE commit
   uint32_t espnowNumber;                          // the packet number of the peers' protected frames
+  void* held[8];                                  // buffers a step keeps from the stack
+  uint32_t heldBuffers;
+  bool allocationsFail;                           // one may have, so a station may be told yes and get no place
+  u8 welcomed[6];                                 // the station last told that it is authenticated
   bool sentFreely;                                // wifi_send_pkt_freedom() has sent bytes of any kind
   bool requireProtection;                         // of ESP-NOW's peers with a key
   bool protectedAction;                           // one has been sent: a pairing may be past its plain steps
@@ -200,6 +208,13 @@ namespace {
     return node != nullptr && (node[8] & 1U) != 0U;
   }
 
+  // Whether the station is associated, and not on its way to a new association.
+  bool stationLinked() {
+    constexpr uint32_t stateRun = 5U;
+    const u8* const vif = *reinterpret_cast<u8* const*>(g_ic + 0x10);
+    return vif != nullptr && *reinterpret_cast<const uint32_t*>(vif + 0x44) == stateRun && !timerRuns(cnx_auth_timeout);
+  }
+
   bool send(const u8* frame, size_t n, u8 filters = 0U, u8 status = 0U) {
     u8 whole[1600];
     if(n > sizeof(whole) - 4U) { n = sizeof(whole) - 4U; }
@@ -215,16 +230,19 @@ namespace {
     if(worldVerbose) { fprintf(stderr, "%u.%03u -> %02x%02x %zu bytes, to %02x..%02x from %02x..%02x, filters %x\n", worldNow() / 1000000U, worldNow() / 1000U % 1000U, frame[0], frame[1], n, n > 15U ? frame[4] : 0, n > 15U ? frame[9] : 0, n > 15U ? frame[10] : 0, n > 15U ? frame[15] : 0, bits >> 28U); }
     const uint32_t before = delivered, lost = disconnects, stations = stationsLost;
     const bool authorized = clientAuthorized();
-    const bool joining = timerRuns(cnx_auth_timeout);   // a new attempt has ended the station's link by itself
+    const bool linked = stationLinked();          // a new attempt has ended the link by itself
     if(frame[0] == 0xd0U && (frame[1] & 0x40U) != 0U) { protectedAction = true; }
+    memset(welcomed, 0, 6);                         // an answer the radio held back is not this frame's
     if(!worldReceive(reinterpret_cast<const u8*>(rx), whole, n, snifferOn)) { return false; }
     worldRun();
     const bool data = (frame[0] & 0x0cU) == 8U, plain = (frame[1] & 0x40U) == 0U;
     if(data && delivered != before && (plain || status != 0U) && !(openAccessPoint && (!station || memcmp(frame + 4, own[1], 6) == 0))) { broken(plain ? "an unprotected data frame reached lwIP" : "a data frame the MAC rejected reached lwIP"); }
-    if(station && ap.pmf && ap.done && !joining && plain && (frame[0] == 0xc0U || frame[0] == 0xa0U) && disconnects != lost) { broken("an unprotected deauthentication ended a link with PMF"); }
+    if(station && ap.pmf && ap.done && linked && plain && (frame[0] == 0xc0U || frame[0] == 0xa0U) && disconnects != lost) { broken("an unprotected deauthentication ended a link with PMF"); }
+    if(station && ap.pmf && ap.done && linked && (frame[0] == 0x80U || frame[0] == 0x50U) && disconnects != lost) { broken("a beacon ended a link with PMF"); }
     if(!station && client.pmf && client.done && authorized && plain && (frame[0] == 0xc0U || frame[0] == 0xa0U) && stationsLost != stations) { broken("an unprotected deauthentication ended a station's link with PMF"); }
     constexpr uint32_t pairDone = 6U, pairSendingKey = 11U, pairKeySent = 12U;   // esp8266EspnowSimplePair.cpp
     const uint32_t pair = simple_pair_get_state();
+    if(!allocationsFail && welcomed[0] == 0x0aU && wifi_get_opmode() >= SOFTAP_MODE && cnx_node_search(welcomed) == nullptr) { broken("a station told that it is authenticated has no place"); }
     if(!protectedAction && (pair == pairDone || pair == pairSendingKey || pair == pairKeySent)) { broken("a plain frame passed for a pairing's protected step"); }
     return true;
   }
@@ -748,9 +766,9 @@ namespace {
         break;
       case 4U: answersQuery = (a & 1U) != 0U; break;
       case 5U:                                    // the same commit from other stations
-        for(u8 n = 0U; commitLength != 0U && n < 1U + a % 8U; n++) {
+        for(u8 n = 0U; n < 1U + a % 8U; n++) {    // or, without one, open authentications
           const u8 mac[6] = { 0x0a, 9, 9, 9, a, n };
-          answerAuth(own[1], mac, commit, commitLength, 0, 0);
+          answerAuth(own[1], mac, commitLength != 0U ? commit : nullptr, commitLength, 1, 0);
         }
         break;
       case 6U:                                    // past the group rekey's minute
@@ -786,6 +804,17 @@ namespace {
         (void)send(f.b, f.n);
         break;
       }
+    }
+  }
+
+  // Keeps `count` of the pool's buffers for frames up to 64 bytes from the stack, which has eight.
+  void holdSmallBuffers(uint32_t count) {
+    constexpr uint32_t typeSmall = 5U;
+    while(heldBuffers != 0U) { esf_buf_recycle(held[--heldBuffers], typeSmall); }
+    while(heldBuffers < count) {
+      void* const buffer = esf_buf_alloc(nullptr, typeSmall, 0U);
+      if(buffer == nullptr) { return; }
+      held[heldBuffers++] = buffer;
     }
   }
 
@@ -893,7 +922,14 @@ namespace {
         (void)send(f.b, f.n);
         break;
       }
-      case 12U: worldFailAlloc(1 + in.byte() % 32); break;
+      case 12U:
+        allocationsFail = true;
+        if(op < 128U) {
+          worldFailAlloc(1 + in.byte() % 32);
+        } else {
+          holdSmallBuffers(in.byte() % 9U);
+        }
+        break;
       case 13U: worldTxResult(in.byte() % 5U, static_cast<u8>(1U + in.byte() % 40U)); break;
       case 14U: {                                 // an ESP-NOW or pairing frame
         const u8 kind = in.byte();
@@ -1035,6 +1071,7 @@ void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
   if(n < 24U) { return; }
   if(!sentFreely && memcmp(f + 10, own[0], 6) != 0 && memcmp(f + 10, own[1], 6) != 0) { broken("a frame sent under another's address"); }
   const u8 subtype = f[0];
+  if(subtype == 0xb0U && n >= 30U && memcmp(f + 24, "\0\0\2\0\0\0", 6) == 0) { memcpy(welcomed, f + 4, 6); }
   const bool toClient = memcmp(f + 4, clientMac, 6) == 0;
   if(subtype == 0xd0U && (f[1] & 0x40U) != 0U && answersQuery) {
     answerQuery(f, n, toClient);
@@ -1165,7 +1202,19 @@ extern "C" int LLVMFuzzerInitialize(int*, char***) {
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* p, size_t n) {
   worldRestore(0);
   In in = { p, n };
-  for(uint32_t steps = 0U; in.n != 0U && steps < 64U; steps++) { step(in); }
+  for(uint32_t steps = 0U; in.n != 0U && steps < 64U; steps++) {
+    step(in);
+    worldRun();
+    if(pmc[54] != 0U || pmc[55] != 0U || pmc[56] != 0U) { broken("a null frame counted as out when none is"); }
+    const uint8_t* const vif = *reinterpret_cast<uint8_t* const*>(g_ic + 0x10);
+    if(Esp8266Wpa::status().completed && (vif == nullptr || *reinterpret_cast<uint8_t* const*>(vif + 0x90) == nullptr)) { broken("a link outlives its access point's node"); }
+  }
+  // A scan or a probe takes the radio off the home channel and brings it back: the longest, a
+  // passive scan of all channels, within 5.1 seconds.
+  for(uint32_t tenths = 0U; chm_check_same_channel() == 0; tenths++) {
+    if(tenths == 60U) { broken("the radio is left off its home channel"); }
+    worldAdvance(100000U);
+  }
   if(g_ic[0x208] == 1U) {                         // a channel switch announced: its timer must be running
     if(!timerRuns(cnx_csa_fn)) { broken("a channel switch is pending for ever"); }
   }

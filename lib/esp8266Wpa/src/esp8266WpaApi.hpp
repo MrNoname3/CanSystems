@@ -12,6 +12,12 @@ namespace Esp8266Wpa {
   // called before the attempt's first frame, as it blocks for longer than a queued frame lives.
   void prepareJoin(const uint8_t bssid[6]);
 
+  // The station has left its access point: ends the handshake and forgets the link's keys.
+  void stationLeft();
+
+  // Whether the station's link is up and protects its management frames.
+  bool linkProtectsManagement();
+
 }  // namespace Esp8266Wpa
 
 extern "C" {

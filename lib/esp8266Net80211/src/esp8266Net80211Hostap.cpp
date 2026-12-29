@@ -13,6 +13,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <algorithm>
+
 #include "esp8266MainSdk.hpp"
 #include "esp8266Net80211Bytes.hpp"
 #include "esp8266Net80211Vif.hpp"
@@ -818,6 +820,22 @@ namespace {
     return true;
   }
 
+  // Frees the place of a station that has not associated, when no place is free: such a station
+  // keeps its place until it has been silent for as long as an associated one may be.
+  void makeRoom(uint8_t* vif) {
+    constexpr size_t placesMost = 9U;             // the limit is 8, and there is one place more
+    uint8_t* const* const stations = &field<uint8_t*>(vif, 0x9c);
+    const size_t count = std::min<size_t>(g_ic[0x344] + 1U, placesMost);
+    Hostap::Place places[placesMost];
+    const uint32_t now = frc2();
+    for(size_t i = 0U; i < count; i++) {
+      if(stations[i] == nullptr) { return; }
+      places[i] = { field<uint16_t>(stations[i], 0x1a), now - field<uint32_t>(stations[i], 0x104) };
+    }
+    const size_t freed = Hostap::placeToFree(places, count);
+    if(freed < count) { cnx_node_leave(vif, stations[freed]); }
+  }
+
   void sendLeave(uint8_t* vif, uint8_t* node) {
     uint8_t* const saved = vifNode(vif);
     vifNode(vif) = node;
@@ -838,8 +856,12 @@ void Esp8266Net80211::softApAuthenticated(uint8_t* vif, const uint8_t* address) 
     cnx_node_leave(vif, node);
     node = nullptr;
   }
-  if(node == nullptr) { node = cnx_node_alloc(address); }
+  if(node == nullptr) {
+    makeRoom(vif);
+    node = cnx_node_alloc(address);
+  }
   if(node == nullptr) { return; }
+  field<uint32_t>(node, 0x104) = frc2();
   node[0xea] = 1U;
   memcpy(node, address, 6);
   ieee80211_psq_init(node + 0xc0);

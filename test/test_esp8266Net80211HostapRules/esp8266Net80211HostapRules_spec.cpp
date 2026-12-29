@@ -164,6 +164,16 @@ bool test_sequence() {
   END_IT
 }
 
+bool test_place_to_free() {
+  IT("frees the place of the unassociated station silent for the longest");
+  const Hostap::Place places[] = { { 0xc001U, 900U }, { 0U, 20U }, { 0U, 300U }, { 0xc002U, 0U }, { 0U, 300U } };
+  IS_EQUAL(Hostap::placeToFree(places, 5U), 2U);
+  IS_EQUAL(Hostap::placeToFree(places, 2U), 1U);
+  IS_EQUAL(Hostap::placeToFree(places, 1U), 1U);   // associated ones stay
+  IS_EQUAL(Hostap::placeToFree(places, 0U), 0U);
+  END_IT
+}
+
 int main() {
   test_parse_association();
   test_vendor_visitor();
@@ -173,5 +183,6 @@ int main() {
   test_kept_element();
   test_probe_acceptable();
   test_sequence();
+  test_place_to_free();
   FINISH
 }
