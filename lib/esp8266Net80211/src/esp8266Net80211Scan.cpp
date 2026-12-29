@@ -195,11 +195,14 @@ namespace {
     }
   }
 
-  bool inBssQueue(const uint8_t* bssid) {
+  // Whether the scan list takes an entry for this access point: not when it has one already.
+  bool listTakes(const uint8_t* bssid) {
+    size_t entries = 0U;
     for(const bss_info* entry = static_cast<const bss_info*>(bssHead()); entry != nullptr; entry = entry->next.stqe_next) {
-      if(memcmp(entry->bssid, bssid, 6) == 0) { return true; }
+      if(memcmp(entry->bssid, bssid, 6) == 0) { return false; }
+      entries++;
     }
-    return false;
+    return Scan::listHasRoom(entries, system_get_free_heap_size());
   }
 
   void sendProbe() {
@@ -661,7 +664,7 @@ int32_t scan_parse_beacon(void* m, Input::Beacon* params, int32_t probeResponse)
   if(s.filter.hiddenToo == 0U && Scan::isHidden(params->ssid)) { return 0; }
   if(ieee80211_chan2ieee(channel) != params->channel) { return -1; }
   const uint8_t* const wh = frameOf(m);
-  if(s.callback != nullptr && s.argument != nullptr && !inBssQueue(wh + 10) && inState(stateRunning) && Scan::listAccepts(s.filter, params->ssid, wh + 10)) {
+  if(s.callback != nullptr && s.argument != nullptr && inState(stateRunning) && Scan::listAccepts(s.filter, params->ssid, wh + 10) && listTakes(wh + 10)) {
     addEntry(wh, *params, static_cast<int8_t>(static_cast<int8_t>(*field<uint8_t*>(m, 0x10)) - rssiOffset), field<int16_t>(m, 0x18));
   }
   if(g_ic[0x1de] == 1U) { return 0; }

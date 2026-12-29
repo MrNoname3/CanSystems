@@ -103,6 +103,12 @@ namespace Esp8266Net80211::ScanRules {
   constexpr size_t espElementSize = 27U;
   size_t espElementLength(const uint8_t* ie);
 
+  /// @brief Whether the scan list takes one more entry. Beacons cost nothing to make up: past the
+  /// first listAlways entries, the list grows only while the heap keeps listHeapReserve bytes free.
+  constexpr size_t listAlways = 32U;
+  constexpr size_t listHeapReserve = 10240U;
+  bool listHasRoom(size_t entries, size_t freeHeap);
+
   /// @brief The channel table: channelCount entries of channelEntrySize bytes, a 32-bit flag word
   /// first and the IEEE channel number at + 6.
   constexpr uint32_t channelCount = 14U;

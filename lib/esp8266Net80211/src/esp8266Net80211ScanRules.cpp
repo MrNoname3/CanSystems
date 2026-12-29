@@ -164,6 +164,8 @@ namespace Esp8266Net80211::ScanRules {
     return (length < espElementSize) ? length : espElementSize;
   }
 
+  bool listHasRoom(size_t entries, size_t freeHeap) { return entries < listAlways || freeHeap >= listHeapReserve; }
+
   int32_t nextChannel(const uint8_t* table, uint8_t& index, uint32_t type, int32_t current, int32_t desired, ChannelAllowed allowed) {
     while(index < channelCount) {
       const int32_t candidate = index;
