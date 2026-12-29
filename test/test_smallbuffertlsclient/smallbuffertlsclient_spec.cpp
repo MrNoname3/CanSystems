@@ -90,6 +90,27 @@ bool test_a_large_record_in_the_handshake_gets_the_full_buffer() {
   END_IT
 }
 
+bool test_a_large_record_nobody_vouched_for_is_forgotten() {
+  IT("a large record from a peer that never completed a handshake does not keep the full buffer");
+  Client client;
+  client.script = { { 0, 6, 0, 0U }, { 0, 6, 0, 0U }, agreed };
+  IS_EQUAL(client.connect("broker", 1U), 0);
+  IS_FALSE(client.usesFullBuffer());
+  IS_EQUAL(client.connect("broker", 1U), 1);
+  IS_TRUE((client.received == std::vector<int32_t>{ Client::smallSize, Client::fullSize, Client::smallSize }));
+  END_IT
+}
+
+bool test_a_refused_offer_is_remembered_when_the_second_connect_fails() {
+  IT("an offer the server itself turned down stays turned down when the second connect fails");
+  Client client;
+  client.script = { ignored, { 0, 62, 0, 0U }, ignored };
+  IS_EQUAL(client.connect("broker", 1U), 0);
+  IS_EQUAL(client.connect("broker", 1U), 1);
+  IS_TRUE((client.received == std::vector<int32_t>{ Client::smallSize, Client::fullSize, Client::fullSize }));
+  END_IT
+}
+
 bool test_any_other_failure_is_not_retried() {
   IT("a failure that is not about the record size is reported, not retried");
   Client client;
@@ -126,6 +147,8 @@ int main() {
   test_an_agreeing_server_gets_the_small_buffer();
   test_a_server_that_ignores_the_offer_gets_the_full_buffer();
   test_a_large_record_in_the_handshake_gets_the_full_buffer();
+  test_a_large_record_nobody_vouched_for_is_forgotten();
+  test_a_refused_offer_is_remembered_when_the_second_connect_fails();
   test_any_other_failure_is_not_retried();
   test_a_link_that_drops_at_once_is_not_retried();
   test_the_error_outlives_stop();
