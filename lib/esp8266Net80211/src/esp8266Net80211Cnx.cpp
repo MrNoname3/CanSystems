@@ -251,6 +251,16 @@ namespace {
     ets_intr_unlock();
   }
 
+  // Probes the next candidate of the list, or ends the walk and brings the radio home.
+  void probeNextCandidate() {
+    const uint8_t* const candidate = cnx_get_next_rc();
+    if(candidate == nullptr) {
+      cnx_traverse_rc_lis_done(nullptr, 0);
+    } else {
+      cnx_probe_rc(candidate, 0);
+    }
+  }
+
   void cnxBeaconTimeout(void* /*arg*/) {
     uint8_t* const vif = stationVif();
     sdkPrintf(beaconTimeoutText);
@@ -403,12 +413,7 @@ void cnx_start_connect(uint32_t type) {
 int32_t cnx_traverse_rc_list(ScanDone done, int32_t /*argument*/) {
   g_cnx_probe_rc_list_cb = done;
   if(chm_acquire_lock(requesterConnect, cnx_traverse_rc_lis_done, nullptr) != 0) { return 1; }
-  const uint8_t* const candidate = cnx_get_next_rc();
-  if(candidate == nullptr) {
-    cnx_traverse_rc_lis_done(nullptr, 0);
-  } else {
-    cnx_probe_rc(candidate, 0);
-  }
+  probeNextCandidate();
   return 2;
 }
 
@@ -416,7 +421,8 @@ void cnx_probe_rc(const void* candidateArg, int32_t /*status*/) {
   const uint8_t* const candidate = static_cast<const uint8_t*>(candidateArg);
   const uint8_t* const netif = field<const uint8_t*>(stationVif(), 0);
   if(chm_get_current_channel() == channelOf(candidate)) {
-    (void)ieee80211_send_probereq(const_cast<uint8_t*>(candidate), netif + 0x33, candidate, candidate, configuredSsid(), configuredSsidLength(), 0U);
+    // Unsent, it has no transmit callback to go on from.
+    if(ieee80211_send_probereq(const_cast<uint8_t*>(candidate), netif + 0x33, candidate, candidate, configuredSsid(), configuredSsidLength(), 0U) != 0) { probeNextCandidate(); }
   } else {
     (void)chm_start_op(channelOf(candidate), 0U, 0U, cnx_probe_rc, nullptr, candidate);
   }
@@ -434,12 +440,7 @@ void cnx_probe_rc_tx_cb(void* packet) {
       cnx_rc_update_state_metric(candidate, -3, Cnx::metricAdd);
     }
   }
-  const uint8_t* const next = cnx_get_next_rc();
-  if(next == nullptr) {
-    cnx_traverse_rc_lis_done(nullptr, 0);
-  } else {
-    cnx_probe_rc(next, 0);
-  }
+  probeNextCandidate();
 }
 
 void cnx_traverse_rc_lis_done(const void* /*argument*/, int32_t status) {

@@ -20,6 +20,7 @@ extern "C" {
 extern uint32_t delivered;
 uint8_t* cnx_node_search(const uint8_t* address);
 void cnx_csa_fn(void* candidate);
+int32_t chm_check_same_channel();
 void cnx_auth_timeout(void* arg);
 uint32_t wDevKeyInterface(uint32_t entry);
 extern ETSTimer* timer_list;
@@ -1186,6 +1187,12 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* p, size_t n) {
     worldRun();
     const uint8_t* const vif = *reinterpret_cast<uint8_t* const*>(g_ic + 0x10);
     if(Esp8266Wpa::status().completed && (vif == nullptr || *reinterpret_cast<uint8_t* const*>(vif + 0x90) == nullptr)) { broken("a link outlives its access point's node"); }
+  }
+  // A scan or a probe takes the radio off the home channel and brings it back: the longest, a
+  // passive scan of all channels, within 5.1 seconds.
+  for(uint32_t tenths = 0U; chm_check_same_channel() == 0; tenths++) {
+    if(tenths == 60U) { broken("the radio is left off its home channel"); }
+    worldAdvance(100000U);
   }
   if(g_ic[0x208] == 1U) {                         // a channel switch announced: its timer must be running
     if(!timerRuns(cnx_csa_fn)) { broken("a channel switch is pending for ever"); }
