@@ -19,6 +19,8 @@ extern "C" {
 #include <simple_pair.h>
 extern uint32_t delivered;
 uint8_t* cnx_node_search(const uint8_t* address);
+void cnx_csa_fn(void* candidate);
+extern ETSTimer* timer_list;
 extern uint8_t g_ic[];
 void* eagle_lwip_getif(uint32_t index);
 void* lwipAlloc(int32_t layer, uint16_t length, int32_t type) asm("pbuf_alloc");   // lwIP 2's headers rename the plain names
@@ -1149,5 +1151,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* p, size_t n) {
   worldRestore(0);
   In in = { p, n };
   for(uint32_t steps = 0U; in.n != 0U && steps < 64U; steps++) { step(in); }
+  if(g_ic[0x208] == 1U) {                         // a channel switch announced: its timer must be running
+    const ETSTimer* t = timer_list;
+    while(t != nullptr && t->timer_func != cnx_csa_fn) { t = t->timer_next; }
+    if(t == nullptr) { broken("a channel switch is pending for ever"); }
+  }
   return 0;
 }

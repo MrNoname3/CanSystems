@@ -538,12 +538,12 @@ void cnx_csa_fn(void* candidate) {
   if(candidate != nullptr) {
     // The list can have been emptied, and the candidates cleared, since the timer was armed.
     if(isListed(static_cast<const uint8_t*>(candidate))) { (void)cnx_connect_to_bss(static_cast<uint8_t*>(candidate)); }
-  } else {
-    if(chm_acquire_lock(requesterChannel, nullptr, nullptr) != 0) { return; }
+  } else if(chm_acquire_lock(requesterChannel, nullptr, nullptr) == 0) {
     // receiveChannelSwitch() takes only a channel of the table, 1 to 14.
     const uint8_t* const channel = g_ic + 0x78 + 12U * g_ic[0x20a];
     if(chm_start_op(channel, 0U, 0U, nullptr, nullptr, nullptr) == 0) { setCurrentChannel(channel); }
   }
+  // Also when a connection attempt holds the radio: with it set, no later switch is taken.
   g_ic[0x208] = 0U;
 }
 
