@@ -34,9 +34,9 @@ namespace Esp8266Wpa {
     return std::any_of(std::begin(queries), std::end(queries), [peer](const Query& q) -> bool { return q.active && (memcmp(q.address, peer, addressLength) == 0); });
   }
 
-  void ApSaQuery::send(const Query& query, uint8_t action, const uint8_t id[2]) const {
+  bool ApSaQuery::send(const Query& query, uint8_t action, const uint8_t id[2]) const {
     const uint8_t body[queryLength] = { categorySaQuery, action, id[0], id[1] };
-    (void)callbacks.send(callbacks.context, query.address, body, sizeof(body));
+    return callbacks.send(callbacks.context, query.address, body, sizeof(body));
   }
 
   void ApSaQuery::start(const uint8_t peer[addressLength], uint32_t nowMs) {
@@ -47,7 +47,7 @@ namespace Esp8266Wpa {
     query->startedMs = nowMs;
     query->sentMs = nowMs;
     query->active = true;
-    send(*query, actionRequest, query->id);
+    (void)send(*query, actionRequest, query->id);
   }
 
   // A request is answered only over a protected association: the cipher has dropped an
@@ -58,7 +58,7 @@ namespace Esp8266Wpa {
     if((body[1] == actionRequest) && managementProtected) {
       Query reply = {};
       memcpy(reply.address, frame + 10, addressLength);
-      send(reply, actionResponse, body + 2);
+      (void)send(reply, actionResponse, body + 2);
     } else if(body[1] == actionResponse) {
       Query* const query = find(frame + 10);
       if((query != nullptr) && (memcmp(query->id, body + 2, sizeof(query->id)) == 0)) { query->active = false; }
@@ -95,7 +95,8 @@ namespace Esp8266Wpa {
       }
       if(nowMs - query.sentMs >= retryMs) {
         query.sentMs = nowMs;
-        send(query, actionRequest, query.id);
+        // Not sent: the radio is on another channel, where no answer arrives either.
+        if(!send(query, actionRequest, query.id)) { query.startedMs = nowMs; }
       }
       any = true;
     }

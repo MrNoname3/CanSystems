@@ -167,6 +167,7 @@ namespace Esp8266Wpa {
     constexpr int32_t eapolTxCallbackId = Esp8266Pp::txCallbackEapol;
     constexpr uint32_t txControlHardwareEncrypt = 0x40U;   // word 0
     constexpr uint32_t txControlKeyMask = 0xfffU;           // word 3: key and cipher
+    constexpr uint32_t txControlKeyEntryMask = 0x7fU;       // of it: the hardware entry
     constexpr uint32_t txControlStationKey0 = 0U;
     constexpr uint32_t txControlAccessPointKey0 = 0x80U;
     constexpr uint32_t apTxCallbackId = Esp8266Pp::txCallbackAccessPointCipher;
@@ -574,7 +575,8 @@ namespace Esp8266Wpa {
       return true;
     }
 
-    // The access point's crypto configuration register.
+    // The interfaces' crypto configuration registers.
+    volatile uint32_t* const cryptoConfStation = reinterpret_cast<volatile uint32_t*>(0x3ff20800U);
     volatile uint32_t* const cryptoConfAccessPoint = reinterpret_cast<volatile uint32_t*>(0x3ff20804U);
     constexpr uint32_t cryptoConfEncrypt = 0x1U;            // encrypts what the interface sends
 
@@ -661,8 +663,12 @@ namespace Esp8266Wpa {
     size_t actionLength = 0U;
     bool actionPending = false;
 
+    // Away from the home channel the SDK holds a frame back and hands it to ppTxPkt() on its return,
+    // when nothing says any more what it should become.
+    bool sentAtOnce() { return chm_check_same_channel() != 0; }
+
     bool sendAction(void* /*context*/, const uint8_t* body, size_t length) {
-      if((length > sizeof(actionBody)) || (vif() == nullptr)) { return false; }
+      if((length > sizeof(actionBody)) || (vif() == nullptr) || !sentAtOnce()) { return false; }
       memcpy(actionBody, body, length);
       actionLength = length;
       actionPending = true;
@@ -762,9 +768,11 @@ namespace Esp8266Wpa {
     void saeTransmit() {
       if(!sae->bodyReady || !saeTargetCurrent()) { return; }
       sae->bodyReady = false;
-      sae->sending = true;
-      (void)net80211_send_mgmt(vif(), subtypeAuth, 1U);
-      sae->sending = false;
+      if(sentAtOnce()) {                           // otherwise the retransmission brings it
+        sae->sending = true;
+        (void)net80211_send_mgmt(vif(), subtypeAuth, 1U);
+        sae->sending = false;
+      }
       holdJoinTimer(joinTimerHoldMs);
     }
 
@@ -1159,10 +1167,11 @@ namespace Esp8266Wpa {
 
     // Whether the hardware encrypts the access point's data. A frame protected in software leaves
     // untouched only through an interface whose encryption is off, and a station with PMF sends
-    // such frames: so the access point's is on only while there is no station interface. It is
-    // switched with nothing queued, or a frame would leave under the other rule.
+    // such frames: so the access point's is on only while there is no station interface and none
+    // left its encryption on, as a link or an ESP-NOW peer's key does. It is switched with nothing
+    // queued, or a frame would leave under the other rule.
     bool accessPointEncryptsInHardware() {
-      const bool wanted = wifi_get_opmode() == SOFTAP_MODE;
+      const bool wanted = (wifi_get_opmode() == SOFTAP_MODE) && ((*cryptoConfStation & cryptoConfEncrypt) == 0U);
       const bool on = (*cryptoConfAccessPoint & cryptoConfEncrypt) != 0U;
       if((wanted == on) || (ppCheckTxIdle(1) != 0)) { return on; }
       *cryptoConfAccessPoint = *cryptoConfAccessPoint ^ cryptoConfEncrypt;
@@ -1315,13 +1324,16 @@ namespace Esp8266Wpa {
       return (frame[typeOffset] == typeSimplePair) ? 1U : 0U;
     }
 
-    // Whether a peer's frame is to be encrypted here: it leaves through the access point's
-    // interface while that one's encryption is off.
+    // Whether a peer's frame is to be encrypted here: the interface it leaves through does not
+    // encrypt, or its key is the other one's. A key is installed for one interface and switches
+    // encryption on for that one alone, and the operating mode can have changed since.
     bool peerNeedsSoftware(const void* m, const uint8_t* frame, size_t length) {
       const uint32_t* const control = *reinterpret_cast<uint32_t* const*>(static_cast<const uint8_t*>(m) + 0x24);
       constexpr uint32_t throughAccessPoint = 0x2U;
-      return ((control[0] & txControlHardwareEncrypt) != 0U) && ((control[0] & throughAccessPoint) != 0U) && Pmf::isPeerProtected(frame, length + ccmpMicLength) &&
-             !accessPointEncryptsInHardware();
+      if(((control[0] & txControlHardwareEncrypt) == 0U) || !Pmf::isPeerProtected(frame, length + ccmpMicLength)) { return false; }
+      const uint32_t interface = ((control[0] & throughAccessPoint) != 0U) ? 1U : 0U;
+      if(wDevKeyInterface(control[3] & txControlKeyEntryMask) != interface) { return true; }
+      return (interface != 0U) ? !accessPointEncryptsInHardware() : ((*cryptoConfStation & cryptoConfEncrypt) == 0U);
     }
 
     // Encrypts what the hardware does not: a peer's frame, and a robust one of a link with PMF.
@@ -1460,7 +1472,7 @@ namespace Esp8266Wpa {
 
   bool sendAccessPointManagement(const uint8_t peer[6], uint8_t subtype, const uint8_t* body, size_t length) {
     uint8_t* const apVif = *reinterpret_cast<uint8_t**>(g_ic + 0x14);
-    if((apVif == nullptr) || (length > maxApAuthBody) || (length < 4U) || (wifi_get_opmode() < SOFTAP_MODE)) { return false; }
+    if((apVif == nullptr) || (length > maxApAuthBody) || (length < 4U) || (wifi_get_opmode() < SOFTAP_MODE) || !sentAtOnce()) { return false; }
     // As the SDK's own wifi_softap_deauth() addresses a station: sent as the broadcast node to
     // the address at + 72, so no node needs to exist yet. The SDK builds an Authentication
     // frame, whose subtype and body the transmit path replaces.

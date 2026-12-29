@@ -18,6 +18,12 @@ extern "C" {
 #include <espnow.h>
 #include <simple_pair.h>
 extern uint32_t delivered;
+uint8_t* cnx_node_search(const uint8_t* address);
+void cnx_csa_fn(void* candidate);
+void cnx_auth_timeout(void* arg);
+uint32_t wDevKeyInterface(uint32_t entry);
+extern ETSTimer* timer_list;
+extern uint8_t g_ic[];
 void* eagle_lwip_getif(uint32_t index);
 void* lwipAlloc(int32_t layer, uint16_t length, int32_t type) asm("pbuf_alloc");   // lwIP 2's headers rename the plain names
 uint8_t lwipFree(void* p) asm("pbuf_free");
@@ -53,7 +59,11 @@ namespace {
   uint16_t sequence;
   u8 rssiByte;
   bool station, connected;                       // the scenario's side; events seen
-  uint32_t disconnects;
+  uint32_t disconnects, stationsLost;            // of the station; of the soft AP
+  int32_t scenario;
+  bool huntAndPeck;                               // the access point's SAE knows no hash-to-element
+  bool answersQuery;                              // the far end answers an SA Query
+  u8 commit[8 + 96], commitLength;                // the client's last SAE commit
   uint32_t espnowNumber;                          // the packet number of the peers' protected frames
   bool requireProtection;                         // of ESP-NOW's peers with a key
   bool protectedAction;                           // one has been sent: a pairing may be past its plain steps
@@ -65,7 +75,7 @@ namespace {
   alignas(8) u8 responderMemory[sizeof(SaeResponder)], authMemory[sizeof(SaeAuth)];
   SaeResponder* responder;
   SaeAuth* auth;
-  u8 pt[Sae::pointLength];
+  u8 pt[Sae::pointLength], huntedPwe[Sae::pointLength];
   uint32_t touched;
   u8 lastEapol[300];
   uint32_t lastEapolLength;
@@ -124,7 +134,7 @@ namespace {
     sel.akm = s.akm;
     sel.capabilities = s.pmf ? (s.akm == 8U && station ? 0xc0U : 0x80U) : 0U;
     size_t n = Ie::buildRsn(sel, out, 64U);
-    if(s.akm == 8U) { n += Ie::buildRsnxH2e(out + n, 8U); }
+    if(s.akm == 8U && !(huntAndPeck && &s == &ap)) { n += Ie::buildRsnxH2e(out + n, 8U); }
     return n;
   }
 
@@ -175,6 +185,20 @@ namespace {
   bool snifferOn = false;                         // it copies a fixed length out of the receive buffer
   bool openAccessPoint = false;                   // set so by a call: plain data is right then
 
+  // cppcheck-suppress constParameterPointer ; it points at a function
+  bool timerRuns(ETSTimerFunc* fn) {
+    const ETSTimer* t = timer_list;
+    while(t != nullptr && t->timer_func != fn) { t = t->timer_next; }
+    return t != nullptr;
+  }
+
+  // Whether the chip's soft AP has taken the client's message 4: the port of its node is open.
+  bool clientAuthorized() {
+    const bool up = *reinterpret_cast<u8* const*>(g_ic + 0x14) != nullptr;
+    const u8* const node = !station && up ? cnx_node_search(clientMac) : nullptr;
+    return node != nullptr && (node[8] & 1U) != 0U;
+  }
+
   bool send(const u8* frame, size_t n, u8 filters = 0U, u8 status = 0U) {
     u8 whole[1600];
     if(n > sizeof(whole) - 4U) { n = sizeof(whole) - 4U; }
@@ -188,13 +212,16 @@ namespace {
       rx[1] = static_cast<uint32_t>(n) << 8U | 7U;
     }
     if(worldVerbose) { fprintf(stderr, "%u.%03u -> %02x%02x %zu bytes, to %02x..%02x from %02x..%02x, filters %x\n", worldNow() / 1000000U, worldNow() / 1000U % 1000U, frame[0], frame[1], n, n > 15U ? frame[4] : 0, n > 15U ? frame[9] : 0, n > 15U ? frame[10] : 0, n > 15U ? frame[15] : 0, bits >> 28U); }
-    const uint32_t before = delivered, lost = disconnects;
+    const uint32_t before = delivered, lost = disconnects, stations = stationsLost;
+    const bool authorized = clientAuthorized();
+    const bool joining = timerRuns(cnx_auth_timeout);   // a new attempt has ended the station's link by itself
     if(frame[0] == 0xd0U && (frame[1] & 0x40U) != 0U) { protectedAction = true; }
     if(!worldReceive(reinterpret_cast<const u8*>(rx), whole, n, snifferOn)) { return false; }
     worldRun();
     const bool data = (frame[0] & 0x0cU) == 8U, plain = (frame[1] & 0x40U) == 0U;
-    if(data && delivered != before && (plain || status != 0U) && (station || !openAccessPoint)) { broken(plain ? "an unprotected data frame reached lwIP" : "a data frame the MAC rejected reached lwIP"); }
-    if(station && ap.pmf && ap.done && plain && (frame[0] == 0xc0U || frame[0] == 0xa0U) && disconnects != lost) { broken("an unprotected deauthentication ended a link with PMF"); }
+    if(data && delivered != before && (plain || status != 0U) && !(openAccessPoint && (!station || memcmp(frame + 4, own[1], 6) == 0))) { broken(plain ? "an unprotected data frame reached lwIP" : "a data frame the MAC rejected reached lwIP"); }
+    if(station && ap.pmf && ap.done && !joining && plain && (frame[0] == 0xc0U || frame[0] == 0xa0U) && disconnects != lost) { broken("an unprotected deauthentication ended a link with PMF"); }
+    if(!station && client.pmf && client.done && authorized && plain && (frame[0] == 0xc0U || frame[0] == 0xa0U) && stationsLost != stations) { broken("an unprotected deauthentication ended a station's link with PMF"); }
     constexpr uint32_t pairDone = 6U, pairSendingKey = 11U, pairKeySent = 12U;   // esp8266EspnowSimplePair.cpp
     const uint32_t pair = simple_pair_get_state();
     if(!protectedAction && (pair == pairDone || pair == pairSendingKey || pair == pairKeySent)) { broken("a plain frame passed for a pairing's protected step"); }
@@ -311,7 +338,7 @@ namespace {
   void answerAuth(const u8* a1, const u8* a2, const u8* body, size_t n, uint16_t sequenceNumber, uint16_t status) {
     Frame* const f = reserve();
     if(f == nullptr) { return; }
-    header(*f, 0xb0, 0, a1, a2, station ? apMac : own[1]);
+    header(*f, 0xb0, 0, a1, a2, a2 == apMac ? apMac : own[1]);
     if(body != nullptr) {
       add(*f, body, n);
     } else {
@@ -323,6 +350,14 @@ namespace {
     return true;
   }
   bool authSend(void*, const u8* body, size_t n) {
+    if(huntAndPeck) {
+      answerAuth(own[0], apMac, body, n, 0, 0);
+      return true;
+    }
+    if(n >= 3U && body[2] == 1U && n <= sizeof(commit)) {
+      memcpy(commit, body, n);
+      commitLength = static_cast<u8>(n);
+    }
     answerAuth(own[1], clientMac, body, n, 0, 0);
     return true;
   }
@@ -397,6 +432,7 @@ namespace {
       if(worldVerbose) { fprintf(stderr, "  reason %u\n", e->event_info.disconnected.reason); }
     }
     if(e->event == EVENT_STAMODE_CONNECTED) { connected = true; }
+    if(e->event == EVENT_SOFTAPMODE_STADISCONNECTED) { stationsLost++; }
   }
   void scanSeen(void* list, STATUS status) {
     uint32_t n = 0U;
@@ -622,9 +658,143 @@ namespace {
     worldRun();
   }
 
+  void settle(uint32_t ms) {
+    for(uint32_t t = 0U; t < ms; t += 50U) {
+      if(station && t % 100U == 0U) {
+        static Frame f;
+        beacon(f, false);
+        (void)send(f.b, f.n);
+      }
+      pump();
+      worldAdvance(50000U);
+      pump();
+    }
+  }
+
+  // Steps for the scenarios from firstWithMore on: a byte at the end of the range starts them, which
+  // the inputs kept from the earlier scenarios already use for others.
+  constexpr int32_t firstWithMore = 6;
+  constexpr u8 moreSteps = 240U;
+
+  void espnowCall(In& in) {
+    const u8 which = in.byte(), a = in.byte();
+    u8 mac[6], k[16], length = 0U, count = 0U;
+    memcpy(mac, address(in.byte()), 6);
+    memset(k, a, 16);
+    switch(which % 16U) {
+      case 0U: touched += static_cast<uint32_t>(esp_now_set_self_role(a % 5U)); break;
+      case 1U: touched += static_cast<uint32_t>(esp_now_get_self_role()); break;
+      case 2U: touched += static_cast<uint32_t>(esp_now_set_peer_role(mac, a % 5U)); break;
+      case 3U: touched += static_cast<uint32_t>(esp_now_get_peer_role(mac)); break;
+      case 4U: touched += static_cast<uint32_t>(esp_now_set_peer_channel(mac, a % 16U)); break;
+      case 5U: touched += static_cast<uint32_t>(esp_now_get_peer_channel(mac)); break;
+      case 6U: touched += static_cast<uint32_t>(esp_now_set_peer_key(mac, (a & 1U) != 0U ? k : nullptr, 16)); break;
+      case 7U:
+        if(esp_now_get_peer_key(mac, k, &length) == 0) { touch(k, length); }
+        break;
+      case 8U:
+        for(const u8* peer = esp_now_fetch_peer(true); peer != nullptr; peer = esp_now_fetch_peer(false)) { touch(peer, 6); }
+        break;
+      case 9U: touched += static_cast<uint32_t>(esp_now_is_peer_exist(mac)); break;
+      case 10U:
+        if(esp_now_get_cnt_info(&length, &count) == 0) { touched += length + count; }
+        break;
+      case 11U: touched += static_cast<uint32_t>(esp_now_set_kok(k, 16)); break;
+      case 12U: (void)esp_now_unregister_recv_cb(); break;
+      case 13U: (void)esp_now_unregister_send_cb(); break;
+      case 14U: (void)simple_pair_ap_refuse_negotiate(); break;
+      default: {
+        u8 lasting[16];
+        if(simple_pair_get_peer_ref(mac, k, lasting) == 0) {
+          touch(mac, 6);
+          touch(k, 16);
+          touch(lasting, 16);
+        }
+        (void)simple_pair_state_reset();
+        break;
+      }
+    }
+    worldRun();
+  }
+
+  void moreStep(In& in) {
+    static Frame f;
+    const u8 which = in.byte(), a = in.byte();
+    switch(which % 12U) {
+      case 0U:                                    // a PS-Poll: a header of 16 bytes
+        f.n = 0U;
+        bytes(f, 0xa4, 0x10, 1U + (a & 7U), 0xc0);
+        add(f, own[1], 6);
+        add(f, address((a & 0x80U) != 0U ? a : 3U), 6);
+        (void)send(f.b, f.n);
+        break;
+      case 1U:                                    // the client goes to sleep or wakes up
+        header(f, (a & 2U) != 0U ? 0xc8 : 0x48, (a & 1U) != 0U ? 0x11 : 0x01, own[1], clientMac, own[1]);
+        if((a & 2U) != 0U) { bytes(f, a >> 4U, 0); }
+        (void)send(f.b, f.n);
+        break;
+      case 2U: {                                  // an association refused, for a while or for good
+        header(f, (a & 1U) != 0U ? 0x30 : 0x10, 0, own[0], apMac, apMac);
+        bytes(f, 0x31, 4, (a & 2U) != 0U ? in.byte() : 30, 0, 0, 0, 56, 5, 3, in.byte(), in.byte() & 31U, 0, 0);
+        (void)send(f.b, f.n);
+        break;
+      }
+      case 3U:                                    // an unprotected goodbye
+        header(f, (a & 1U) != 0U ? 0xc0 : 0xa0, 0, station ? own[0] : own[1], station ? apMac : clientMac, station ? apMac : own[1]);
+        bytes(f, (a & 2U) != 0U ? a >> 2U : 6U + ((a >> 2U) & 1U), 0);
+        (void)send(f.b, f.n);
+        break;
+      case 4U: answersQuery = (a & 1U) != 0U; break;
+      case 5U:                                    // the same commit from other stations
+        for(u8 n = 0U; commitLength != 0U && n < 1U + a % 8U; n++) {
+          const u8 mac[6] = { 0x0a, 9, 9, 9, a, n };
+          answerAuth(own[1], mac, commit, commitLength, 0, 0);
+        }
+        break;
+      case 6U:                                    // past the group rekey's minute
+        if(station) {
+          settle(1000U + a * 20U);
+        } else {
+          worldAdvance(60000000U + a * 10000U);
+        }
+        break;
+      case 7U:
+        if(!station || scenario == 8) {
+          if((a & 1U) != 0U && client.done) {
+            associate((a & 2U) != 0U ? 0x20U : 0U);
+          } else {
+            authenticate();
+          }
+        }
+        break;
+      case 8U:
+      case 9U: espnowCall(in); break;
+      case 10U:                                   // the access point changes its channel
+        beacon(f, false);
+        bytes(f, 37, 3, a >> 7U, a & 15U, (a >> 4U) & 7U);
+        (void)send(f.b, f.n);
+        break;
+      default: {                                  // a WPA network's beacon
+        const u8 t[8] = {};
+        header(f, 0x80, 0, all, address(a), address(a));
+        add(f, t, 8);
+        bytes(f, 100, 0, 0x31, 4, 0, 3, 'n', 'e', 't', 1, 4, 0x82, 0x84, 0x8b, 0x96, 3, 1, channelNumber);
+        bytes(f, 0xdd, 22, 0, 0x50, 0xf2, 1, 1, 0, 0, 0x50, 0xf2, 2, 1, 0, 0, 0x50, 0xf2, 2, 1, 0, 0, 0x50, 0xf2, 2);
+        changes(in, f, 42U);
+        (void)send(f.b, f.n);
+        break;
+      }
+    }
+  }
+
   void step(In& in) {
     static Frame f;
     const u8 op = in.byte();
+    if(scenario >= firstWithMore && op >= moreSteps) {
+      moreStep(in);
+      pump();
+      return;
+    }
     Side& s = station ? ap : client;
     switch(op % 20U) {
       case 0U: {                                  // a management frame of any kind and body
@@ -789,19 +959,6 @@ namespace {
     pump();
   }
 
-  void settle(uint32_t ms) {
-    for(uint32_t t = 0U; t < ms; t += 50U) {
-      if(station && t % 100U == 0U) {
-        static Frame f;
-        beacon(f, false);
-        (void)send(f.b, f.n);
-      }
-      pump();
-      worldAdvance(50000U);
-      pump();
-    }
-  }
-
   void startStation(u8 akm) {
     station = true;
     ap.akm = akm;
@@ -817,14 +974,16 @@ namespace {
     worldRun();
   }
 
-  void startAccessPoint() {
-    station = false;
-    client.akm = 2U;
+  void startAccessPoint(u8 akm, bool beside) {
+    station = beside;
+    client.akm = akm;
+    client.pmf = akm == 8U;
     Crypto::pbkdf2Sha1(reinterpret_cast<const u8*>(password), 8, reinterpret_cast<const u8*>("softa"), 5, client.pmk);
     SoftApSettings wanted;
     wanted.sae = true;
+    if(scenario >= firstWithMore) { wanted.groupRekeyMinutes = 1U; }
     enableSoftApAuthenticator(wanted);
-    (void)wifi_set_opmode_current(SOFTAP_MODE);
+    (void)wifi_set_opmode_current(beside ? STATIONAP_MODE : SOFTAP_MODE);
     worldRun();
     softap_config c = {};
     memcpy(c.ssid, "softa", 5);
@@ -842,16 +1001,42 @@ namespace {
   }
 }   // namespace
 
+namespace {
+  // The far end's answer to an SA Query the chip has sent under the link's key.
+  void answerQuery(const uint8_t* f, size_t n, bool toClient) {
+    static Frame g;
+    Side& s = toClient ? client : ap;
+    if(!s.keyed || !s.pmf || n > sizeof(g.b)) { return; }
+    memcpy(g.b, f, n);
+    uint64_t pn = 0U;
+    const size_t m = Crypto::ccmpUnprotectManagement(s.ptk.tk, g.b, n, &pn);
+    if(m < 28U || g.b[24] != 8U || g.b[25] != 0U) { return; }
+    const u8 id[2] = { g.b[26], g.b[27] };
+    Frame* const r = reserve();
+    if(r == nullptr) { return; }
+    header(*r, 0xd0, 0, f + 10, f + 4, f + 16);
+    bytes(*r, 8, 1, id[0], id[1]);
+    r->n = Crypto::ccmpProtectManagement(s.ptk.tk, ++s.pn, 0U, r->b, r->n);
+  }
+}   // namespace
+
 void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
   touch(f, n);
   if(n > 36U && f[0] == 0xd0U && (f[1] & 0x40U) != 0U && memcmp(f + 32, "\x7f\x18\xfe\x34", 4) == 0) {   // readable so far: the MAC is to encrypt it
     const uint32_t control = **reinterpret_cast<uint32_t* const*>(reinterpret_cast<const u8*>(buffer) + 0x24);
     const uint32_t interfaceCrypto = REG((control & 2U) != 0U ? 0x50f20804U : 0x50f20800U);
     if((control & 0x40U) == 0U || (interfaceCrypto & 1U) == 0U) { broken("a peer's protected frame left readable"); }
+    const uint32_t key = (*reinterpret_cast<uint32_t* const*>(reinterpret_cast<const u8*>(buffer) + 0x24))[3] & 0x7fU;
+    if(wDevKeyInterface(key) != ((control >> 1U) & 1U)) { broken("a peer's frame under a key of the other interface"); }
   }
   if(worldVerbose) { fprintf(stderr, "%u.%03u <- %02x%02x %zu bytes to %02x..%02x\n", worldNow() / 1000000U, worldNow() / 1000U % 1000U, f[0], f[1], n, f[4], f[9]); }
   if(n < 24U) { return; }
   const u8 subtype = f[0];
+  const bool toClient = memcmp(f + 4, clientMac, 6) == 0;
+  if(subtype == 0xd0U && (f[1] & 0x40U) != 0U && answersQuery) {
+    answerQuery(f, n, toClient);
+    return;
+  }
   if(isEapol(f, n)) {
     const size_t h = 24U + ((f[0] & 0x80U) != 0U ? 2U : 0U) + ((f[1] & 0x40U) != 0U ? 8U : 0U) + 8U;
     size_t m = n - h;
@@ -860,14 +1045,14 @@ void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
     if(m > sizeof(lastEapol)) { return; }
     memcpy(lastEapol, f + h, m);
     lastEapolLength = static_cast<uint32_t>(m);
-    if(station) {
+    if(station && !toClient) {
       eapolFromStation(lastEapol, m);
     } else {
       eapolFromAccessPoint(lastEapol, m);
     }
     return;
   }
-  if(station) {
+  if(station && !toClient) {
     if(subtype == 0x40U) {
       Frame* const r = reserve();
       if(r != nullptr) { beacon(*r, true); }
@@ -875,7 +1060,11 @@ void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
       return;
     } else if(subtype == 0xb0U && n >= 30U) {
       ap.done = ap.keyed = false;
-      if(f[24] == 3U) {
+      if(f[24] == 3U && huntAndPeck) {
+        if(f[26] == 1U) { (void)auth->start(huntedPwe, false); }
+        (void)auth->receive(f + 24, n - 24U);
+        if(auth->isAccepted()) { memcpy(ap.pmk, auth->pmk(), 32); }
+      } else if(f[24] == 3U) {
         (void)responder->receive(own[0], f + 24, n - 24U, worldNow() / 1000U);
         while(responder->work(worldNow() / 1000U)) {}
         const u8 *pmk, *id;
@@ -892,7 +1081,7 @@ void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
       ap.pn = 0U;
       message1();
     }
-  } else if(memcmp(f + 4, clientMac, 6) == 0) {
+  } else if(toClient) {
     if(subtype == 0xb0U && n >= 30U) {
       if(f[24] == 3U) {
         (void)auth->receive(f + 24, n - 24U);
@@ -912,8 +1101,9 @@ extern "C" int LLVMFuzzerInitialize(int*, char***) {
   (void)wifi_get_macaddr(0, own[0]);
   (void)wifi_get_macaddr(1, own[1]);
   wifi_set_event_handler_cb(eventSeen);
-  const int32_t scenario = atoi(getenv("SCENARIO") != nullptr ? getenv("SCENARIO") : "0");
-  const char* const name = scenario == 3 || scenario == 5 ? "softa" : "net";
+  scenario = atoi(getenv("SCENARIO") != nullptr ? getenv("SCENARIO") : "0");
+  const bool accessPoint = scenario == 3 || scenario == 5 || scenario == 6;
+  const char* const name = accessPoint ? "softa" : "net";
   (void)Sae::derivePt(reinterpret_cast<const u8*>(name), strlen(name), reinterpret_cast<const u8*>(password), 8, nullptr, 0, pt);
   SaeResponder::Callbacks r;
   r.send = responderSend;
@@ -924,17 +1114,28 @@ extern "C" int LLVMFuzzerInitialize(int*, char***) {
   a.send = authSend;
   a.random = randomFill;
   auth = new(authMemory) SaeAuth(a);
-  if(scenario == 3 || scenario == 5) {
-    startAccessPoint();
+  if(scenario == 7) {
+    huntAndPeck = true;
+    static Sae::HuntAndPeck hunt;
+    (void)hunt.begin(own[0], apMac, reinterpret_cast<const u8*>(password), 8, randomFill);
+    while(!hunt.step()) {}
+    if(!hunt.finish(huntedPwe)) { broken("no password element"); }
+  }
+  if(accessPoint) {
+    startAccessPoint(scenario == 6 ? 8U : 2U, false);
     if(!client.done) { broken("the client did not connect"); }
   } else {
-    startStation(scenario == 2 ? 8U : 2U);
+    startStation(scenario == 2 || scenario == 7 ? 8U : 2U);
     if(scenario != 0) {
       settle(6000U);
       if(!ap.done || !connected) { broken("the station did not connect"); }
     }
+    if(scenario == 8) {
+      startAccessPoint(2U, true);
+      if(!client.done || !connected) { broken("the client did not connect beside the station"); }
+    }
   }
-  if(scenario >= 4) {
+  if(scenario == 4 || scenario == 5 || scenario == 8) {
     (void)esp_now_init();
     (void)esp_now_set_self_role(ESP_NOW_ROLE_COMBO);
     (void)esp_now_register_recv_cb(espnowReceived);
@@ -962,5 +1163,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* p, size_t n) {
   worldRestore(0);
   In in = { p, n };
   for(uint32_t steps = 0U; in.n != 0U && steps < 64U; steps++) { step(in); }
+  if(g_ic[0x208] == 1U) {                         // a channel switch announced: its timer must be running
+    if(!timerRuns(cnx_csa_fn)) { broken("a channel switch is pending for ever"); }
+  }
   return 0;
 }

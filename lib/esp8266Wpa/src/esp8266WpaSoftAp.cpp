@@ -244,6 +244,8 @@ namespace {
   }
 
   bool installGroup(void* /*context*/, uint8_t keyId, const uint8_t gtk[Authenticator::gtkLength]) {
+    // The rekey's timer runs on while the operating mode has no soft access point, and no node.
+    if(*reinterpret_cast<uint8_t**>(g_ic + 0x14) == nullptr) { return false; }
     uint8_t* const node = static_cast<uint8_t*>(cnx_node_search(broadcast));
     if(node == nullptr) { return false; }
     const size_t entry = static_cast<size_t>(keyId) + 2U;

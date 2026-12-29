@@ -279,9 +279,11 @@ namespace {
   const uint8_t tkKey[16] = { 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f };
 
   std::vector<Bytes> actions;
+  bool onChannel = true;
   int32_t disconnects = 0;
   uint16_t disconnectReason = 0U;
   bool onAction(void*, const uint8_t* body, size_t length) {
+    if(!onChannel) { return false; }
     actions.emplace_back(body, body + length);
     return true;
   }
@@ -320,6 +322,7 @@ namespace {
 
   void freshPmf() {
     actions.clear();
+    onChannel = true;
     disconnects = 0;
     disconnectReason = 0U;
   }
@@ -381,6 +384,29 @@ bool test_pmf_sa_query_timeout_disconnects() {
   pmf.poll(1000U);
   IS_EQUAL(disconnects, 1);
   IS_EQUAL(disconnectReason, 2U);
+  END_IT
+}
+
+bool test_pmf_sa_query_waits_for_the_channel() {
+  IT("gives the AP its full second to answer once the radio is back on its channel");
+  freshPmf();
+  Pmf pmf(pmfCallbacks());
+  pmf.begin(staMac, apMac, tkKey);
+  Bytes deauth = header(0xa0U, staMac);
+  deauth.insert(deauth.end(), { 7U, 0U });
+  size_t length = deauth.size();
+  onChannel = false;
+  (void)pmf.receive(deauth.data(), length, 0U);
+  for(uint32_t t = 0U; t < 3000U; t += 100U) { pmf.poll(t); }
+  IS_EQUAL(actions.size(), 0U);
+  IS_EQUAL(disconnects, 0);
+  IS_TRUE(pmf.saQueryRunning());
+  onChannel = true;
+  for(uint32_t t = 3000U; t < 3700U; t += 100U) { pmf.poll(t); }
+  IS_TRUE(actions.size() >= 3U);
+  IS_EQUAL(disconnects, 0);
+  for(uint32_t t = 3700U; t < 4300U; t += 100U) { pmf.poll(t); }
+  IS_EQUAL(disconnects, 1);
   END_IT
 }
 
@@ -999,6 +1025,7 @@ int main() {
   test_pmf_drops_unprotected_deauth_and_queries();
   test_pmf_sa_query_answered_keeps_association();
   test_pmf_sa_query_timeout_disconnects();
+  test_pmf_sa_query_waits_for_the_channel();
   test_pmf_sa_query_rate_limited();
   test_pmf_answers_sa_query_request();
   test_pmf_decrypts_protected_deauth_and_checks_replay();

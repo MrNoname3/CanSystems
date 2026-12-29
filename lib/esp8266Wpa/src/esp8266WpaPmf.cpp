@@ -209,7 +209,11 @@ namespace Esp8266Wpa {
     saQueryCount++;
     saQueryNext = nowMs + saQueryRetryMs;
     const uint8_t request[4] = { categorySaQuery, saQueryRequest, id[0], id[1] };
-    if(callbacks.sendAction != nullptr) { (void)callbacks.sendAction(callbacks.context, request, sizeof(request)); }
+    if((callbacks.sendAction != nullptr) && !callbacks.sendAction(callbacks.context, request, sizeof(request))) {
+      // The radio is on another channel, where no answer arrives either: the query starts over.
+      saQueryCount = 1U;
+      saQueryStart = nowMs;
+    }
   }
 
   void Pmf::poll(uint32_t nowMs) {

@@ -22,8 +22,10 @@ namespace {
   std::vector<Sent> sent;
   std::vector<Bytes> expired;
   uint8_t nextRandom = 0x10U;
+  bool onChannel = true;
 
   bool record(void* /*context*/, const uint8_t peer[6], const uint8_t* body, size_t length) {
+    if(!onChannel) { return false; }
     sent.push_back({ Bytes(peer, peer + 6), Bytes(body, body + length) });
     return true;
   }
@@ -37,6 +39,7 @@ namespace {
   ApSaQuery::Callbacks callbacks() {
     sent.clear();
     expired.clear();
+    onChannel = true;
     nextRandom = 0x10U;
     ApSaQuery::Callbacks c;
     c.send = record;
@@ -118,6 +121,22 @@ bool test_comeback_expires() {
   IS_EQUAL(expired.size(), 1U);
   IS_TRUE(expired[0] == station);
   IS_FALSE(q.running(station.data()));
+  END_IT
+}
+
+bool test_query_waits_for_the_channel() {
+  IT("gives a station its full time to answer once the radio is back on its channel");
+  ApSaQuery q(callbacks());
+  onChannel = false;
+  IS_TRUE(receive(q, frame(0x00U, station, assocBody), true, 0U) == ApSaQuery::Verdict::Comeback);
+  for(uint32_t t = 0U; t < 3000U; t += 100U) { IS_TRUE(q.tick(t)); }
+  IS_EQUAL(sent.size(), 0U);
+  onChannel = true;
+  for(uint32_t t = 3000U; t < 3700U; t += 100U) { IS_TRUE(q.tick(t)); }
+  IS_TRUE(sent.size() >= 2U);
+  IS_EQUAL(expired.size(), 0U);
+  IS_FALSE(q.tick(5000U));
+  IS_EQUAL(expired.size(), 1U);
   END_IT
 }
 
@@ -243,6 +262,7 @@ int main() {
   test_answers_request();
   test_comeback_kept();
   test_comeback_expires();
+  test_query_waits_for_the_channel();
   test_forget_and_limit();
   test_comeback_body();
   test_comeback_read();

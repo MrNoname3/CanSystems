@@ -12,6 +12,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <algorithm>
+
 #include "esp8266MainSdk.hpp"
 #include "esp8266Net80211Vif.hpp"
 #include "esp8266Net80211Api.hpp"
@@ -203,6 +205,13 @@ namespace {
   volatile uint32_t& scanRegister() { return *reinterpret_cast<volatile uint32_t*>(0x3ff1fe00U + 0x26cU); }
   constexpr uint32_t scanRegisterBit = 0x10U;
   volatile uint32_t& macClock() { return *reinterpret_cast<volatile uint32_t*>(0x60000600U + 0x24U); }
+
+  bool stationStarted() { return stationVif() != nullptr && (field<uint32_t>(stationVif(), 0xd0) & 0x2000000U) != 0U; }
+
+  bool isListed(const uint8_t* candidate) {
+    const uint8_t* const* const end = state.list + std::min<size_t>(state.count, Cnx::candidateSlots);
+    return std::find(static_cast<const uint8_t* const*>(state.list), end, candidate) != end;
+  }
 
   bool isZeroAddress(const uint8_t* address) {
     for(size_t i = 0U; i < 6U; i++) {
@@ -529,13 +538,14 @@ int32_t cnx_do_handoff() {
 void cnx_csa_fn(void* candidate) {
   sdkPrintf(switchText, g_ic[0x20a]);
   if(candidate != nullptr) {
-    (void)cnx_connect_to_bss(static_cast<uint8_t*>(candidate));
-  } else {
-    if(chm_acquire_lock(requesterChannel, nullptr, nullptr) != 0) { return; }
+    // The station can have been stopped, and the list emptied, since the timer was armed.
+    if(stationStarted() && isListed(static_cast<const uint8_t*>(candidate))) { (void)cnx_connect_to_bss(static_cast<uint8_t*>(candidate)); }
+  } else if(chm_acquire_lock(requesterChannel, nullptr, nullptr) == 0) {
     // receiveChannelSwitch() takes only a channel of the table, 1 to 14.
     const uint8_t* const channel = g_ic + 0x78 + 12U * g_ic[0x20a];
     if(chm_start_op(channel, 0U, 0U, nullptr, nullptr, nullptr) == 0) { setCurrentChannel(channel); }
   }
+  // Also when a connection attempt holds the radio: with it set, no later switch is taken.
   g_ic[0x208] = 0U;
 }
 
@@ -884,6 +894,9 @@ void cnx_node_remove(uint8_t* node) {
     vPortFree(keyBuffer(node[0xe8]), sourceFile, __LINE__);
     keyBuffer(node[0xe8]) = nullptr;
     pwrsave_flushq(node, 1);
+    // A frame of no station in particular, ESP-NOW's for one, counts its sequence number in the
+    // interface's current node.
+    if(vifNode(softApVif()) == node) { vifNode(softApVif()) = softApStation(0U); }
     vPortFree(node, sourceFile, __LINE__);
     slot = nullptr;
     return;

@@ -28,6 +28,7 @@ namespace Esp8266Wpa {
     struct Callbacks {
       void* context = nullptr;
       /// Sends a protected action frame with this body to the station.
+      /// @return False when it cannot go out now, as away from the soft AP's channel.
       bool (*send)(void* context, const uint8_t peer[addressLength], const uint8_t* body, size_t length) = nullptr;
       void (*random)(uint8_t* out, size_t length) = nullptr;
       /// The station did not answer the access point's query in time.
@@ -74,7 +75,7 @@ namespace Esp8266Wpa {
 
     Query* find(const uint8_t peer[addressLength]);
     void start(const uint8_t peer[addressLength], uint32_t nowMs);
-    void send(const Query& query, uint8_t action, const uint8_t id[2]) const;
+    [[nodiscard]] bool send(const Query& query, uint8_t action, const uint8_t id[2]) const;
     void answer(const uint8_t* frame, size_t length, bool managementProtected);
 
     Callbacks callbacks;
