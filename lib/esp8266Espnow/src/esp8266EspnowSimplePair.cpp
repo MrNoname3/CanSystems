@@ -282,7 +282,7 @@ namespace {
     const bool flag = element[8] != 0U;
     if(frame == frameRequest) {
       if(!flag) { return; }
-      ets_timer_disarm(&pairing->timeout);
+      if(pairing->state == announce) { ets_timer_disarm(&pairing->timeout); }   // later on it is the chosen peer's, and anybody can ask
       report(requestReceived, address);
       return;
     }

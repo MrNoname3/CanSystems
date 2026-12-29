@@ -1,5 +1,6 @@
 // The SDK's libespnow espnow.o, in source: the API of the SDK's espnow.h.
 
+#include "esp8266Espnow.hpp"
 #include "esp8266EspnowPeers.hpp"
 #include "esp8266EspnowSdk.hpp"
 
@@ -17,10 +18,13 @@ namespace {
   constexpr int32_t errorNotRunning = -1;
   constexpr int32_t errorRunning = -4;
   constexpr int32_t version = 0x103;
+  constexpr uint32_t vendorSlot = 0U;             // ESP-NOW's, of the vendor action frames
 
   uint8_t& running() { return g_ic[0x1f8]; }
 
 }  // namespace
+
+void Espnow::requireProtection(bool required) { ieee80211_action_vendor_require_protection(vendorSlot, required); }
 
 extern "C" {
 
