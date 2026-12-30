@@ -1004,6 +1004,7 @@ bool wifi_softap_start(int32_t light) {
 
 bool wifi_softap_stop(int32_t light) {
   uint8_t* const vif = softApVif();
+  beacon.flags &= static_cast<uint8_t>(~startDeferred);   // a start that waits for the last beacon is called off
   if(vif == nullptr) { return false; }
   if((field<uint32_t>(vif, 0xd0) & started) == 0U) { return true; }
   uint8_t closed = 1U;
