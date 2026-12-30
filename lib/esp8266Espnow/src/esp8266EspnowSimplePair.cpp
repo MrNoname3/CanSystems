@@ -270,6 +270,19 @@ namespace {
     (void)simple_pair_enter_state(pairing->state + 1U);
   }
 
+  // Whether the peer's frame is the one the current state waits for, its answer to a frame that has
+  // not been reported yet included.
+  bool isTurnOf(uint8_t frame) {
+    switch(frame) {
+      case frameAnswer: return pairing->state == requesting || pairing->state == requested;
+      case frameConfirm: return pairing->state == accepted;
+      case frameKey: return pairing->state == confirming || pairing->state == confirmed;
+      default: return false;
+    }
+  }
+
+  // A frame out of turn changes nothing: outside the key exchange there is no temporary key, and
+  // anybody can send one in the peer's name.
   void receive(const uint8_t* address, const uint8_t* element, uint8_t /*length*/) {
     if(pairing == nullptr || element[1] < minElement) { return; }
     const uint8_t frame = element[7];
@@ -286,7 +299,7 @@ namespace {
       report(requestReceived, address);
       return;
     }
-    if(memcmp(pairing->mac, address, sizeof(pairing->mac)) != 0) { return; }
+    if(memcmp(pairing->mac, address, sizeof(pairing->mac)) != 0 || !isTurnOf(frame)) { return; }
     if(frame == frameKey && (flag || element[10] == 0U || element[1] < minKeyElement)) { return; }
     answered(frame);
     ets_timer_disarm(&pairing->timeout);

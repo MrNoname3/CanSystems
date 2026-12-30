@@ -704,7 +704,8 @@ bool test_pairing_errors() {
   fireTimer();
   IS_EQUAL(events.back().value, 3);
   (void)simple_pair_sta_enter_scan_mode();
-  deliver(1U, peerA, { 3U, 0U, 0U, 0U });                   // an answer nobody asked for
+  (void)simple_pair_sta_start_negotiate();
+  IS_EQUAL(simple_pair_sta_start_negotiate(), -1);
   fireTimer();
   IS_EQUAL(events.back().value, 7);
   deliver(1U, peerB, { 2U, 1U, 0U, 0U });                   // a request to a station
@@ -747,6 +748,68 @@ bool test_pairing_stranger() {
   IS_EQUAL(simple_pair_get_state(), 0U);
   IS_EQUAL(usedEntries(), 0U);
   simple_pair_deinit();
+  END_IT
+}
+
+bool test_pairing_out_of_turn_station() {
+  IT("as a station takes no frame out of turn: the lasting key stays, and so does the pairing");
+  Bytes forged = { 5U, 0U, 0U, 1U };
+  forged.insert(forged.end(), 16U, 0x66U);
+  startPairing(0U);
+  Key key = {};
+  (void)simple_pair_sta_enter_scan_mode();
+  deliver(1U, peerA, { 3U, 0U, 0U, 0U });                   // an answer nobody asked for
+  deliver(1U, peerA, forged);
+  IS_EQUAL(simple_pair_get_state(), 1U);
+  (void)simple_pair_sta_start_negotiate();
+  deliver(1U, peerA, forged);
+  IS_EQUAL(simple_pair_get_state(), 2U);
+  acknowledge(9, peerA, true);
+  deliver(1U, peerA, forged);
+  IS_EQUAL(simple_pair_get_state(), 3U);
+  IS_EQUAL(armed.size(), 1U);
+  IS_EQUAL(armed.back()->timer_period, 120000U);
+  deliver(1U, peerA, { 3U, 0U, 0U, 0U });
+  acknowledge(9, peerA, true);
+  deliver(1U, peerA, { 3U, 1U, 0U, 0U });                   // refused after all
+  IS_EQUAL(simple_pair_get_state(), 5U);
+  Bytes keyFrame = { 5U, 0U, 0U, 1U };
+  const Bytes lasting = bytes(fipsCipher);
+  keyFrame.insert(keyFrame.end(), lasting.begin(), lasting.end());
+  deliver(1U, peerA, keyFrame);
+  deliver(1U, peerA, forged);                               // the temporary key is gone: anybody can send it
+  fireTimer();
+  IS_EQUAL(events.size(), 1U);
+  IS_EQUAL(events[0].value, 0);
+  deliver(1U, peerA, forged);
+  IS_EQUAL(armed.size(), 0U);
+  IS_EQUAL(simple_pair_get_peer_ref(nullptr, nullptr, key.data()), 0);
+  IS_TRUE(key == fipsCipher);
+  simple_pair_deinit();
+  END_IT
+}
+
+bool test_pairing_out_of_turn_access_point() {
+  IT("as an access point takes no confirmation out of turn, of either kind");
+  for(uint8_t flag = 0U; flag <= 1U; flag++) {
+    const Bytes confirmation = { 4U, flag, 0U, 1U };
+    startPairing(1U);
+    (void)simple_pair_ap_enter_announce_mode();
+    deliver(1U, peerA, confirmation);
+    IS_EQUAL(simple_pair_get_state(), 7U);
+    (void)simple_pair_ap_start_negotiate();
+    deliver(1U, peerA, confirmation);
+    IS_EQUAL(simple_pair_get_state(), 9U);
+    acknowledge(9, peerA, true);
+    deliver(1U, peerA, { 4U, 1U, 0U, 1U });
+    acknowledge(9, peerA, true);
+    IS_EQUAL(simple_pair_get_state(), 12U);
+    deliver(1U, peerA, confirmation);
+    fireTimer();
+    IS_EQUAL(events.size(), 1U);
+    IS_EQUAL(events[0].value, 0);
+    simple_pair_deinit();
+  }
   END_IT
 }
 
@@ -810,6 +873,8 @@ int main() {
   test_pairing_early_answers();
   test_pairing_errors();
   test_pairing_stranger();
+  test_pairing_out_of_turn_station();
+  test_pairing_out_of_turn_access_point();
   test_pairing_start_and_stop();
   FINISH
 }
