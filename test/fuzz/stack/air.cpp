@@ -459,7 +459,6 @@ namespace {
   void changeMode() {
     if(modeInHandler == 0U) { return; }
     const u8 mode = modeInHandler & 3U, before = wifi_get_opmode();
-    memset(welcomed, 0, 6);                         // who it was takes the place along
     modeInHandler = 0U;
     (void)wifi_set_opmode_current(mode);
     (void)wifi_set_opmode_current(before);
@@ -1105,6 +1104,7 @@ void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
   if(!sentFreely && memcmp(f + 10, own[0], 6) != 0 && memcmp(f + 10, own[1], 6) != 0) { broken("a frame sent under another's address"); }
   const u8 subtype = f[0];
   if(subtype == 0xb0U && n >= 30U && memcmp(f + 24, "\0\0\2\0\0\0", 6) == 0) { memcpy(welcomed, f + 4, 6); }
+  if((subtype == 0xc0U || subtype == 0xa0U) && memcmp(welcomed, f + 4, 6) == 0) { memset(welcomed, 0, 6); }   // and told otherwise
   const bool toClient = memcmp(f + 4, clientMac, 6) == 0;
   if(subtype == 0xd0U && (f[1] & 0x40U) != 0U && answersQuery) {
     answerQuery(f, n, toClient);
