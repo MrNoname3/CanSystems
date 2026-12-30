@@ -78,16 +78,21 @@ void PumpControl::handleIdle(uint32_t actualTime) {
       pumpControlErrState.setError(PumpControlError::CH_SELECT);
       irrigationState = IrrigationState::ERROR;
     }
-  } else {
+  } else if(Time::hasElapsed(actualTime, errorCheckTimer, errorCheckTime)) {
+    // Once per interval: each finding is a CAN frame, and one per pass would fill the bus.
+    errorCheckTimer = actualTime;
     checkSafetyIrrigations();
     if(readFlowCounter() > 0U) {
+      clearFlowCounter();                     // Reported once; only new pulses are a new finding.
       pumpControlErrState.setError(PumpControlError::FLOW_OVERRUN);
-      irrigationState = IrrigationState::ERROR;
+      stopPump();
     }
     if(getPositiveCurrent() > maxAllowedStandbyCurrent) {
       pumpControlErrState.setError(PumpControlError::PUMP_OVERRUN);
-      irrigationState = IrrigationState::ERROR;
+      stopPump();
     }
+  } else {
+    // Nothing is queued, and the next look at the idle pump is not due yet.
   }
   if((pumpControlErrState.getRawErrorState() > 0U) && (reportError != nullptr)) {
     reportError(pumpControlErrState.getRawErrorState());
@@ -107,7 +112,7 @@ void PumpControl::handleRun(uint32_t actualTime) {
       errorCheckTimer = actualTime;
       if(static_cast<bool>(irrigationQueue.peek().checkFlow)) {
         const uint16_t actualFlowCounter = readFlowCounter();
-        const bool flowCheckSuccess = actualFlowCounter > prevFlowCounter;
+        const bool flowCheckSuccess = actualFlowCounter != prevFlowCounter;   // Not '>': the counter wraps.
         if(flowCheckSuccess) {
           prevFlowCounter = actualFlowCounter;
         } else {
@@ -140,21 +145,17 @@ void PumpControl::handleStop() {
     createIrrigation(actualElement);
     checkSafetyIrrigations();
   }
-  if(irrigationQueue.isEmpty()) {
-    digitalWrite(pwmPin, LOW);
-    rgbLed.clear();
-  } else {
-    if(actualElement.channel != irrigationQueue.peek().channel) {
-      digitalWrite(pwmPin, LOW);
-      rgbLed.clear();
-    }
-  }
+  if(irrigationQueue.isEmpty() || (actualElement.channel != irrigationQueue.peek().channel)) { stopPump(); }
   irrigationState = IrrigationState::IDLE;
 }
 
-void PumpControl::handleError() {
+void PumpControl::stopPump() {
   digitalWrite(pwmPin, LOW);
   rgbLed.clear();
+}
+
+void PumpControl::handleError() {
+  stopPump();
   if(!irrigationQueue.isEmpty()) {
     (void)irrigationQueue.pop();
   }
@@ -248,9 +249,18 @@ void PumpControl::skipAllIrrigations() {
   irrigationState = IrrigationState::ERROR;
 }
 
+bool PumpControl::isChannelQueued(uint8_t channel) const {
+  for(uint16_t i = 0U; i < irrigationQueue.getSize(); i++) {
+    if(irrigationQueue.peek(i).channel == channel) { return true; }
+  }
+  return false;
+}
+
 void PumpControl::checkSafetyIrrigations() {
   for(const SafetyIrrigationElement& element : safetyIrrigation) {
-    if((element.time > 0U) && (millis() - element.timer > Time::minToMs(element.time))) {
+    // The clock restarts only when the channel's irrigation starts, so one that waits in the queue
+    // is still overdue here.
+    if((element.time > 0U) && (millis() - element.timer > Time::minToMs(element.time)) && !isChannelQueued(element.irrigation.channel)) {
       createIrrigation(element.irrigation);
     }
   }

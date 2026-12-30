@@ -29,6 +29,12 @@ public:
   /// @note Returns a default-constructed element if the buffer is empty.
   [[nodiscard]] T peek() const;
 
+  /// @brief Retrieves an element by its place in the buffer without removing it.
+  /// @param index Place counted from the oldest element, which is 0.
+  /// @return The element at that place.
+  /// @note Returns a default-constructed element if the buffer holds fewer elements.
+  [[nodiscard]] T peek(uint16_t index) const;
+
   /// @brief Clears the buffer, resetting it to an empty state.
   void clear();
 
@@ -87,6 +93,12 @@ T CircularBuffer<T, buffSize>::peek() const {
   if(isEmpty()) { return T(); }
   // If the buffer is not empty, return the element at the tail index.
   return buffer[tail];
+}
+
+template<class T, uint16_t buffSize>
+T CircularBuffer<T, buffSize>::peek(uint16_t index) const {
+  if(index >= getSize()) { return T(); }
+  return buffer[(static_cast<uint32_t>(tail) + index) % buffSize];
 }
 
 template<class T, uint16_t buffSize>
