@@ -1124,8 +1124,18 @@ namespace {
   }
 }   // namespace
 
+namespace {
+  // Whether the station passes for connected to a network with a password before a handshake.
+  bool linkUpEarly() {
+    const uint8_t* const vif = *reinterpret_cast<uint8_t* const*>(g_ic + 0x10);
+    const uint8_t* const node = vif == nullptr ? nullptr : *reinterpret_cast<uint8_t* const*>(vif + 0x90);
+    return !stationWasOpen && node != nullptr && (*reinterpret_cast<const uint32_t*>(node + 8) & 1U) != 0U && !Esp8266Wpa::status().completed;
+  }
+}   // namespace
+
 void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
   touch(f, n);
+  if(linkUpEarly()) { broken("a protected network's link up without a handshake"); }
   if(n > 36U && f[0] == 0xd0U && (f[1] & 0x40U) != 0U && memcmp(f + 32, "\x7f\x18\xfe\x34", 4) == 0) {   // readable so far: the MAC is to encrypt it
     const uint32_t control = **reinterpret_cast<uint32_t* const*>(reinterpret_cast<const u8*>(buffer) + 0x24);
     const uint32_t interfaceCrypto = REG((control & 2U) != 0U ? 0x50f20804U : 0x50f20800U);
@@ -1280,6 +1290,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* p, size_t n) {
     if(pmc[54] != 0U || pmc[55] != 0U || pmc[56] != 0U) { broken("a null frame counted as out when none is"); }
     const uint8_t* const vif = *reinterpret_cast<uint8_t* const*>(g_ic + 0x10);
     if(Esp8266Wpa::status().completed && (vif == nullptr || *reinterpret_cast<uint8_t* const*>(vif + 0x90) == nullptr)) { broken("a link outlives its access point's node"); }
+    if(linkUpEarly()) { broken("a protected network's link up without a handshake"); }
     const uint8_t* const softAp = *reinterpret_cast<uint8_t* const*>(g_ic + 0x14);
     if(softAp != nullptr && (softAp[0xd3] & 1U) != 0U && (wifi_get_opmode() & SOFTAP_MODE) == 0U) { broken("the soft AP runs in a mode without one"); }
     wifi_country_t country = {};
