@@ -809,16 +809,11 @@ namespace {
     return true;
   }
 
-  // Whether a management frame is taken; a protected one is only an authentication frame,
-  // decrypted here.
-  bool acceptManagement(uint8_t* vif, void* m) {
-    const uint8_t* const wh = frameOf(m);
+  // Whether a management frame is taken. Of the protected ones only action frames are: the other
+  // kind a station may send, shared key authentication, the soft AP does not offer.
+  bool acceptManagement(const uint8_t* wh) {
     if((wh[1] & 3U) != 0U || (wh[10] & 1U) != 0U) { return false; }
-    const uint8_t subtype = wh[0] & 0xf0U;
-    if((wh[1] & 0x40U) == 0U || subtype == subtypeAction) { return true; }
-    if(subtype != subtypeAuth || (field<uint32_t>(vif, 0x50) & privacy) == 0U || ieee80211_crypto_decap(vif, m, headerLengthOf(m)) == nullptr) { return false; }
-    frameOf(m)[1] &= 0xbfU;
-    return true;
+    return (wh[1] & 0x40U) == 0U || (wh[0] & 0xf0U) == subtypeAction;
   }
 
   // Frees the place of a station that has not associated, when no place is free: such a station
@@ -922,7 +917,7 @@ uint32_t net80211_hostap_input(uint8_t* vif, void* m, int32_t rssi, int32_t nf) 
   if(!takeSequence(vif, node, wh, length, known)) { return finish(); }
   memcpy(vif + 0x48, wh + 10, 6);
   if(type == typeManagement) {
-    if(acceptManagement(vif, m)) { receiveManagement(vif, m, subtype, rssi); }
+    if(acceptManagement(wh)) { receiveManagement(vif, m, subtype, rssi); }
   } else if(type == typeControl) {
     if(subtype == subtypePsPoll) { receivePsPoll(vif, m); }
   } else if(type == typeData && receiveData(vif, m, node, wh, length)) {
