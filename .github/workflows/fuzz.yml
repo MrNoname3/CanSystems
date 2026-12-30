@@ -1,10 +1,10 @@
 name: Fuzz
 
 # What reads from outside under libFuzzer, apart from the gate: the Wi-Fi libraries' parsers one by one
-# (scripts/fuzz_wifi.py), the whole stack around an imitated chip (scripts/fuzz_stack.py), the TLS
-# client (scripts/fuzz_tls.py) and the application's libraries (scripts/fuzz_app.py). A random search
-# has no fixed answer, so no push waits for it. Each run starts from the corpus the last one saved. A
-# failure's log has the input that caused it, in Base64.
+# (scripts/fuzz_wifi.py), the whole stack around an imitated chip (scripts/fuzz_stack.py), TCP/IP
+# (scripts/fuzz_net.py), the TLS client (scripts/fuzz_tls.py) and the application's libraries
+# (scripts/fuzz_app.py). A random search has no fixed answer, so no push waits for it. Each run starts
+# from the corpus the last one saved. A failure's log has the input that caused it, in Base64.
 
 on:
   schedule:
@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [wifi, stack, tls, app]
+        part: [wifi, stack, net, tls, app]
     runs-on: ubuntu-latest
     timeout-minutes: 45   # five minutes a target, side by side; on the slowest runner the build takes longer
     steps:
@@ -42,7 +42,7 @@ jobs:
           if [ "$(id -u)" != 0 ]; then as_root=(sudo); fi
           "${as_root[@]}" apt-get update -qq
           "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            clang g++-multilib libclang-rt-dev llvm > /dev/null
+            clang g++-multilib libclang-rt-dev llvm patch > /dev/null
 
       - name: Restore the corpus
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
