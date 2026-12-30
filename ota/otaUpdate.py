@@ -1478,11 +1478,12 @@ class _BaseTransfer:
         """Queue incoming MQTT messages for processing in the main loop.
         This avoids race conditions where an ACK arrives before the state
         machine has transitioned to the expected state."""
-        try:
-            self._pending_messages.append(json.loads(msg.payload.decode()))
-        except json.JSONDecodeError as e:
-            logging.error(f"Failed to parse MQTT message: {e}")
+        message = _parse_message(msg.payload)
+        if message is None:
+            logging.error(f"Not a JSON object on {msg.topic}")
             self.state = TransferState.ERROR
+            return
+        self._pending_messages.append(message)
 
     # --- Internal helpers -----------------------------------------------------
 
@@ -1724,19 +1725,13 @@ class OTAUpdater(_BaseTransfer):
 
     def _on_message(self, client: Any, userdata: Any, msg: Any) -> None:
         if msg.topic == self.device_config.availability_topic:
-            try:
-                state = json.loads(msg.payload.decode()).get(_PAYLOAD_KEY_STATE)
-            except json.JSONDecodeError:
-                state = None
+            state = (_parse_message(msg.payload) or {}).get(_PAYLOAD_KEY_STATE)
             self._latest_availability = state
             if state == _STATE_OFFLINE:
                 self._saw_offline_since_start = True
             return
         if msg.topic == self.device_config.info_topic:
-            try:
-                self._latest_info = json.loads(msg.payload.decode())
-            except json.JSONDecodeError:
-                self._latest_info = None
+            self._latest_info = _parse_message(msg.payload)
             self._info_is_fresh = True
             return
         super()._on_message(client, userdata, msg)
@@ -1822,6 +1817,16 @@ class OTAUpdater(_BaseTransfer):
 # ---------------------------------------------------------------------------
 # File transfer (config files, certificates, or any arbitrary file)
 # ---------------------------------------------------------------------------
+
+def _parse_message(payload: bytes) -> Optional[Dict[str, Any]]:
+    """The JSON object a device published, or None for anything else: what arrives on a topic
+    is up to the device, and an exception in paho's callback would end the whole run."""
+    try:
+        parsed: Any = json.loads(payload.decode())
+    except (ValueError, RecursionError):
+        return None
+    return cast(Dict[str, Any], parsed) if isinstance(parsed, dict) else None
+
 
 def _match_can_node_topic(topic: str, gateway_mac: str) -> Optional[tuple[str, str]]:
     """If `topic` is `iot/dtos/<gateway_mac>/<node>/availability` or `.../<node>/info`, returns
@@ -1921,18 +1926,12 @@ class FileTransfer(_BaseTransfer):
                 node, {_FIELD_AVAILABILITY: None, _FIELD_INFO: None,
                       _STATE_INFO_FRESH: False, _STATE_SAW_OFFLINE: False})
             if field == _FIELD_AVAILABILITY:
-                try:
-                    value = json.loads(msg.payload.decode()).get(_PAYLOAD_KEY_STATE)
-                except json.JSONDecodeError:
-                    value = None
+                value = (_parse_message(msg.payload) or {}).get(_PAYLOAD_KEY_STATE)
                 state[_FIELD_AVAILABILITY] = value
                 if value == _STATE_OFFLINE:
                     state[_STATE_SAW_OFFLINE] = True
             else:  # _FIELD_INFO
-                try:
-                    state[_FIELD_INFO] = json.loads(msg.payload.decode())
-                except json.JSONDecodeError:
-                    state[_FIELD_INFO] = None
+                state[_FIELD_INFO] = _parse_message(msg.payload)
                 state[_STATE_INFO_FRESH] = True
             return
         super()._on_message(client, userdata, msg)
@@ -2109,10 +2108,7 @@ class FleetStatus:
             return
         if field not in (_FIELD_AVAILABILITY, _FIELD_INFO):
             return
-        try:
-            payload: Optional[Dict[str, Any]] = json.loads(msg.payload.decode())
-        except json.JSONDecodeError:
-            payload = None
+        payload = _parse_message(msg.payload)
         entry = self.entries.setdefault((mac, node), {_FIELD_AVAILABILITY: None, _FIELD_INFO: None})
         if field == _FIELD_AVAILABILITY:
             entry[_FIELD_AVAILABILITY] = payload.get(_PAYLOAD_KEY_STATE) if payload else None
@@ -2196,7 +2192,7 @@ def format_fleet_status(entries: Dict[tuple[str, Optional[str]], Dict[str, Any]]
             lines.append(label)
             continue
         avail = entry[_FIELD_AVAILABILITY] or "unknown"
-        lines.append(f"{label:{width}s}  {avail:8s} {_format_fleet_build(entry, expected_hash)}")
+        lines.append(f"{label:{width}s}  {avail!s:8s} {_format_fleet_build(entry, expected_hash)}")
     return "\n".join(lines)
 
 
@@ -2423,10 +2419,7 @@ class CanNodePresence:
         match = _match_can_node_topic(msg.topic, self.mac)
         if match is None or match[1] != _FIELD_AVAILABILITY:
             return
-        try:
-            state = json.loads(msg.payload.decode()).get(_PAYLOAD_KEY_STATE)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            state = None
+        state = (_parse_message(msg.payload) or {}).get(_PAYLOAD_KEY_STATE)
         if state == _STATE_ONLINE:
             self.online.add(match[0])
         else:
@@ -2489,10 +2482,7 @@ class SoakWatcher:
                 self.mqtt_client.subscribe(_can_node_topic(self.mac, topic_field))
 
     def _on_message(self, client: Any, userdata: Any, msg: Any) -> None:
-        try:
-            payload: Dict[str, Any] = json.loads(msg.payload.decode())
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            payload = {}
+        payload = _parse_message(msg.payload) or {}
         node_match = _match_can_node_topic(msg.topic, self.mac)
         if node_match is not None:
             subject, topic_field = f"{self.mac}/{node_match[0]}", node_match[1]
