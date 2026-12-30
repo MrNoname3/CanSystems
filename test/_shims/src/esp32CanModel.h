@@ -126,6 +126,9 @@ public:
     registers[regSr] |= srReceiveBuffer;
   }
 
+  /// @brief Rewrites the frame-information byte of the frame at the head of the receive buffer.
+  void setHeadFrameInfo(uint8_t info) { registers[regSff] = info; }
+
   /// @brief Places an extended 29-bit frame in the receive window and raises receive buffer
   /// status, the way the controller does when one arrives.
   /// @note The model holds one frame: the release command clears the status again.

@@ -259,6 +259,76 @@ bool test_an_extended_filter_turns_away_every_other_address() {
   END_IT
 }
 
+bool test_what_no_frame_can_carry_is_refused() {
+  IT("an identifier or a length no frame can carry is refused, and nothing goes out without a packet begun");
+  IS_TRUE(startController(Esp32CanModel::TxBehaviour::Completes));
+  const uint8_t payload[1] = { 0x11U };
+  IS_EQUAL(controller().beginPacket(0x800U, 1U), 0U);
+  IS_EQUAL(controller().beginPacket(0x7FFU, 9U), 0U);
+  IS_EQUAL(controller().beginExtendedPacket(0x20000000U, 1U), 0U);
+  IS_EQUAL(controller().beginExtendedPacket(0x1FFFFFFFU, 9U), 0U);
+  IS_EQUAL(controller().write(payload, 1U), 0U);
+  IS_EQUAL(controller().endPacket(), 0U);
+  IS_EQUAL(controller().beginPacket(0x7FFU, 8U), 1U);
+  IS_EQUAL(controller().beginExtendedPacket(0x1FFFFFFFU, 8U), 1U);
+  IS_EQUAL(controller().endPacket(), 1U);
+  IS_EQUAL(controller().endPacket(), 0U);
+  END_IT
+}
+
+bool test_a_length_past_eight_is_eight_bytes() {
+  IT("a frame whose length field says more than eight hands over eight bytes and no more");
+  IS_TRUE(startController(Esp32CanModel::TxBehaviour::Completes));
+  const uint8_t payload[15] = { 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U, 11U, 12U, 13U, 14U, 15U };
+  esp32Can.queueExtendedFrame(0x0000001AU, payload, 8U);
+  esp32Can.setHeadFrameInfo(0x8FU);
+  IS_EQUAL(controller().parsePacket(), 8U);
+  IS_EQUAL(controller().packetDlc(), 8U);
+  IS_EQUAL(controller().available(), 8U);
+  IS_EQUAL(controller().peek(), 1);
+  IS_EQUAL(controller().read(), 1);
+  uint8_t received[12] = { 0U };
+  IS_EQUAL(controller().readBytes(received, 3U), 3U);               // no more than was asked for
+  IS_EQUAL(received[2], 4U);
+  IS_EQUAL(received[3], 0U);
+  IS_EQUAL(controller().readBytes(received, sizeof(received)), 4U); // no more than there is
+  IS_EQUAL(received[3], 8U);
+  IS_EQUAL(received[4], 0U);
+  IS_EQUAL(controller().peek(), -1);
+  IS_EQUAL(controller().read(), -1);
+  END_IT
+}
+
+bool test_a_remote_frame_carries_no_bytes() {
+  IT("a remote frame reports the length it asks for and hands over no bytes");
+  IS_TRUE(startController(Esp32CanModel::TxBehaviour::Completes));
+  const uint8_t leftovers[4] = { 1U, 2U, 3U, 4U };
+  esp32Can.queueExtendedFrame(0x0000001AU, leftovers, 4U);
+  esp32Can.setHeadFrameInfo(0xC4U);
+  IS_EQUAL(controller().parsePacket(), 4U);
+  IS_TRUE(controller().packetRtr());
+  IS_EQUAL(controller().available(), 0U);
+  IS_EQUAL(controller().read(), -1);
+  END_IT
+}
+
+bool test_a_frame_still_within_its_time_is_not_abandoned() {
+  IT("a frame the bus has not taken yet is left alone until its time is up");
+  IS_TRUE(startController(Esp32CanModel::TxBehaviour::NeverEnds));
+  setFakeMillis(5000U);
+  IS_TRUE(sendOneFrame());
+  setFakeMillis(5010U);
+  IS_FALSE(controller().txReady());
+  IS_EQUAL(esp32Can.getTransmitAborts(), 0U);
+  setFakeMillis(6000U);
+  IS_FALSE(controller().txReady());
+  IS_EQUAL(esp32Can.getTransmitAborts(), 1U);
+  IS_FALSE(controller().txReady());               // given up on once, not on every look
+  IS_EQUAL(esp32Can.getTransmitAborts(), 1U);
+  clearFakeMillis();
+  END_IT
+}
+
 int main() {
   SUITE("ESP32SJA1000");
   test_begin_leaves_the_controller_out_of_reset();
@@ -275,5 +345,9 @@ int main() {
   test_a_standard_filter_admits_only_its_own_identifier();
   test_an_extended_filter_admits_the_address_it_is_set_to();
   test_an_extended_filter_turns_away_every_other_address();
+  test_what_no_frame_can_carry_is_refused();
+  test_a_length_past_eight_is_eight_bytes();
+  test_a_remote_frame_carries_no_bytes();
+  test_a_frame_still_within_its_time_is_not_abandoned();
   FINISH
 }

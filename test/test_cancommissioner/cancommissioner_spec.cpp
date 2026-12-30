@@ -222,6 +222,70 @@ bool test_a_full_list_drops_the_one_heard_from_longest_ago() {
   END_IT
 }
 
+bool test_an_announcement_repeated_keeps_the_node_listed() {
+  IT("a node that keeps announcing stays listed, and one that stopped leaves the others");
+  resetEnv();
+  TestCan can;
+  Connectivity conn;
+  CanCommissioner commissioner(can, conn, "can");
+  Task& canTask = can.handler;
+  Task& task = commissioner;
+  IS_TRUE(canTask.init());
+  IS_TRUE(task.init());
+
+  static const uint8_t uidA[8] = { 0xA0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U };
+  announce(can.handler, uidA);
+  announce(can.handler, kUid);
+  setFakeMillis(20000U);
+  announce(can.handler, kUid);
+  setFakeMillis(31000U);
+  IS_TRUE(task.run());
+  deliver(commissioner, R"({"list":true})");
+  IS_TRUE(MqttBase::lastReply.find("a001020304050607") == std::string::npos);
+  IS_TRUE(MqttBase::lastReply.find(kUidHex) != std::string::npos);
+
+  // The place the first one left is taken by the next, which does not push the other out.
+  static const uint8_t uidB[8] = { 0xB0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U };
+  announce(can.handler, uidB);
+  deliver(commissioner, R"({"list":true})");
+  IS_TRUE(MqttBase::lastReply.find("b001020304050607") != std::string::npos);
+  IS_TRUE(MqttBase::lastReply.find(kUidHex) != std::string::npos);
+  END_IT
+}
+
+bool test_the_node_replaced_in_a_full_list_is_the_longest_silent() {
+  IT("in a full list the longest silent node makes way whichever place it holds");
+  resetEnv();
+  TestCan can;
+  Connectivity conn;
+  CanCommissioner commissioner(can, conn, "can");
+  Task& canTask = can.handler;
+  Task& task = commissioner;
+  IS_TRUE(canTask.init());
+  IS_TRUE(task.init());
+
+  uint8_t uid[8] = { 0xA0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U };
+  for(uint8_t i = 0U; i < 4U; i++) {
+    setFakeMillis(1000U + (i * 1000U));
+    uid[0] = static_cast<uint8_t>(0xA0U + i);
+    announce(can.handler, uid);
+  }
+  setFakeMillis(6000U);
+  uid[0] = 0xA0U;                       // the first is heard again, which leaves the second the oldest
+  announce(can.handler, uid);
+  setFakeMillis(7000U);
+  announce(can.handler, kUid);
+
+  deliver(commissioner, R"({"list":true})");
+  IS_TRUE(MqttBase::lastReply.find("a001020304050607") != std::string::npos);
+  IS_TRUE(MqttBase::lastReply.find("a101020304050607") == std::string::npos);
+  IS_TRUE(MqttBase::lastReply.find("a201020304050607") != std::string::npos);
+  IS_TRUE(MqttBase::lastReply.find("a301020304050607") != std::string::npos);
+  IS_TRUE(MqttBase::lastReply.find(kUidHex) != std::string::npos);
+  IS_TRUE(MqttBase::lastReply.back() == '}');
+  END_IT
+}
+
 // ---- handing an address out ----
 
 bool test_assigning_sends_the_request_to_the_provisional_address() {
@@ -326,6 +390,90 @@ bool test_an_address_a_driver_already_holds_is_refused() {
   END_IT
 }
 
+bool test_the_gateways_own_addresses_are_refused() {
+  IT("neither the gateway's own address nor its master's is handed out");
+  // Two ids that differ, so that each of the two is refused on its own account.
+  resetEnv();
+  seedCanIds(30U, 29U);
+  TestCan can;
+  Connectivity conn;
+  CanCommissioner commissioner(can, conn, "can");
+  Task& canTask = can.handler;
+  Task& task = commissioner;
+  IS_TRUE(canTask.init());
+  IS_TRUE(task.init());
+  IS_EQUAL(can.handler.getMasterCanId(), 30U);
+  IS_EQUAL(can.handler.getLocalCanId(), 29U);
+
+  uint8_t payload[8] = { 0U };
+  memcpy(payload, kUid, sizeof(payload));
+  esp32Can.queueExtendedFrame(extIdOf(29U, static_cast<uint16_t>(CanCmd::ANNOUNCE), CanIdAssign::provisionalId(kUid)), payload, 8U);
+  esp32TriggerCanInterrupt();
+  (void)can.handler.run();
+  deliver(commissioner, R"({"assign":{"uid":"1122334455667788","id":29}})");
+  IS_TRUE(MqttBase::lastResponse == MqttBase::Response::NACK);
+  deliver(commissioner, R"({"assign":{"uid":"1122334455667788","id":30}})");
+  IS_TRUE(MqttBase::lastResponse == MqttBase::Response::NACK);
+  IS_EQUAL(countCanFrames(static_cast<uint16_t>(CanCmd::SET_CAN_ID)), 0U);
+  deliver(commissioner, R"({"assign":{"uid":"1122334455667788","id":31}})");
+  IS_TRUE(MqttBase::lastResponse == MqttBase::Response::ACK);
+  IS_EQUAL(countCanFrames(static_cast<uint16_t>(CanCmd::SET_CAN_ID)), 1U);
+  END_IT
+}
+
+bool test_a_node_that_went_quiet_is_not_given_an_address() {
+  IT("a node taken off the list is not given an address");
+  resetEnv();
+  TestCan can;
+  Connectivity conn;
+  CanCommissioner commissioner(can, conn, "can");
+  Task& canTask = can.handler;
+  Task& task = commissioner;
+  IS_TRUE(canTask.init());
+  IS_TRUE(task.init());
+
+  announce(can.handler, kUid);
+  setFakeMillis(31000U);
+  IS_TRUE(task.run());
+  deliver(commissioner, R"({"assign":{"uid":"1122334455667788","id":28}})");
+  IS_TRUE(MqttBase::lastResponse == MqttBase::Response::NACK);
+  // Nor is the id an empty place holds one that anything announced.
+  deliver(commissioner, R"({"assign":{"uid":"0000000000000000","id":28}})");
+  IS_TRUE(MqttBase::lastResponse == MqttBase::Response::NACK);
+  IS_EQUAL(countCanFrames(static_cast<uint16_t>(CanCmd::SET_CAN_ID)), 0U);
+  END_IT
+}
+
+bool test_a_unique_id_is_read_in_either_case_and_only_from_hex() {
+  IT("a unique id is read in either case, and the characters beside the digits are refused");
+  resetEnv();
+  TestCan can;
+  Connectivity conn;
+  CanCommissioner commissioner(can, conn, "can");
+  Task& canTask = can.handler;
+  Task& task = commissioner;
+  IS_TRUE(canTask.init());
+  IS_TRUE(task.init());
+
+  // Bytes a reader without the bound would make of the refused spellings below, too.
+  static const uint8_t uidLetters[8] = { 0xABU, 0xCDU, 0xEFU, 0xFAU, 0xAFU, 0x10U, 0x09U, 0xFFU };
+  announce(can.handler, uidLetters);
+  static const char* const refused[] = { R"({"assign":{"uid":"abcdeffaaf1009f:","id":28}})", R"({"assign":{"uid":"abcdeffaaf0g09ff","id":28}})",
+                                         R"({"assign":{"uid":"ABCDEFFAAF0G09FF","id":28}})", R"({"assign":{"uid":"abcdeffaaf100?ff","id":28}})",
+                                         R"({"assign":{"uid":"abcdeffaaf1009f/","id":28}})", R"({"assign":{"uid":"abcdeffaaf1009f@","id":28}})",
+                                         R"({"assign":{"uid":"abcdeffaaf1009f`","id":28}})", R"({"assign":{"id":28}})", R"({"assign":{"uid":7,"id":28}})" };
+  for(const char* const json : refused) {
+    deliver(commissioner, json);
+    IS_TRUE(MqttBase::lastResponse == MqttBase::Response::NACK);
+  }
+  IS_EQUAL(countCanFrames(static_cast<uint16_t>(CanCmd::SET_CAN_ID)), 0U);
+  deliver(commissioner, R"({"assign":{"uid":"abcdeffaaf1009ff","id":28}})");
+  IS_TRUE(MqttBase::lastResponse == MqttBase::Response::ACK);
+  deliver(commissioner, R"({"assign":{"uid":"ABCDEFFAAF1009FF","id":28}})");
+  IS_EQUAL(countCanFrames(static_cast<uint16_t>(CanCmd::SET_CAN_ID)), 2U);
+  END_IT
+}
+
 int main() {
   SUITE("CanCommissioner");
   test_an_announcement_is_noticed();
@@ -335,10 +483,15 @@ int main() {
   test_an_announcement_from_a_real_address_is_ignored();
   test_a_silent_node_is_forgotten();
   test_a_full_list_drops_the_one_heard_from_longest_ago();
+  test_an_announcement_repeated_keeps_the_node_listed();
+  test_the_node_replaced_in_a_full_list_is_the_longest_silent();
   test_assigning_sends_the_request_to_the_provisional_address();
   test_an_unknown_node_is_refused();
   test_a_malformed_unique_id_is_refused();
   test_an_unusable_address_is_refused();
   test_an_address_a_driver_already_holds_is_refused();
+  test_the_gateways_own_addresses_are_refused();
+  test_a_node_that_went_quiet_is_not_given_an_address();
+  test_a_unique_id_is_read_in_either_case_and_only_from_hex();
   FINISH
 }

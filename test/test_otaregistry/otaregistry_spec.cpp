@@ -289,6 +289,24 @@ bool test_a_new_upload_replaces_the_previous_queue() {
   END_IT
 }
 
+bool test_only_the_file_a_target_reads_is_in_use() {
+  IT("a file is in use while its own target is queued or reading, and no other file is");
+  resetAll();
+  IS_FALSE(OtaRegistry::isFileInUse("fw_b.bin"));
+  OtaRegistry::queueForFile("fw_b.bin");
+  IS_TRUE(OtaRegistry::isFileInUse("fw_b.bin"));
+  IS_FALSE(OtaRegistry::isFileInUse("fw_a.bin"));
+  IS_FALSE(OtaRegistry::isFileInUse("fw_none.bin"));
+  IS_FALSE(OtaRegistry::isFileInUse(nullptr));
+  targetB.poll();
+  IS_TRUE(targetB.busy);
+  IS_TRUE(OtaRegistry::isFileInUse("fw_b.bin"));
+  IS_FALSE(OtaRegistry::isFileInUse("fw_a.bin"));
+  targetB.finish();
+  IS_FALSE(OtaRegistry::isFileInUse("fw_b.bin"));
+  END_IT
+}
+
 int main() {
   SUITE("OtaRegistry");
   test_queueing_starts_nothing_by_itself();
@@ -305,5 +323,6 @@ int main() {
   test_duplicate_add_is_idempotent();
   test_case_sensitivity();
   test_a_new_upload_replaces_the_previous_queue();
+  test_only_the_file_a_target_reads_is_in_use();
   FINISH
 }
