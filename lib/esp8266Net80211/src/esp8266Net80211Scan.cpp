@@ -415,6 +415,9 @@ namespace {
     sdkPrintf(apLossText);
     if(field<int32_t>(stationVif(), 0x44) == 0) {
       cnx_remove_rc(candidate);
+    } else if(candidate != field<uint8_t*>(stationVif(), 0x90)) {
+      cnx_remove_rc(candidate);                   // the link is another one's and stays
+      return;
     } else {
       (void)wifi_station_disconnect();
     }
