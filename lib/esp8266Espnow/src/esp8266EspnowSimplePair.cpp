@@ -169,6 +169,7 @@ namespace {
     uint8_t element[headerLength + keyLength];
     (void)ieee80211_add_ie_vendor_esp_simple_pair(element, frame, flag, 0U, withKey, (length != 0U) ? pairing->lastingKey : nullptr, length);
     const int32_t result = ieee80211_send_action_vendor_spec(Espnow::interfaceOf(pairing->interface), pairing->mac, element, headerLength + length, static_cast<uint32_t>(txCallbackId), vendorSlot);
+    Espnow::VendorKey::wipe(element, sizeof(element));
     if(result == 0) { pairing->inFlight = true; }
     return result;
   }
@@ -337,6 +338,7 @@ namespace {
   void freeAll() {
     vPortFree(Espnow::field<Functions*>(g_ic, functionsOffset), sourceFile, __LINE__);
     Espnow::setField<Functions*>(g_ic, functionsOffset, nullptr);
+    Espnow::VendorKey::wipe(pairing, sizeof(*pairing));
     vPortFree(pairing, sourceFile, __LINE__);
     pairing = nullptr;
   }

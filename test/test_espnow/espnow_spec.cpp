@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <map>
 #include <vector>
 
 #include "BDDTest.h"
@@ -87,6 +88,8 @@ namespace {
   std::array<Entry, 25> entries;
   std::vector<Event> events;
   int32_t allocations;
+  std::map<const void*, size_t> sizes;            // of what is allocated
+  int32_t keysFreed = 0;                          // how often a block with a key in it was freed
   int32_t failAllocation;                         // the how manieth from now fails; 0: none
   int32_t sendResult;
   int32_t freeEntries;
@@ -183,11 +186,20 @@ extern "C" {
 void* pvPortZalloc(size_t size, const char* /*file*/, int /*line*/) {
   if(failAllocation != 0 && --failAllocation == 0) { return nullptr; }
   allocations++;
-  return calloc(1U, size);
+  void* const pointer = calloc(1U, size);
+  sizes[pointer] = size;
+  return pointer;
 }
 
 void vPortFree(void* pointer, const char* /*file*/, int /*line*/) {
-  if(pointer != nullptr) { allocations--; }
+  if(pointer != nullptr) {
+    allocations--;
+    const uint8_t* const block = static_cast<const uint8_t*>(pointer);
+    for(const Key* key : { &fipsKey, &fipsPlain, &fipsCipher }) {
+      if(std::search(block, block + sizes[pointer], key->begin(), key->end()) != block + sizes[pointer]) { keysFreed++; }
+    }
+    sizes.erase(pointer);
+  }
   free(pointer);
 }
 
@@ -406,6 +418,26 @@ bool test_key_encryption() {
   IS_EQUAL(length, 16U);
   IS_TRUE(out == fipsPlain);
   (void)esp_now_deinit();
+  END_IT
+}
+
+bool test_no_key_in_freed_memory() {
+  IT("gives no memory back with a key in it: a peer's, a pairing's temporary one or its lasting one");
+  start();
+  keysFreed = 0;
+  IS_EQUAL(esp_now_set_kok(fipsKey.data(), 16U), 0);
+  IS_EQUAL(esp_now_add_peer(peerA.data(), 1U, 1U, fipsPlain.data(), 16U), 0);
+  IS_TRUE(onlyEntry().key == bytes(fipsCipher));
+  IS_EQUAL(esp_now_del_peer(peerA.data()), 0);
+  (void)esp_now_deinit();
+  startPairing(1U);
+  (void)simple_pair_ap_enter_announce_mode();
+  (void)simple_pair_ap_start_negotiate();
+  acknowledge(9, peerA, true);
+  IS_TRUE(onlyEntry().key == bytes(fipsKey));
+  simple_pair_deinit();
+  IS_EQUAL(allocations, 0);
+  IS_EQUAL(keysFreed, 0);
   END_IT
 }
 
@@ -859,6 +891,7 @@ int main() {
   test_limits();
   test_failures_leave_nothing();
   test_key_encryption();
+  test_no_key_in_freed_memory();
   test_packet_number_start();
   test_changing_keys();
   test_sending();
