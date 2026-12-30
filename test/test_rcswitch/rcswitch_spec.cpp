@@ -206,6 +206,30 @@ bool test_an_unknown_protocol_number_falls_back_to_the_first() {
   END_IT
 }
 
+bool test_a_pulse_without_its_pair_adds_no_bit() {
+  IT("an odd pulse at the end of a frame adds no bit to the code");
+  resetGpioState();
+  RCSwitch driver;
+  driver.enableReceive(kRxPin);
+  uint32_t now = 1000U;
+  for(uint8_t frame = 0U; frame < 3U; frame++) {
+    edgeAfter(now, 31U * 350U);
+    for(uint8_t i = 0U; i < 24U; i++) {             // All ones.
+      edgeAfter(now, 3U * 350U);
+      edgeAfter(now, 350U);
+    }
+    edgeAfter(now, 3U * 350U);                      // One pulse more, and the closing one.
+    edgeAfter(now, 350U);
+  }
+  edgeAfter(now, 31U * 350U);
+  IS_TRUE(driver.available());
+  IS_EQUAL(driver.getReceivedBitlength(), 24U);
+  IS_EQUAL(driver.getReceivedValue(), 0xFFFFFFU);
+  driver.disableReceive();
+  clearFakeMicros();
+  END_IT
+}
+
 bool test_a_received_frame_is_decoded_once() {
   IT("a received frame is decoded, and pulses too few for a frame do not bring it back");
   resetGpioState();
@@ -250,5 +274,6 @@ int main() {
   test_nothing_is_sent_without_a_transmitter_pin();
   test_an_unknown_protocol_number_falls_back_to_the_first();
   test_a_received_frame_is_decoded_once();
+  test_a_pulse_without_its_pair_adds_no_bit();
   FINISH
 }
