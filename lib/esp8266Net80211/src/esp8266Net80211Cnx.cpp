@@ -251,9 +251,10 @@ namespace {
     ets_intr_unlock();
   }
 
-  // Probes the next candidate of the list, or ends the walk and brings the radio home.
+  // Probes the next candidate of the list, or ends the walk and brings the radio home. A probe that
+  // waited to be sent can end after its interface has gone, and then there is none to send from.
   void probeNextCandidate() {
-    const uint8_t* const candidate = cnx_get_next_rc();
+    const uint8_t* const candidate = (stationVif() != nullptr) ? cnx_get_next_rc() : nullptr;
     if(candidate == nullptr) {
       cnx_traverse_rc_lis_done(nullptr, 0);
     } else {
