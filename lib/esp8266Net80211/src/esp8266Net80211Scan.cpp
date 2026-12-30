@@ -429,6 +429,13 @@ namespace {
     return Scan::securityOf(beacon) != Scan::securityRsn || !Scan::profileMatches(target(), beacon, bssid);
   }
 
+  // While linked and not scanning, only the access point's own frames come this far. One of them
+  // under another BSSID is no candidate: a link does not end over what it says.
+  bool underAnotherBssid(const uint8_t* bssid) {
+    const uint8_t* const node = field<const uint8_t*>(stationVif(), 0x90);
+    return node != nullptr && !inState(stateRunning) && memcmp(node, bssid, 6) != 0;
+  }
+
   // @return false when there is no room for a new candidate.
   bool updateCandidate(uint8_t* candidate, void* m, Input::Beacon* beacon, const uint8_t* wh, uint8_t* channel, int32_t probeResponse) {
     const ScanState& s = scan();
@@ -672,7 +679,7 @@ int32_t scan_parse_beacon(void* m, Input::Beacon* params, int32_t probeResponse)
   if(hook != nullptr && *hook != nullptr) { (*hook)(params); }
   if(field<uint32_t>(g_ic, 0x218) != 0U && s.requester != requesterUser) {
     uint8_t* const candidate = cnx_rc_search(wh + 16);
-    if(contradictsProtectedLink(candidate, *params, wh + 16)) { return 0; }
+    if(underAnotherBssid(wh + 16) || contradictsProtectedLink(candidate, *params, wh + 16)) { return 0; }
     if(candidate != nullptr || Scan::isCandidate(target(), params->ssid, wh + 16)) {
       if(scan_profile_check(wh, params) != 0) {
         if(!updateCandidate(candidate, m, params, wh, channel, probeResponse)) { return 0; }
