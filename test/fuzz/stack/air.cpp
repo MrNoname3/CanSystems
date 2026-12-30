@@ -38,7 +38,7 @@ using namespace Esp8266Wpa;
 
 namespace {
   using u8 = uint8_t;
-  const u8 apMac[6] = { 2, 0x11, 0x22, 0x33, 0x44, 0x55 }, clientMac[6] = { 0x0a, 1, 2, 3, 4, 5 }, peerMac[6] = { 0x18, 0xfe, 0x34, 9, 8, 7 }, all[6] = { 255, 255, 255, 255, 255, 255 };
+  const u8 apMac[6] = { 2, 0x11, 0x22, 0x33, 0x44, 0x55 }, otherBssid[6] = { 2, 0x11, 0x22, 0x33, 0x44, 0x66 }, clientMac[6] = { 0x0a, 1, 2, 3, 4, 5 }, peerMac[6] = { 0x18, 0xfe, 0x34, 9, 8, 7 }, all[6] = { 255, 255, 255, 255, 255, 255 };
   const char ssid[] = "net", password[] = "password";
   constexpr u8 channelNumber = 6U;
 
@@ -106,6 +106,7 @@ namespace {
       n--;
       return *p++;
     }
+    u8 peek() const { return n == 0U ? 0U : *p; }
     size_t take(u8* to, size_t want) {
       if(want > n) { want = n; }
       if(want == 0U) { return 0U; }
@@ -147,11 +148,11 @@ namespace {
     return n;
   }
 
-  void capabilities(Frame& f, bool beacon) {
+  void capabilities(Frame& f, bool beacon, bool open = false) {
     bytes(f, 1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24);
     if(beacon) { bytes(f, 3, 1, channelNumber); }
     bytes(f, 50, 4, 0x30, 0x48, 0x60, 0x6c);
-    if(beacon) {
+    if(beacon && !open) {
       u8 rsn[80] = {};
       add(f, rsn, rsnOf(ap, rsn));
       bytes(f, 42, 1, 0);
@@ -164,14 +165,15 @@ namespace {
     bytes(f, 0xdd, 24, 0, 0x50, 0xf2, 2, 1, 1, 0, 0, 3, 0xa4, 0, 0, 0x27, 0xa4, 0, 0, 0x42, 0x43, 0x5e, 0, 0x62, 0x32, 0x2f, 0);
   }
 
-  void beacon(Frame& f, bool probe) {
-    header(f, probe ? 0x50 : 0x80, 0, probe ? own[0] : all, apMac, apMac);
+  // open: of another name and without security; other: under another BSSID, though the access point sent it.
+  void beacon(Frame& f, bool probe, bool open = false, bool other = false) {
+    header(f, probe ? 0x50 : 0x80, 0, probe ? own[0] : all, apMac, other ? otherBssid : apMac);
     const uint32_t t[2] = { worldNow(), 0U };
     add(f, t, 8);
-    bytes(f, 100, 0, 0x31, 0x04);
-    bytes(f, 0, 3, 'n', 'e', 't');
+    bytes(f, 100, 0, open ? 0x21 : 0x31, 0x04);
+    bytes(f, 0, 3, 'n', 'e', open ? 'w' : 't');
     if(!probe) { bytes(f, 5, 4, 0, 1, 0, 0); }
-    capabilities(f, true);
+    capabilities(f, true, open);
   }
 
   Frame* reserve() {
@@ -193,6 +195,7 @@ namespace {
   // filters: the MAC's filter bits when not zero; status: what it says of the frame.
   bool snifferOn = false;                         // it copies a fixed length out of the receive buffer
   bool openAccessPoint = false;                   // set so by a call: plain data is right then
+  bool wasOpen = false;                           // it has been: what it sent then may still wait
   uint32_t burst = 0U;                            // frames yet to arrive before the chip looks at any
   bool unseen = false;                            // some have, and it has not
   u8 modeInHandler = 0U;                          // the operating mode the next handler sets, and 4
@@ -615,7 +618,7 @@ namespace {
         c.ssid_hidden = (a >> 2U) & 1U;
         c.max_connection = (a >> 3U) % 9U;
         c.beacon_interval = 100U;
-        if(wifi_softap_set_config_current(&c)) { openAccessPoint = c.authmode == AUTH_OPEN; }
+        if(wifi_softap_set_config_current(&c)) { wasOpen |= openAccessPoint = c.authmode == AUTH_OPEN; }
         break;
       }
       case 14U: {
@@ -884,7 +887,7 @@ namespace {
         break;
       }
       case 2U:                                    // a beacon or probe response with changes
-        beacon(f, (op & 128U) != 0U);
+        beacon(f, (op & 128U) != 0U, (in.peek() & 64U) != 0U, (in.peek() & 128U) != 0U);
         changes(in, f, 24U);
         (void)send(f.b, f.n);
         break;
@@ -1031,6 +1034,7 @@ namespace {
 
   void startStation(u8 akm) {
     station = true;
+    wasOpen = openAccessPoint = true;             // the chip's own one, as long as nobody configures it
     ap.akm = akm;
     ap.pmf = akm == 8U;
     Crypto::pbkdf2Sha1(reinterpret_cast<const u8*>(password), 8, reinterpret_cast<const u8*>(ssid), 3, ap.pmk);
@@ -1046,6 +1050,7 @@ namespace {
 
   void startAccessPoint(u8 akm, bool beside) {
     station = beside;
+    wasOpen = openAccessPoint = false;
     client.akm = akm;
     client.pmf = akm == 8U;
     Crypto::pbkdf2Sha1(reinterpret_cast<const u8*>(password), 8, reinterpret_cast<const u8*>("softa"), 5, client.pmk);
@@ -1127,6 +1132,7 @@ void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
     }
     return;
   }
+  if(!sentFreely && (subtype & 0x4cU) == 8U && (f[1] & 0x40U) == 0U && ((f[1] & 3U) == 1U || !wasOpen)) { broken("data left unprotected"); }
   if(station && !toClient) {
     if(subtype == 0x40U) {
       Frame* const r = reserve();
