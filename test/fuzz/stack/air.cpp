@@ -1237,7 +1237,8 @@ extern "C" int LLVMFuzzerInitialize(int*, char***) {
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* p, size_t n) {
   worldRestore(0);
   In in = { p, n };
-  for(uint32_t steps = 0U; in.n != 0U && steps < 64U; steps++) {
+  const uint32_t begun = worldNow();              // a quarter of an hour: the heap gives no address out twice, and runs out
+  for(uint32_t steps = 0U; in.n != 0U && steps < 64U && worldNow() - begun < 900000000U; steps++) {
     step(in);
     if(unseen && in.n != 0U) { continue; }
     worldRun();
