@@ -82,7 +82,7 @@ extern "C" {
 //    element kept, 32 bytes, + 0x45 the rates, + 0x55 the WMM parameters, + 0x6e the smoothed
 //    signal, + 0x6f its trend, + 0x70 the last reading, + 0x71 the state metric, + 0x73 the age,
 //    + 0x74 the boost, + 0x9c the first sequence number, + 0xe4 -> the authenticator's machine,
-//    + 0xe8 the key entry (the station's is 4, a soft AP station's its index + 7), + 0xe9 ...
+//    + 0xe8 the key entry (the station's is 4, a soft AP station's its index + 6), + 0xe9 ...
 //    + 0xee the key state, + 0xf0 a soft AP station's timer.
 extern uint8_t ethbroadcast[6] asm("ethbroadcast");   // the glue's symbol: lwIP 2's cc.h renames the plain name
 extern void* event_cb;
@@ -151,6 +151,7 @@ namespace {
   constexpr uint8_t cipherWep40 = 7U;
   constexpr uint8_t cipherWep104 = 8U;
   constexpr int32_t stationKeyEntry = 4;
+  constexpr uint32_t softApKeyEntries = 6U;       // + a place, 1 to 9: up to 15, the last key buffer
   constexpr int32_t statusUnspecified = 17;       // an association refused: no room
   constexpr int32_t noApFoundLimit = 5;
   constexpr uint8_t noApFoundReason = 201U;
@@ -591,7 +592,7 @@ void cnx_connect_op(const void* candidateArg, int32_t status) {
   const uint8_t sequence[8] = {};
   chm_release_lock();
   if(status != 0) { return; }
-  constexpr int32_t keyEntries[] = { 2, 3, 6, 7, 8, 9 };
+  constexpr int32_t keyEntries[] = { 2, 3, 6, 7, 8 };   // from 9 on they are the soft AP's stations'
   for(const int32_t entry : keyEntries) { wDev_remove_KeyEntry(entry); }
   if(legacySecurity && g_ic[0x23d] == keyMgmtWep) {
     const uint8_t cipher = g_ic[0x23e];
@@ -881,7 +882,7 @@ uint8_t* cnx_node_alloc(const uint8_t* address) {
     if(slot != nullptr) { continue; }
     slot = static_cast<uint8_t*>(pvPortZalloc(candidateSize, sourceFile, __LINE__));
     if(slot == nullptr) { return nullptr; }
-    slot[0xe8] = static_cast<uint8_t>(index + 7U);
+    slot[0xe8] = static_cast<uint8_t>(index + softApKeyEntries);
     memcpy(slot, address, 6);
     return slot;
   }
