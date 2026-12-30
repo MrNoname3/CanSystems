@@ -9,6 +9,15 @@
 namespace {
   constexpr uint8_t kTxPin = 5U;                   // What the rad node wires the transmitter to.
 
+  constexpr uint8_t kRxPin = 4U;
+
+  /// @brief Lets the receiver pin change its level, `microseconds` after it last did.
+  void edgeAfter(uint32_t& now, uint32_t microseconds) {
+    now += microseconds;
+    setFakeMicros(now);
+    triggerInterrupt(kRxPin);
+  }
+
   /// @brief Puts the driver on the transmitter pin and starts recording what it drives there.
   void prepare(RCSwitch& driver, int32_t protocolNumber) {
     resetGpioState();
@@ -197,6 +206,35 @@ bool test_an_unknown_protocol_number_falls_back_to_the_first() {
   END_IT
 }
 
+bool test_a_received_frame_is_decoded_once() {
+  IT("a received frame is decoded, and pulses too few for a frame do not bring it back");
+  resetGpioState();
+  RCSwitch driver;
+  driver.enableReceive(kRxPin);
+  const uint64_t code = 0xA5C3E10F96B4D287ULL;     // As wide as the decoder reads.
+  uint32_t now = 0U;
+  for(const uint32_t noise : { 500U, 900U, 1500U }) { edgeAfter(now, noise); }
+  edgeAfter(now, 31U * 350U);
+  for(uint32_t i = 64U; i-- > 0U;) {
+    const bool one = ((code >> i) & 1U) != 0U;
+    edgeAfter(now, one ? 3U * 350U : 350U);
+    edgeAfter(now, one ? 350U : 3U * 350U);
+  }
+  edgeAfter(now, 350U);                            // The next header,
+  edgeAfter(now, 31U * 350U);                      // whose gap says that the frame is repeated.
+  IS_TRUE(driver.available());
+  IS_EQUAL(driver.getReceivedValue(), code);
+  IS_EQUAL(driver.getReceivedBitlength(), 64U);
+  driver.resetAvailable();
+  IS_FALSE(driver.available());
+
+  edgeAfter(now, 31U * 350U);                      // Another gap right behind it: no data between them.
+  IS_FALSE(driver.available());
+  driver.disableReceive();
+  clearFakeMicros();
+  END_IT
+}
+
 int main() {
   SUITE("RCSwitch");
 
@@ -211,5 +249,6 @@ int main() {
   test_a_guard_time_holds_the_line_low_after_the_frame();
   test_nothing_is_sent_without_a_transmitter_pin();
   test_an_unknown_protocol_number_falls_back_to_the_first();
+  test_a_received_frame_is_decoded_once();
   FINISH
 }
