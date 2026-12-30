@@ -1385,8 +1385,11 @@ class MQTTClient:
         self.client.publish(topic, payload)
 
     def loop(self, timeout: float = MQTT_LOOP_INTERVAL_SECONDS):
-        """Process MQTT network events"""
-        self.client.loop(timeout=timeout)
+        """Process MQTT network events. Raises ConnectionError once the broker is gone: nothing
+        reconnects, and silence from then on says nothing about the device."""
+        outcome = self.client.loop(timeout=timeout)
+        if outcome != mqtt.MQTT_ERR_SUCCESS:
+            raise ConnectionError(f"lost the connection to the broker: {mqtt.error_string(outcome)}")
 
     def disconnect(self):
         """Disconnect from MQTT broker"""
@@ -1605,7 +1608,8 @@ class _BaseTransfer:
             else:
                 self._finish_sending()
 
-        elif (self.state in {TransferState.WAIT_START_ACK, TransferState.WAIT_PIECE_ACK, TransferState.WAIT_CHECK_ACK}
+        elif (self.state in {TransferState.IDLE, TransferState.WAIT_START_ACK, TransferState.WAIT_PIECE_ACK,
+                             TransferState.WAIT_CHECK_ACK}
               and time.time() - self.timer_start > self.timeout_seconds):
             if self.state == TransferState.WAIT_PIECE_ACK and self._piece_retries < self.max_piece_retries and self._last_piece:
                 self._piece_retries += 1
@@ -1636,6 +1640,7 @@ class _BaseTransfer:
 
     def run(self) -> bool:
         """Run the transfer process."""
+        self.timer_start = time.time()   # IDLE lasts until the broker accepts the connection.
         if not self.mqtt_client.connect():
             return False
 
@@ -2038,12 +2043,14 @@ class CommandSender(_BaseTransfer):
                 logging.error(f"Command rejected by device, error code: {message.get(_ACK_KEY_ERR, 0)}")
                 self.state = TransferState.ERROR
 
-        if self.state == TransferState.WAIT_START_ACK and time.time() - self.timer_start > self.timeout_seconds:
+        if (self.state in {TransferState.IDLE, TransferState.WAIT_START_ACK}
+                and time.time() - self.timer_start > self.timeout_seconds):
             logging.error("Timeout waiting for command acknowledgment")
             self.state = TransferState.ERROR
 
     def run(self) -> bool:
         """Send the command and wait for the device acknowledgment."""
+        self.timer_start = time.time()
         if not self.mqtt_client.connect():
             return False
 
@@ -2119,10 +2126,12 @@ class FleetStatus:
         """Connects, waits out the discovery window, disconnects, and returns what came in."""
         if not self.mqtt_client.connect():
             return {}
-        deadline = time.time() + self.discovery_timeout
-        while time.time() < deadline:
-            self.mqtt_client.loop()
-        self.mqtt_client.disconnect()
+        try:
+            deadline = time.time() + self.discovery_timeout
+            while time.time() < deadline:
+                self.mqtt_client.loop()
+        finally:
+            self.mqtt_client.disconnect()
         return self.entries
 
 
@@ -2442,6 +2451,8 @@ class CanNodePresence:
                         f"{self.timeout:.0f}s: {', '.join(missing)}")
             logging.info("CAN nodes: all back")
             return None
+        except ConnectionError as error:
+            return f"could not check the CAN nodes behind {self.mac}: {error}"
         finally:
             self.mqtt_client.disconnect()
 
@@ -2539,6 +2550,8 @@ class SoakWatcher:
                     next_beat += SOAK_HEARTBEAT_SECONDS
             logging.info(f"Soak: {self.mac} held for {self.soak_seconds:.0f}s")
             return None
+        except ConnectionError as error:
+            return f"could not watch {self.mac} through its soak: {error}"
         finally:
             self.mqtt_client.disconnect()
 

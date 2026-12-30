@@ -3046,3 +3046,51 @@ def test_render_server_json_rejects_a_non_boolean_ha_discovery(value: object) ->
 
 def test_render_server_json_keeps_a_boolean_ha_discovery() -> None:
     assert json.loads(ota.render_server_json(_SECRET_FIELDS, {"haDiscovery": False}))["haDiscovery"] is False
+
+
+# --- A broker that stops answering -------------------------------------------
+
+class _GoneClient:
+    """paho.Client whose connection is no longer there."""
+
+    def loop(self, timeout: float = 0.1) -> Any:
+        del timeout
+        return ota.mqtt.MQTT_ERR_CONN_LOST
+
+
+def test_a_lost_broker_connection_is_an_error() -> None:
+    client = ota.MQTTClient(ota.MQTTConfig(host="broker"))
+    client.client = _GoneClient()  # type: ignore[assignment]  # deliberate test double for paho's client
+    with pytest.raises(ConnectionError):
+        client.loop()
+
+
+class _LostSoakMQTT(_SoakMQTT):
+    """Loses the broker as soon as the soak itself begins."""
+
+    def loop(self, timeout: float = 0.1) -> None:
+        if self._watcher.baseline_done:
+            raise ConnectionError("lost the connection to the broker")
+        super().loop(timeout)
+
+
+def test_soak_does_not_hold_when_the_broker_connection_is_lost() -> None:
+    watcher = _watcher()
+    double = _LostSoakMQTT(watcher, [_online()], [])
+    watcher.mqtt_client = double  # type: ignore[assignment]  # deliberate test double for the MQTT client
+    reason = watcher.run()
+    assert reason is not None and "lost the connection" in reason
+    assert double.disconnected is True
+
+
+@pytest.mark.parametrize("kind", ["file", "command"])
+def test_a_broker_that_never_accepts_the_connection_times_out(tmp_path: Path, kind: str) -> None:
+    device = ota.DeviceConfig(mac_address="AABBCCDDEEFF", project_name="x")
+    config = ota.MQTTConfig(host="broker")
+    worker: Any = (ota.CommandSender(device, config, ota.CommandEntry(name="reboot", cmd="reboot"))
+                   if kind == "command" else
+                   ota.FileTransfer(device, config, ota.FileEntry(name="f", device_path="/f"),
+                                    ota.FileDataProvider(_write(tmp_path, "f.bin", b"x"))))
+    worker.timer_start = time.time() - (worker.timeout_seconds + 1)
+    worker._process_state()
+    assert worker.state == ota.TransferState.ERROR
