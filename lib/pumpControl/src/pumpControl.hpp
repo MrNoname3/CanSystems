@@ -217,7 +217,15 @@ private:
   /// @param irrigationElement The irrigation task details.
   void createIrrigation(IrrigationQueueElement irrigationElement);
 
-  /// @brief Checks if safety irrigation times have been exceeded.
+  /// @brief Switches the pump off, and the LED with it.
+  void stopPump();
+
+  /// @brief Whether an irrigation of a channel is waiting in the queue or running.
+  /// @param channel The channel to look for.
+  /// @return `true` when there is one.
+  [[nodiscard]] bool isChannelQueued(uint8_t channel) const;
+
+  /// @brief Queues the safety irrigations whose time has passed, one per channel.
   void checkSafetyIrrigations();
 
   /// @brief Resets the timer used for monitoring safety timers on a specific channel.

@@ -330,7 +330,7 @@ uint32_t RCSwitch::getReceivedProtocol() {
 // Distance between two durations. A duration is a micros() difference and can exceed what an
 // int32_t holds, so the subtraction is done unsigned, where wrapping is defined.
 uint32_t RCSwitch::diff(uint32_t a, uint32_t b) {
-  return static_cast<uint32_t>(abs(static_cast<int32_t>(a - b)));
+  return (a > b) ? (a - b) : (b - a);
 }
 
 bool RCSwitch::receiveProtocol(const int32_t p, uint32_t changeCount) {
@@ -406,6 +406,7 @@ bool RCSwitch::receiveProtocol(const int32_t p, uint32_t changeCount) {
   if(bitChangeCount > 128U) {
     bitChangeCount = 128;
   }
+  bitChangeCount &= ~static_cast<uint32_t>(1U);     // A bit is two pulses: one left over at the end is noise.
 
   for(uint32_t i = firstDataTiming; i < firstDataTiming + bitChangeCount; i += 2) {
     code <<= 1;

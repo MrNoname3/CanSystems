@@ -203,6 +203,20 @@ bool test_pop_after_clear() {
   END_IT
 }
 
+bool test_peek_by_place() {
+  IT("peek(index) counts from the oldest element, across the wrap, and is empty past the last");
+  CircularBuffer<uint8_t, 3> buf;
+  for(uint8_t i = 1U; i <= 4U; ++i) { buf.put(i); }   // 1 has made way: 2, 3, 4
+  IS_EQUAL(buf.peek(0U), 2U);
+  IS_EQUAL(buf.peek(1U), 3U);
+  IS_EQUAL(buf.peek(2U), 4U);
+  IS_EQUAL(buf.peek(3U), 0U);
+  IS_EQUAL(buf.pop(), 2U);
+  IS_EQUAL(buf.peek(1U), 4U);
+  IS_EQUAL(buf.peek(2U), 0U);
+  END_IT
+}
+
 int main() {
   SUITE("CircularBuffer");
   test_empty_on_construction();
@@ -221,5 +235,6 @@ int main() {
   test_capacity_two();
   test_peek_on_full_buffer();
   test_pop_after_clear();
+  test_peek_by_place();
   FINISH
 }

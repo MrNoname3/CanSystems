@@ -11,6 +11,7 @@ static constexpr uint8_t kCurrentPin = 7U;
 // clang-format off
 static constexpr uint8_t kErrChSelect     = 1U << 0U;
 static constexpr uint8_t kErrFlowStuck    = 1U << 1U;
+static constexpr uint8_t kErrFlowOverrun  = 1U << 2U;
 static constexpr uint8_t kErrPumpOverrun  = 1U << 3U;
 static constexpr uint8_t kErrPumpOc       = 1U << 4U;
 static constexpr uint8_t kErrPumpUc       = 1U << 5U;
@@ -491,6 +492,111 @@ bool test_safety_irrigation_triggers() {
   END_IT
 }
 
+// Counts how often the pump is started at a given PWM while the clock runs in quarter-minute steps.
+static uint8_t countStarts(PumpControl& pc, uint32_t& now, uint32_t minutes, int32_t pwm) {
+  uint8_t starts = 0U;
+  for(uint32_t step = 0U; step < minutes * 4U; ++step) {
+    now += 15000U;
+    setFakeMillis(now);
+    for(uint8_t pass = 0U; pass < 4U; ++pass) {
+      digitalWrite(kPwmPin, 0);                            // Only a start writes the PWM value again.
+      (void)pc.run();
+      if(getDigitalWriteValue(kPwmPin) == pwm) { ++starts; }
+    }
+  }
+  return starts;
+}
+
+bool test_an_overdue_safety_irrigation_is_queued_once() {
+  IT("a safety irrigation that waits behind a repeating one runs once, not once per repeat");
+  Wire.reset();
+  Wire.setEndTransmissionResult(0U);
+  PCF8574 pcf(5000U, 0x27U);
+  (void)pcf.init();
+  RgbLedWrapper led(1U, 6U);
+  PumpControl pc(pcf, led, kPwmPin, kIntPin, kCurrentPin, onError);
+  driveToIdle(pc, 512U);
+  resetErr();
+  pc.addSafetyIrrigation(5U, 1U, 1U, false, false, 100U, 0U);  // channel 1, due in 5 minutes
+  pc.createIrrigation(0U, 6U, false, false, 200U, 1U);         // channel 0, still running by then, repeats once
+  pc.createIrrigation(2U, 1U, false, false, 210U, 1U);         // keeps the overdue one waiting over a second stop
+  uint32_t now = 6000U;
+  IS_EQUAL(countStarts(pc, now, 17U, 100), 1U);
+  clearFakeMillis();
+  END_IT
+}
+
+bool test_an_idle_pulse_is_reported_once() {
+  IT("a flow pulse while idle is reported once, and loses no irrigation that arrives right after");
+  Wire.reset();
+  Wire.setEndTransmissionResult(0U);
+  PCF8574 pcf(5000U, 0x27U);
+  (void)pcf.init();
+  RgbLedWrapper led(1U, 6U);
+  PumpControl pc(pcf, led, kPwmPin, kIntPin, kCurrentPin, onError);
+  driveToIdle(pc, 512U);
+  resetErr();
+  triggerInterrupt(kIntPin);
+  setFakeMillis(8000U);
+  (void)pc.run();
+  IS_EQUAL(g_lastErr, static_cast<uint32_t>(kErrFlowOverrun));
+  pc.createIrrigation(0U, 1U, false, false, 200U, 0U);
+  (void)pc.run();
+  IS_EQUAL(getDigitalWriteValue(kPwmPin), 200U);
+  pc.skipAllIrrigations();
+  for(uint32_t now = 8000U; now < 18000U; now += 100U) {
+    setFakeMillis(now);
+    (void)pc.run();
+  }
+  IS_EQUAL(g_errCount, 1U);
+  clearFakeMillis();
+  END_IT
+}
+
+bool test_a_lasting_idle_error_is_reported_at_a_bounded_rate() {
+  IT("a standby current that stays is reported once a second, not on every pass");
+  Wire.reset();
+  PCF8574 pcf(5000U, 0x27U);
+  RgbLedWrapper led(1U, 6U);
+  PumpControl pc(pcf, led, kPwmPin, kIntPin, kCurrentPin, onError);
+  driveToIdle(pc, 800U);
+  resetErr();
+  for(uint32_t now = 6000U; now < 16000U; now += 10U) {
+    setFakeMillis(now);
+    (void)pc.run();
+  }
+  IS_TRUE(g_errCount >= 5U);
+  IS_TRUE(g_errCount <= 11U);
+  clearFakeMillis();
+  END_IT
+}
+
+bool test_a_wrapping_flow_counter_is_flow() {
+  IT("a flow counter that passes 65535 between two checks does not read as a stuck meter");
+  Wire.reset();
+  Wire.setEndTransmissionResult(0U);
+  PCF8574 pcf(5000U, 0x27U);
+  (void)pcf.init();
+  RgbLedWrapper led(1U, 6U);
+  PumpControl pc(pcf, led, kPwmPin, kIntPin, kCurrentPin, onError);
+  driveToIdle(pc, 512U);
+  resetErr();
+  pc.createIrrigation(0U, 7U, true, false, 200U, 0U);
+  (void)pc.run();                                        // RUN
+  for(uint32_t i = 0U; i < 65530U; ++i) { triggerInterrupt(kIntPin); }
+  setFakeMillis(7100U);
+  (void)pc.run();
+  for(uint32_t i = 0U; i < 10U; ++i) { triggerInterrupt(kIntPin); }
+  setFakeMillis(8200U);
+  (void)pc.run();
+  (void)pc.run();
+  (void)pc.run();
+  IS_EQUAL(g_errCount, 0U);
+  IS_EQUAL(getDigitalWriteValue(kPwmPin), 200U);
+  clearFakeMillis();
+  END_IT
+}
+
 int main() {
   SUITE("PumpControl");
   test_current_positive();
@@ -513,5 +619,9 @@ int main() {
   test_repeat_irrigation_runs_again();
   test_a_repeat_outranks_a_safety_irrigation_for_the_last_slot();
   test_safety_irrigation_triggers();
+  test_an_overdue_safety_irrigation_is_queued_once();
+  test_an_idle_pulse_is_reported_once();
+  test_a_lasting_idle_error_is_reported_at_a_bounded_rate();
+  test_a_wrapping_flow_counter_is_flow();
   FINISH
 }

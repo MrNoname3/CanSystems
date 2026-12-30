@@ -306,6 +306,31 @@ bool test_keepalive_retries_a_refused_ping() {
   END_IT
 }
 
+bool test_keepalive_ends_the_connection_after_half_a_ping() {
+  IT("ends the connection when only half of a ping went out");
+
+  ShimClient shimClient;
+  shimClient.setAllowConnect(true);
+
+  const uint8_t connack[] = { 0x20U, 0x02U, 0x00U, 0x00U };
+  shimClient.respond(connack, 4U);
+
+  setFakeMillis(baseMs);
+  PubSubClient client(server, 1883U, callback, shimClient);
+  IS_TRUE(client.connect("client_test1"));
+
+  // Whatever followed would be read as the rest of the ping.
+  setFakeMillis(baseMs + (16U * tickMs));
+  shimClient.truncateNextWrite(1U);
+  IS_FALSE(client.loop());
+  IS_FALSE(client.connected());
+  IS_TRUE(client.state() == PubSubClient::State::CONNECTION_LOST);
+  IS_FALSE(client.publish("topic", "payload"));
+
+  clearFakeMillis();
+  END_IT
+}
+
 bool test_keepalive_waits_before_asking_the_client_again() {
   IT("does not ask again within the retry interval after a refusal");
 
@@ -894,6 +919,7 @@ int main() {
   test_keepalive_holds_the_ping_inside_the_keepalive();
   test_keepalive_brings_the_ping_down_with_the_keepalive();
   test_keepalive_retries_a_refused_ping();
+  test_keepalive_ends_the_connection_after_half_a_ping();
   test_keepalive_waits_before_asking_the_client_again();
   test_keepalive_counts_the_pings_the_client_refused();
   test_keepalive_gives_the_ping_interval_back_when_the_keepalive_is_raised();

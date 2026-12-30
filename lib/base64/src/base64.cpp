@@ -9,7 +9,8 @@ uint32_t Base64::decodedLength(const uint8_t input[], uint32_t inputLength) {
   for(int32_t i = static_cast<int32_t>(inputLength) - 1; i >= 0 && input[i] == '='; i--) {
     numEq++;
   }
-  return ((6 * inputLength) / 8) - numEq;
+  const uint32_t unpadded = (6 * inputLength) / 8;
+  return (numEq < unpadded) ? (unpadded - numEq) : 0U;
 }
 
 uint32_t Base64::encodeBase64(const uint8_t input[], uint8_t output[], uint32_t inputLength, uint32_t outputLength) {
@@ -83,7 +84,11 @@ uint32_t Base64::decodeBase64(const uint8_t input[], uint8_t output[], uint32_t 
   uint32_t i = 0U;
   uint8_t A4[4] = { 0U };
 
-  if(outputLength < decodedLength(input, inputLength)) {
+  // Counted from the characters that are decoded: excess padding would make decodedLength() promise
+  // less than they yield.
+  uint32_t dataLength = 0U;
+  while((dataLength < inputLength) && (input[dataLength] != '=')) { dataLength++; }
+  if(outputLength <= (6U * dataLength) / 8U) {
     return 0U; // Output buffer too small
   }
 
@@ -96,9 +101,6 @@ uint32_t Base64::decodeBase64(const uint8_t input[], uint8_t output[], uint32_t 
     }
   }
   if((i > 0U) && !processPartialBlock(A4, i, output, decodedLength_)) { return 0U; }
-  if(decodedLength_ >= outputLength) {
-    return 0U; // Prevent overflow
-  }
   output[decodedLength_] = '\0';
   return decodedLength_;
 }

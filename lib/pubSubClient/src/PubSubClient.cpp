@@ -559,7 +559,14 @@ void PubSubClient::keepAlivePing(uint32_t t) {
   // Not in the packet buffer: the reader may be part way through a message there, and two bytes
   // written over its header would have the rest of it delivered as something else entirely.
   const uint8_t pingReq[2] = { MQTTPINGREQ, 0U };
-  if(tcpClient.write(pingReq, 2U) == 2U) {
+  const size_t sent = tcpClient.write(pingReq, sizeof(pingReq));
+  if(sent == 1U) {
+    // Half a packet ends the connection, exactly as for one built in the buffer.
+    connectionState = State::CONNECTION_LOST;
+    tcpClient.stop();
+    return;
+  }
+  if(sent == sizeof(pingReq)) {
     // Only the first ask of a run starts the clock: the ones after it are the same question again,
     // and the answer that comes back is as old as the question the broker first heard.
     if(!pingOutstanding) { pingSentMs = t; }
@@ -628,6 +635,7 @@ bool PubSubClient::loop() {
       tcpClient.stop();
       return false;
     }
+    if(this->connectionState != State::CONNECTED) { return false; }   // The ping went out in half.
     return pumpReader(t);
   }
   return false;
