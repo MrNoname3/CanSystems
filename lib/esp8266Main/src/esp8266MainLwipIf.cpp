@@ -58,8 +58,14 @@ namespace {
   alignas(4) const char addressText[] PROGMEM = "ip:%d.%d.%d.%d,mask:%d.%d.%d.%d,gw:%d.%d.%d.%d";
   alignas(4) const char closeText[] PROGMEM = ")\n";
 
-  ETSEvent* stationQueue;
-  ETSEvent* accessPointQueue;
+  // The ROM keeps its place in a queue for good, and setting a task up again does not take back
+  // what was posted: a queue outlives its interface, and its task is set up once.
+  struct RxTask {
+    ETSEvent queue[queueLength];
+    bool running = false;
+  };
+  RxTask stationRx;
+  RxTask accessPointRx;
 
   bool isAccessPoint(uint8_t* vif) { return field<uint32_t>(vif, 0xc8) != 0U; }
 
@@ -96,9 +102,10 @@ namespace {
     return sent;
   }
 
-  ETSEvent* queueFor(ETSEvent*& queue, int32_t line) {
-    if(queue == nullptr) { queue = static_cast<ETSEvent*>(pvPortMalloc(sizeof(ETSEvent) * queueLength, sourceFile, line)); }
-    return queue;
+  void startRx(RxTask& rx, ETSTask task, uint8_t priority) {
+    if(rx.running) { return; }
+    rx.running = true;
+    ets_task(task, priority, rx.queue, queueLength);
   }
 
   void printAddresses(const uint32_t* address, const uint32_t* netmask, const uint32_t* gateway) {
@@ -141,14 +148,14 @@ void* eagle_lwip_if_alloc(uint8_t* vif, const uint8_t* mac, const uint32_t* info
       netmask = info[1];
       gateway = info[2];
     }
-    ets_task(stationTask, stationTaskPriority, queueFor(stationQueue, 242), queueLength);
+    startRx(stationRx, stationTask, stationTaskPriority);
     sdkNetifAdd(netif, &address, &netmask, &gateway, vif, initNetif, sdkEthernetInput);
   } else {
     address = info[0];
     netmask = info[1];
     gateway = info[2];
     sdkNetifSetAddr(netif, &address, &netmask, &gateway);
-    ets_task(accessPointTask, accessPointTaskPriority, queueFor(accessPointQueue, 256), queueLength);
+    startRx(accessPointRx, accessPointTask, accessPointTaskPriority);
     sdkNetifAdd(netif, &address, &netmask, &gateway, vif, initNetif, sdkEthernetInput);
     if(dhcps_flag != 0U) {
       dhcps_start(info);
@@ -162,20 +169,8 @@ void* eagle_lwip_if_alloc(uint8_t* vif, const uint8_t* mac, const uint32_t* info
 
 void eagle_lwip_if_free(uint8_t* vif) {
   void*& slot = field<void*>(vif, 0);
-  if(!isAccessPoint(vif)) {
-    sdkNetifRemove(slot);
-    if(stationQueue != nullptr) {
-      vPortFree(stationQueue, sourceFile, 284);
-      stationQueue = nullptr;
-    }
-  } else {
-    if(dhcps_flag != 0U) { dhcps_stop(); }
-    sdkNetifRemove(slot);
-    if(accessPointQueue != nullptr) {
-      vPortFree(accessPointQueue, sourceFile, 295);
-      accessPointQueue = nullptr;
-    }
-  }
+  if(isAccessPoint(vif) && dhcps_flag != 0U) { dhcps_stop(); }
+  sdkNetifRemove(slot);
   if(slot != nullptr) {
     vPortFree(slot, sourceFile, 301);
     slot = nullptr;
