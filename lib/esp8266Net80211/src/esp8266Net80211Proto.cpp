@@ -27,6 +27,7 @@ namespace {
   // Layouts used below, besides those esp8266Net80211Output.cpp lists:
   //  - g_ic + 0x0c the protocol state, + 0x1c bit 10 short slot time, bit 18 ERP, bit 26 TKIP
   //    countermeasures, + 0x18c -> the key of each index, + 0x15c + 0x80 the soft AP's TIM bitmap;
+  //  - a candidate + 0x1e its capabilities, + 0x24 the length of its WPA or RSN element;
   //  - a node + 0x08 bit 4 power save, + 0x1a its AID, + 0xc0 its power-save queue (+ 0 the
   //    frames queued, + 4 the most it holds, + 8 those dropped, + 0x0c / + 0x10 head and tail,
   //    + 0x14 queued ever), + 0xe8 / + 0xe9 the unicast and group key index, + 0xeb + key id the
@@ -49,6 +50,7 @@ namespace {
   constexpr uint32_t flagErp = 0x40000U;
   constexpr uint32_t flagCountermeasures = 0x4000000U;
   constexpr uint32_t nodePowerSave = 0x10U;
+  constexpr uint32_t privacy = 0x10U;             // of a candidate's capabilities and an interface's flags
   constexpr uint32_t psqDefaultLength = 10U;
   constexpr int32_t mgmtCallbackId = Esp8266Pp::txCallbackManagement;
   constexpr uint32_t extIv = 0x20U;
@@ -138,6 +140,10 @@ void ieee80211_mlme_connect_bss(uint8_t* bss, void* /*config*/, uint32_t reassoc
   uint8_t* const vif = field<uint8_t*>(g_ic, 0x10);
   field<uint8_t*>(vif, 0x90) = bss;
   memcpy(vif + 0x48, bss, 6U);
+  // Whether the link encrypts is settled here and stays: a beacon heard later does not change it.
+  const bool encrypted = bss[0x24] != 0U || (field<uint16_t>(bss, 0x1e) & privacy) != 0U;
+  uint32_t& flags = field<uint32_t>(vif, 0x50);
+  flags = encrypted ? (flags | privacy) : (flags & ~privacy);
   Esp8266Wpa::prepareJoin(bss);
   if(reassociate == 0U) {
     if(fresh != 0U) {

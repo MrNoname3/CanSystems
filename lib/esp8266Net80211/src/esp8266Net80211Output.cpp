@@ -211,8 +211,16 @@ namespace {
     return static_cast<uint8_t>(payload[1] >> 5U);
   }
 
-  // Turns the Ethernet frame in m into an 802.11 data frame for the current node; nullptr when the
-  // interface is in neither mode. The access point sends a QoS data frame to a station that
+  // Gives a data frame's buffer back, its pbuf staying the sender's. A pbuf of the PBUF_RAM type
+  // (+ 0x0c, 0) names the buffer at + 0x10, where pbuf_free() looks for a received one.
+  void giveBack(void* m) {
+    uint8_t* const pbuf = field<uint8_t*>(m, 0);
+    if(pbuf[0x0c] == 0U) { field<void*>(pbuf, 0x10) = nullptr; }
+    esf_buf_recycle(m, 1);
+  }
+
+  // Turns the Ethernet frame in m into an 802.11 data frame for the current node; nullptr, with m
+  // given back, when the interface is in neither mode or the key to encrypt with is missing. The access point sends a QoS data frame to a station that
   // associated with WMM, a station's own frames go without QoS control (the SDK's QoS header path
   // stored it at address 0, so the station never had one).
   void* encap(uint8_t* vif, void* m, bool protectEapol) {
@@ -241,10 +249,18 @@ namespace {
     llc[7] = eh[13];
 
     // EAPOL goes in the clear but for the group key handshake (its key info's pairwise bit clear)
-    // and a pairwise rekey, which the supplicant marks.
+    // and a pairwise rekey, which the supplicant marks. Data of an encrypted network that finds no
+    // key, or a link not authorized yet, is dropped: it must not go out in the clear.
+    const bool eapol = (control(m, 0) & 0x100U) != 0U;
+    const bool authorized = (field<uint32_t>(node, 8) & 1U) != 0U;
+    const bool encrypted = (field<uint32_t>(vif, 0x50) & 0x10U) != 0U;
     uint8_t* key = nullptr;
-    if((field<uint32_t>(node, 8) & 1U) != 0U && (field<uint32_t>(vif, 0x50) & 0x10U) != 0U && ((control(m, 0) & 0x100U) == 0U || protectEapol || (bufferOf(m)[0x0e] & 8U) == 0U)) {
-      key = ieee80211_crypto_encap(vif, m);
+    if(encrypted && (!eapol || (authorized && (protectEapol || (bufferOf(m)[0x0e] & 8U) == 0U)))) {
+      key = authorized ? ieee80211_crypto_encap(vif, m) : nullptr;
+      if(key == nullptr) {
+        giveBack(m);
+        return nullptr;
+      }
     }
 
     uint8_t* const wh = bufferOf(m) - headerLength;
@@ -268,7 +284,7 @@ namespace {
       memcpy(wh + 10, netifAddress(vif), 6);
       memcpy(wh + 16, eh + 6, 6);
     } else {
-      esf_buf_recycle(m, 1);
+      giveBack(m);
       return nullptr;
     }
     if((control(m, 0) & 0x400000U) != 0U) { wh[1] |= 0x20U; }
@@ -490,7 +506,10 @@ int32_t ieee80211_output_pbuf(void* netif, void* p) {
     if(field<int32_t>(vif, 0xc8) == 0) { control(m, 4) = 8; }
   }
   m = encap(vif, m, protectEapol);
-  if(m == nullptr) { return 1; }
+  if(m == nullptr) {
+    if(eapol) { sdkPbufFree(p); }
+    return 1;
+  }
 
   const bool notStation = staVif() != vif;
   control(m, 0) |= 0x200U;

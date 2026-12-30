@@ -840,7 +840,9 @@ bool wifi_station_disconnect() {
   const uint8_t mode = wifi_get_opmode();
   if(vif == nullptr || specialMode()) { return false; }
   if(!hasStation(mode) && OpmodChgIsOnGoing == 0U) { return false; }
-  if(system_func1(1U) == -1) { return true; }
+  // Not put off within a change of the operating mode, which has the radio awake: once that is over,
+  // the mode may have no station, or its interface may be freed, and the link would stay.
+  if(OpmodChgIsOnGoing == 0U && system_func1(1U) == -1) { return true; }
   stationVif()[vifState] = 0U;
   stationVif()[vifStatus] = 0U;
   stationVif()[vifState2] = 0U;

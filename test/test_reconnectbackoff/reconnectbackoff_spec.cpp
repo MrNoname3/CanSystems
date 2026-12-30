@@ -62,6 +62,36 @@ bool test_a_corrupted_rung_is_clamped_to_the_ceiling() {
   END_IT
 }
 
+bool test_a_wait_runs_from_the_end_of_the_attempt() {
+  IT("an attempt that takes longer than the wait still owes the whole of the next one");
+  ReconnectBackoff backoff;
+  constexpr uint32_t failedMs = 60000U;                             // The attempt itself went on for far longer than a rung.
+  backoff.onFailure();
+  backoff.startWait(failedMs);
+  IS_FALSE(backoff.isDue(failedMs));
+  IS_FALSE(backoff.isDue(failedMs + ReconnectBackoff::delaysMs[1]));
+  IS_TRUE(backoff.isDue(failedMs + ReconnectBackoff::delaysMs[1] + 1U));
+  END_IT
+}
+
+bool test_a_long_outage_owes_no_wait() {
+  IT("a link that comes back after a long outage may be tried at once");
+  ReconnectBackoff backoff;
+  backoff.startWait(1000U);
+  IS_TRUE(backoff.isDue(1000U + Time::minToMs(10U)));
+  END_IT
+}
+
+bool test_the_wait_survives_the_clock_wrapping() {
+  IT("a wait that spans the wrap of millis() is still a whole wait");
+  ReconnectBackoff backoff;
+  constexpr uint32_t startMs = UINT32_MAX - 1000U;
+  backoff.startWait(startMs);
+  IS_FALSE(backoff.isDue(startMs + 2000U));
+  IS_TRUE(backoff.isDue(startMs + ReconnectBackoff::delaysMs[0] + 1U));
+  END_IT
+}
+
 int main() {
   SUITE("ReconnectBackoff");
   test_the_first_attempt_uses_the_first_rung();
@@ -70,5 +100,8 @@ int main() {
   test_success_starts_the_ladder_over();
   test_a_stored_rung_is_adopted();
   test_a_corrupted_rung_is_clamped_to_the_ceiling();
+  test_a_wait_runs_from_the_end_of_the_attempt();
+  test_a_long_outage_owes_no_wait();
+  test_the_wait_survives_the_clock_wrapping();
   FINISH
 }

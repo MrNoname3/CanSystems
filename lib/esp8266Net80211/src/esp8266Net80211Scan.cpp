@@ -72,7 +72,7 @@ extern "C" {
 //    + 0x1df bit 0 the frequency calibration, + 0x200 / + 0x214 its settings, + 0x218 the
 //    configured SSID's length, + 0x21c the SSID, + 0x243 the password, + 0x2a5 the WEP key,
 //    + 0x2b5 / + 0x2b6 the configured BSSID, + 0x341 the soft AP's channel;
-//  - vif + 0x50 bit 4 "privacy", + 0xd2 the station status;
+//  - vif + 0xd2 the station status;
 //  - a candidate (wl_cnx's): + 6 bit 2 "seen in this scan", + 0x22 / + 0x23 the DTIM period and
 //    count, + 0x78 its channel, 0x118 bytes; a channel: + 8 bit 2 "a probed SSID", bit 3 "a
 //    candidate".
@@ -344,6 +344,7 @@ namespace {
     s.type = 0U;
     clearState(stateRunning | stateFound);
     ets_timer_disarm(&s.channelTimer);
+    ets_timer_disarm(&s.homeTimer);               // cancelled between two channels, the scan has it armed
     s.callback = nullptr;
     if(field<int32_t>(vif, 0x44) == vifStateRun) {
       wDev_SetRxPolicy(2, 0, currentNode());
@@ -415,6 +416,9 @@ namespace {
     sdkPrintf(apLossText);
     if(field<int32_t>(stationVif(), 0x44) == 0) {
       cnx_remove_rc(candidate);
+    } else if(candidate != field<uint8_t*>(stationVif(), 0x90)) {
+      cnx_remove_rc(candidate);                   // the link is another one's and stays
+      return;
     } else {
       (void)wifi_station_disconnect();
     }
@@ -427,6 +431,13 @@ namespace {
   bool contradictsProtectedLink(const uint8_t* candidate, const Input::Beacon& beacon, const uint8_t* bssid) {
     if(candidate == nullptr || candidate != field<uint8_t*>(stationVif(), 0x90) || !Esp8266Wpa::linkProtectsManagement()) { return false; }
     return Scan::securityOf(beacon) != Scan::securityRsn || !Scan::profileMatches(target(), beacon, bssid);
+  }
+
+  // While linked and not scanning, only the access point's own frames come this far. One of them
+  // under another BSSID is no candidate: a link does not end over what it says.
+  bool underAnotherBssid(const uint8_t* bssid) {
+    const uint8_t* const node = field<const uint8_t*>(stationVif(), 0x90);
+    return node != nullptr && !inState(stateRunning) && memcmp(node, bssid, 6) != 0;
   }
 
   // @return false when there is no room for a new candidate.
@@ -632,8 +643,6 @@ void scan_connect_state(void* arg) {
 int32_t scan_check_hidden(const uint8_t* ssidIe) { return Scan::isHidden(ssidIe) ? 1 : 0; }
 
 int32_t scan_profile_check(const uint8_t* wh, const Input::Beacon* params) {
-  uint8_t* const vif = stationVif();
-  field<uint32_t>(vif, 0x50) &= ~0x10U;
   if(g_ic[0x18] == 2U) { return 1; }
   if(!Scan::profileMatches(target(), *params, wh + 16)) { return 0; }
   g_ic[0x23c] = 1U;
@@ -643,16 +652,13 @@ int32_t scan_profile_check(const uint8_t* wh, const Input::Beacon* params) {
   auth_type = static_cast<uint8_t>(previous | (auth_type & 0x0fU));
   const uint8_t security = Scan::securityOf(*params);
   if(security == Scan::securityRsn) {
-    field<uint32_t>(vif, 0x50) |= 0x10U;
     (void)ieee80211_parse_rsn(params);
   } else if(!legacySecurity) {
     return 0;
   } else if(security == Scan::securityWpa) {
-    field<uint32_t>(vif, 0x50) |= 0x10U;
     (void)ieee80211_parse_wpa(params);
-  } else if(security == Scan::securityWep) {
-    if(!useWepKey()) { return 0; }
-    field<uint32_t>(vif, 0x50) |= 0x10U;
+  } else if(security == Scan::securityWep && !useWepKey()) {
+    return 0;
   }
   auth_type = static_cast<uint8_t>(previous | security);
   return 1;
@@ -672,7 +678,7 @@ int32_t scan_parse_beacon(void* m, Input::Beacon* params, int32_t probeResponse)
   if(hook != nullptr && *hook != nullptr) { (*hook)(params); }
   if(field<uint32_t>(g_ic, 0x218) != 0U && s.requester != requesterUser) {
     uint8_t* const candidate = cnx_rc_search(wh + 16);
-    if(contradictsProtectedLink(candidate, *params, wh + 16)) { return 0; }
+    if(underAnotherBssid(wh + 16) || contradictsProtectedLink(candidate, *params, wh + 16)) { return 0; }
     if(candidate != nullptr || Scan::isCandidate(target(), params->ssid, wh + 16)) {
       if(scan_profile_check(wh, params) != 0) {
         if(!updateCandidate(candidate, m, params, wh, channel, probeResponse)) { return 0; }

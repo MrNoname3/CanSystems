@@ -38,7 +38,7 @@ using namespace Esp8266Wpa;
 
 namespace {
   using u8 = uint8_t;
-  const u8 apMac[6] = { 2, 0x11, 0x22, 0x33, 0x44, 0x55 }, clientMac[6] = { 0x0a, 1, 2, 3, 4, 5 }, peerMac[6] = { 0x18, 0xfe, 0x34, 9, 8, 7 }, all[6] = { 255, 255, 255, 255, 255, 255 };
+  const u8 apMac[6] = { 2, 0x11, 0x22, 0x33, 0x44, 0x55 }, otherBssid[6] = { 2, 0x11, 0x22, 0x33, 0x44, 0x66 }, clientMac[6] = { 0x0a, 1, 2, 3, 4, 5 }, peerMac[6] = { 0x18, 0xfe, 0x34, 9, 8, 7 }, all[6] = { 255, 255, 255, 255, 255, 255 };
   const char ssid[] = "net", password[] = "password";
   constexpr u8 channelNumber = 6U;
 
@@ -106,6 +106,7 @@ namespace {
       n--;
       return *p++;
     }
+    u8 peek() const { return n == 0U ? 0U : *p; }
     size_t take(u8* to, size_t want) {
       if(want > n) { want = n; }
       if(want == 0U) { return 0U; }
@@ -147,11 +148,11 @@ namespace {
     return n;
   }
 
-  void capabilities(Frame& f, bool beacon) {
+  void capabilities(Frame& f, bool beacon, bool open = false) {
     bytes(f, 1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24);
     if(beacon) { bytes(f, 3, 1, channelNumber); }
     bytes(f, 50, 4, 0x30, 0x48, 0x60, 0x6c);
-    if(beacon) {
+    if(beacon && !open) {
       u8 rsn[80] = {};
       add(f, rsn, rsnOf(ap, rsn));
       bytes(f, 42, 1, 0);
@@ -164,14 +165,15 @@ namespace {
     bytes(f, 0xdd, 24, 0, 0x50, 0xf2, 2, 1, 1, 0, 0, 3, 0xa4, 0, 0, 0x27, 0xa4, 0, 0, 0x42, 0x43, 0x5e, 0, 0x62, 0x32, 0x2f, 0);
   }
 
-  void beacon(Frame& f, bool probe) {
-    header(f, probe ? 0x50 : 0x80, 0, probe ? own[0] : all, apMac, apMac);
+  // open: of another name and without security; other: under another BSSID, though the access point sent it.
+  void beacon(Frame& f, bool probe, bool open = false, bool other = false) {
+    header(f, probe ? 0x50 : 0x80, 0, probe ? own[0] : all, apMac, other ? otherBssid : apMac);
     const uint32_t t[2] = { worldNow(), 0U };
     add(f, t, 8);
-    bytes(f, 100, 0, 0x31, 0x04);
-    bytes(f, 0, 3, 'n', 'e', 't');
+    bytes(f, 100, 0, open ? 0x21 : 0x31, 0x04);
+    bytes(f, 0, 3, 'n', 'e', open ? 'w' : 't');
     if(!probe) { bytes(f, 5, 4, 0, 1, 0, 0); }
-    capabilities(f, true);
+    capabilities(f, true, open);
   }
 
   Frame* reserve() {
@@ -193,6 +195,11 @@ namespace {
   // filters: the MAC's filter bits when not zero; status: what it says of the frame.
   bool snifferOn = false;                         // it copies a fixed length out of the receive buffer
   bool openAccessPoint = false;                   // set so by a call: plain data is right then
+  bool wasOpen = false;                           // it has been: what it sent then may still wait
+  bool stationWasOpen = false;                    // the station has been set to join a network without a password
+  uint32_t burst = 0U;                            // frames yet to arrive before the chip looks at any
+  bool unseen = false;                            // some have, and it has not
+  u8 modeInHandler = 0U;                          // the operating mode the next handler sets, and 4; + 8 it ends there
 
   // cppcheck-suppress constParameterPointer ; it points at a function
   bool timerRuns(ETSTimerFunc* fn) {
@@ -234,7 +241,16 @@ namespace {
     if(frame[0] == 0xd0U && (frame[1] & 0x40U) != 0U) { protectedAction = true; }
     memset(welcomed, 0, 6);                         // an answer the radio held back is not this frame's
     if(!worldReceive(reinterpret_cast<const u8*>(rx), whole, n, snifferOn)) { return false; }
+    if(burst != 0U) {
+      burst--;
+      unseen = true;
+      return true;
+    }
     worldRun();
+    if(unseen) {                                  // which of them did what cannot be told
+      unseen = false;
+      return true;
+    }
     const bool data = (frame[0] & 0x0cU) == 8U, plain = (frame[1] & 0x40U) == 0U;
     if(data && delivered != before && (plain || status != 0U) && !(openAccessPoint && (!station || memcmp(frame + 4, own[1], 6) == 0))) { broken(plain ? "an unprotected data frame reached lwIP" : "a data frame the MAC rejected reached lwIP"); }
     if(station && ap.pmf && ap.done && linked && plain && (frame[0] == 0xc0U || frame[0] == 0xa0U) && disconnects != lost) { broken("an unprotected deauthentication ended a link with PMF"); }
@@ -442,6 +458,18 @@ namespace {
     }
   }
 
+  // What an application's handler may do: sets the operating mode and sets it back, so that the
+  // interfaces go and come with frames on their way to lwIP and to the air. Or it thinks again.
+  void changeMode() {
+    if(modeInHandler == 0U) { return; }
+    const u8 mode = modeInHandler & 3U, before = wifi_get_opmode();
+    const bool again = (modeInHandler & 8U) != 0U;
+    modeInHandler = 0U;
+    (void)wifi_set_opmode_current(mode);
+    (void)wifi_set_opmode_current(before);
+    if(again) { (void)wifi_set_opmode_current(mode); }
+  }
+
   void eventSeen(System_Event_t* e) {
     touch(e, 44);
     if(worldVerbose) { fprintf(stderr, "event %u\n", e->event); }
@@ -452,6 +480,7 @@ namespace {
     }
     if(e->event == EVENT_STAMODE_CONNECTED) { connected = true; }
     if(e->event == EVENT_SOFTAPMODE_STADISCONNECTED) { stationsLost++; }
+    changeMode();
   }
   void scanSeen(void* list, STATUS status) {
     uint32_t n = 0U;
@@ -467,6 +496,7 @@ namespace {
     touch(data, n);
     if(worldVerbose) { fprintf(stderr, "esp-now: %u bytes\n", n); }
     if(requireProtection && !protectedAction && get_iav_key(mac, 0U) != nullptr) { broken("a plain ESP-NOW frame passed for a protected one"); }
+    changeMode();
   }
   void espnowSent(u8* mac, u8 status) {
     touch(mac, 6);
@@ -591,7 +621,7 @@ namespace {
         c.ssid_hidden = (a >> 2U) & 1U;
         c.max_connection = (a >> 3U) % 9U;
         c.beacon_interval = 100U;
-        if(wifi_softap_set_config_current(&c)) { openAccessPoint = c.authmode == AUTH_OPEN; }
+        if(wifi_softap_set_config_current(&c)) { wasOpen |= openAccessPoint = c.authmode == AUTH_OPEN; }
         break;
       }
       case 14U: {
@@ -600,7 +630,7 @@ namespace {
         memcpy(c.password, password, (a & 2U) != 0U ? 8U : 0U);
         c.bssid_set = (a >> 2U) & 1U;
         memcpy(c.bssid, apMac, 6);
-        (void)wifi_station_set_config_current(&c);
+        if(wifi_station_set_config_current(&c)) { stationWasOpen |= c.password[0] == 0U; }
         break;
       }
       case 15U: touched += static_cast<uint32_t>(wifi_station_get_rssi()); break;
@@ -740,6 +770,14 @@ namespace {
   void moreStep(In& in) {
     static Frame f;
     const u8 which = in.byte(), a = in.byte();
+    if(which >= 252U) {                           // the next frames arrive together
+      burst = 1U + a % 4U;
+      return;
+    }
+    if(which >= 248U) {                           // the next handler sets the operating mode
+      modeInHandler = static_cast<u8>(4U | (a & 3U) | ((a & 4U) << 1U));
+      return;
+    }
     switch(which % 12U) {
       case 0U:                                    // a PS-Poll: a header of 16 bytes
         f.n = 0U;
@@ -852,7 +890,7 @@ namespace {
         break;
       }
       case 2U:                                    // a beacon or probe response with changes
-        beacon(f, (op & 128U) != 0U);
+        beacon(f, (op & 128U) != 0U, (in.peek() & 64U) != 0U, (in.peek() & 128U) != 0U);
         changes(in, f, 24U);
         (void)send(f.b, f.n);
         break;
@@ -999,6 +1037,7 @@ namespace {
 
   void startStation(u8 akm) {
     station = true;
+    wasOpen = openAccessPoint = true;             // the chip's own one, as long as nobody configures it
     ap.akm = akm;
     ap.pmf = akm == 8U;
     Crypto::pbkdf2Sha1(reinterpret_cast<const u8*>(password), 8, reinterpret_cast<const u8*>(ssid), 3, ap.pmk);
@@ -1014,6 +1053,7 @@ namespace {
 
   void startAccessPoint(u8 akm, bool beside) {
     station = beside;
+    wasOpen = openAccessPoint = false;
     client.akm = akm;
     client.pmf = akm == 8U;
     Crypto::pbkdf2Sha1(reinterpret_cast<const u8*>(password), 8, reinterpret_cast<const u8*>("softa"), 5, client.pmk);
@@ -1069,9 +1109,12 @@ void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
   }
   if(worldVerbose) { fprintf(stderr, "%u.%03u <- %02x%02x %zu bytes to %02x..%02x\n", worldNow() / 1000000U, worldNow() / 1000U % 1000U, f[0], f[1], n, f[4], f[9]); }
   if(n < 24U) { return; }
+  const uint32_t told = (*reinterpret_cast<uint32_t* const*>(reinterpret_cast<const u8*>(buffer) + 0x24))[4];
+  if((told & 1U) != 0U && f[0] != 0x40U) { broken("the end of another frame told as a probe request's"); }
   if(!sentFreely && memcmp(f + 10, own[0], 6) != 0 && memcmp(f + 10, own[1], 6) != 0) { broken("a frame sent under another's address"); }
   const u8 subtype = f[0];
   if(subtype == 0xb0U && n >= 30U && memcmp(f + 24, "\0\0\2\0\0\0", 6) == 0) { memcpy(welcomed, f + 4, 6); }
+  if((subtype == 0xc0U || subtype == 0xa0U) && memcmp(welcomed, f + 4, 6) == 0) { memset(welcomed, 0, 6); }   // and told otherwise
   const bool toClient = memcmp(f + 4, clientMac, 6) == 0;
   if(subtype == 0xd0U && (f[1] & 0x40U) != 0U && answersQuery) {
     answerQuery(f, n, toClient);
@@ -1092,6 +1135,7 @@ void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
     }
     return;
   }
+  if(!sentFreely && (subtype & 0x4cU) == 8U && (f[1] & 0x40U) == 0U && !((f[1] & 3U) == 1U ? stationWasOpen : wasOpen)) { broken("data left unprotected"); }
   if(station && !toClient) {
     if(subtype == 0x40U) {
       Frame* const r = reserve();
@@ -1202,12 +1246,19 @@ extern "C" int LLVMFuzzerInitialize(int*, char***) {
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* p, size_t n) {
   worldRestore(0);
   In in = { p, n };
-  for(uint32_t steps = 0U; in.n != 0U && steps < 64U; steps++) {
+  const uint32_t begun = worldNow();              // a quarter of an hour: the heap gives no address out twice, and runs out
+  for(uint32_t steps = 0U; in.n != 0U && steps < 64U && worldNow() - begun < 900000000U; steps++) {
     step(in);
+    if(unseen && in.n != 0U) { continue; }
     worldRun();
     if(pmc[54] != 0U || pmc[55] != 0U || pmc[56] != 0U) { broken("a null frame counted as out when none is"); }
     const uint8_t* const vif = *reinterpret_cast<uint8_t* const*>(g_ic + 0x10);
     if(Esp8266Wpa::status().completed && (vif == nullptr || *reinterpret_cast<uint8_t* const*>(vif + 0x90) == nullptr)) { broken("a link outlives its access point's node"); }
+    const uint8_t* const softAp = *reinterpret_cast<uint8_t* const*>(g_ic + 0x14);
+    if(softAp != nullptr && (softAp[0xd3] & 1U) != 0U && (wifi_get_opmode() & SOFTAP_MODE) == 0U) { broken("the soft AP runs in a mode without one"); }
+    wifi_country_t country = {};
+    (void)wifi_get_country(&country);
+    if(country.schan == 0U || country.nchan == 0U || country.schan + country.nchan > 15U) { broken("a country in force without channels"); }
   }
   // A scan or a probe takes the radio off the home channel and brings it back: the longest, a
   // passive scan of all channels, within 5.1 seconds.

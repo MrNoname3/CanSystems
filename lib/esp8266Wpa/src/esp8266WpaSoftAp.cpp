@@ -125,9 +125,9 @@ namespace {
   bool storeKeyEntry(size_t entry, uint32_t keyIndex, const uint8_t* address, const uint8_t* key) {
     const uint32_t hardwareIndex = static_cast<uint32_t>(entry) + 1U;
     uint8_t** const slot = keyEntry(entry);
-    free(*slot);
-    *slot = static_cast<uint8_t*>(calloc(1U, keyEntrySize));
+    if(*slot == nullptr) { *slot = static_cast<uint8_t*>(malloc(keyEntrySize)); }
     if(*slot == nullptr) { return false; }
+    memset(*slot, 0, keyEntrySize);
     *reinterpret_cast<uint8_t**>(*slot + keyEntryCipher) = sdkCipherCcmp;
     *reinterpret_cast<uint16_t*>(*slot) = static_cast<uint16_t>(hardwareIndex);
     Esp8266Wpa::installAccessPointKey(keyIndex, address, hardwareIndex, key);
@@ -249,7 +249,7 @@ namespace {
     uint8_t* const node = static_cast<uint8_t*>(cnx_node_search(broadcast));
     if(node == nullptr) { return false; }
     const size_t entry = static_cast<size_t>(keyId) + 2U;
-    if(!server->cipher.setGroup(keyId, gtk) || !storeKeyEntry(entry, keyId, broadcast, gtk)) { return false; }
+    if(!storeKeyEntry(entry, keyId, broadcast, gtk) || !server->cipher.setGroup(keyId, gtk)) { return false; }
     node[233] = static_cast<uint8_t>(keyId + 1U);
     server->groupKeyId = keyId;
     return true;

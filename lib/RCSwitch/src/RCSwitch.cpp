@@ -400,6 +400,8 @@ bool RCSwitch::receiveProtocol(const int32_t p, uint32_t changeCount) {
   // with invertedSignal true it starts at element 2 (low level).
   // Correct for the preamble and the header.
   const uint32_t firstDataTiming = BeginData + FirstTiming;
+  // Too few pulses to hold data: what lies behind them in the buffer is an earlier frame's.
+  if(changeCount <= firstDataTiming + 1U) { return false; }
   uint32_t bitChangeCount = changeCount - firstDataTiming - 1U + static_cast<uint32_t>(pro.invertedSignal);
   if(bitChangeCount > 128U) {
     bitChangeCount = 128;

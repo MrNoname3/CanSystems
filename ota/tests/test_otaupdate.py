@@ -1622,14 +1622,14 @@ def test_upload_port_is_refused_for_the_mqtt_actions() -> None:
 # itself. FileTransfer/CommandSender never see any of this - the base class hooks default to
 # a no-op, confirmed at the end of this section.
 
-def _fake_message(topic: str, payload: "Dict[str, Any] | str") -> Any:
+def _fake_message(topic: str, payload: "Dict[str, Any] | str | bytes") -> Any:
     """Stands in for paho's MQTTMessage: only .topic and .payload matter to _on_message."""
     class _Msg:
         pass
     msg = _Msg()
     msg.topic = topic  # type: ignore[attr-defined]
     body = json.dumps(payload) if isinstance(payload, dict) else payload
-    msg.payload = body.encode()  # type: ignore[attr-defined]
+    msg.payload = body if isinstance(body, bytes) else body.encode()  # type: ignore[attr-defined]
     return msg
 
 
@@ -1701,6 +1701,36 @@ def test_offline_availability_sets_the_seen_flag(tmp_path: Path) -> None:
     updater = _make_ota_updater(tmp_path)
     updater._on_message(None, None, _fake_message(updater.device_config.availability_topic, {"state": "offline"}))
     assert updater._saw_offline_since_start is True
+
+
+# JSON that is no object, text that is not UTF-8, and nesting deeper than the parser follows.
+_ODD_PAYLOADS = [b"[1]", b"5", b"null", b'"online"', b"\xff\xfe", b"[" * 200000]
+
+
+@pytest.mark.parametrize("payload", _ODD_PAYLOADS, ids=lambda p: repr(p[:8]))
+def test_a_device_cannot_end_the_run_with_an_odd_payload(tmp_path: Path, payload: bytes) -> None:
+    config = ota.MQTTConfig(host="broker")
+    updater = _make_ota_updater(tmp_path)
+    for topic in (updater.device_config.availability_topic, updater.device_config.info_topic):
+        updater._on_message(None, None, _fake_message(topic, payload))
+    assert (updater._latest_availability, updater._latest_info) == (None, None)
+    updater._on_message(None, None, _fake_message(updater.device_config.receive_topic, payload))
+    assert updater.state == ota.TransferState.ERROR
+
+    status = ota.FleetStatus(config)
+    for topic in ("iot/dtos/AABBCCDDEEFF/availability", "iot/dtos/AABBCCDDEEFF/info"):
+        status._on_message(None, None, _fake_message(topic, payload))
+    assert "unknown" in ota.format_fleet_status(status.entries, [])
+
+    presence = ota.CanNodePresence(config, "AABBCCDDEEFF", ["alert1"], timeout_per_node=1.0)
+    presence._on_message(None, None, _fake_message("iot/dtos/AABBCCDDEEFF/alert1/availability", payload))
+    assert presence.online == set()
+
+
+def test_fleet_status_prints_a_state_that_is_no_text() -> None:
+    status = ota.FleetStatus(ota.MQTTConfig(host="broker"))
+    status._on_message(None, None, _fake_message("iot/dtos/AABBCCDDEEFF/availability", {"state": 5}))
+    assert "  5 " in ota.format_fleet_status(status.entries, [])
 
 
 def test_on_message_survives_malformed_availability_json(tmp_path: Path) -> None:

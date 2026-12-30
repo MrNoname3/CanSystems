@@ -116,10 +116,12 @@ namespace {
   using Task = void (*)(Event*);
   using Isr = void (*)(void*, void*);
   struct State {
+    // As the ROM keeps them: the events lie in the caller's memory, and pending is a bit of its own.
     struct Queue {
       Task fn;
-      uint32_t length, head, count;
-      Event events[64];
+      Event* events;
+      uint8_t length, post, fetch, used;
+      bool pending;
     } tasks[40];
     struct {
       Isr fn;
@@ -190,10 +192,13 @@ namespace {
   bool runTask() {
     for(int32_t prio = 39; prio >= 0; prio--) {
       State::Queue& t = s.tasks[prio];
-      if(t.fn == nullptr || t.count == 0U) { continue; }
-      Event e = t.events[t.head];
-      t.head = (t.head + 1U) % 64U;
-      t.count--;
+      if(!t.pending) { continue; }
+      if(t.used == 0U) { die("a task runs whose queue was set up again with events in it"); }
+      Event e = t.events[t.fetch];
+      t.fetch++;
+      if(t.fetch == t.length) { t.fetch = 0U; }
+      t.used--;
+      if(t.used == 0U) { t.pending = false; }
       t.fn(&e);
       return true;
     }
@@ -457,16 +462,19 @@ void fz_free(const void* p) { give(p, __builtin_return_address(0)); }
 void* fz_new(size_t n, const void*) { return take(n, false, nullptr, 0, __builtin_return_address(0)); }
 void fz_delete(const void* p, size_t) { give(p, __builtin_return_address(0)); }
 
-bool ets_task(Task fn, uint32_t prio, Event*, uint32_t length) {
-  s.tasks[prio & 0xffU].fn = fn;
-  s.tasks[prio & 0xffU].length = length;
+bool ets_task(Task fn, uint32_t prio, Event* events, uint32_t length) {
+  const bool pending = s.tasks[prio & 0xffU].pending;
+  s.tasks[prio & 0xffU] = { fn, events, static_cast<uint8_t>(length), 0U, 0U, 0U, pending };
   return true;
 }
 bool ets_post(uint32_t prio, uint32_t sig, uint32_t par) {
   State::Queue& t = s.tasks[prio & 0xffU];
-  if(t.fn == nullptr || t.count >= t.length || t.count == 64U) { return true; }   // true: not posted
-  t.events[(t.head + t.count) % 64U] = { sig, par };
-  t.count++;
+  if(t.used >= t.length) { return true; }          // true: not posted
+  t.events[t.post] = { sig, par };
+  t.post++;
+  if(t.post == t.length) { t.post = 0U; }
+  t.used++;
+  if(t.used == 1U) { t.pending = true; }
   return false;
 }
 void ets_isr_attach(int32_t i, Isr fn, void* argument) { s.isrs[i & 15] = { fn, argument }; }

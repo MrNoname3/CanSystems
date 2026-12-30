@@ -1765,27 +1765,24 @@ namespace {
 }  // namespace
 
 int32_t ppInstallKey(int32_t algorithm, const uint8_t* address, int32_t keyIndex, int32_t /*setTx*/, const uint8_t* sequence, int32_t sequenceLength, const uint8_t* key, int32_t keyLength, int32_t entry) {
-  uint8_t** slot = nullptr;
-  if(entry < hardwareKeyEntries) {
-    // Group keys alternate between two hardware entries, so the old key stays usable until the
-    // new one is in.
-    uint8_t* const node = *reinterpret_cast<uint8_t**>(vif() + 0x90);
-    const uint8_t previous = node[233];
-    const uint8_t toggled = ((previous == 0xffU) || (previous == 1U)) ? 0U : 1U;
+  uint8_t* const node = *reinterpret_cast<uint8_t**>(vif() + 0x90);
+  const bool group = entry < hardwareKeyEntries;
+  // Group keys alternate between two hardware entries, so the old key stays usable until the
+  // new one is in.
+  const uint8_t toggled = (group && (node[233] != 0xffU) && (node[233] != 1U)) ? 1U : 0U;
+  uint8_t** const slot = reinterpret_cast<uint8_t**>(group ? (g_ic + 0x18c + toggled * 4U) : (g_ic + 0x188 + static_cast<uint32_t>(entry) * 4U));
+  // A rekey takes the entry there is, and without heap for a first one nothing is changed.
+  if(*slot == nullptr) { *slot = static_cast<uint8_t*>(malloc(keyEntrySize)); }
+  uint8_t* const keyEntry = *slot;
+  if(keyEntry == nullptr) { return -1; }
+  if(group) {
     node[233] = toggled;
     node[235 + entry] = toggled;
     wDev_remove_KeyEntry(toggled + 2);
     (void)ic_set_key(0, algorithm, keyIndex, address, toggled + 2, key, keyLength);
-    slot = reinterpret_cast<uint8_t**>(g_ic + 0x18c + toggled * 4U);
-    if(*slot == nullptr) { *slot = static_cast<uint8_t*>(malloc(keyEntrySize)); }
   } else {
     (void)ic_set_key(0, algorithm, keyIndex, address, entry + 1, key, keyLength);
-    slot = reinterpret_cast<uint8_t**>(g_ic + 0x188 + static_cast<uint32_t>(entry) * 4U);
-    free(*slot);
-    *slot = static_cast<uint8_t*>(malloc(keyEntrySize));
   }
-  uint8_t* const keyEntry = *slot;
-  if(keyEntry == nullptr) { return 0; }
   memset(keyEntry, 0, keyEntrySize);
   void* cipher = nullptr;
   if(algorithm == algorithmCcmp) {

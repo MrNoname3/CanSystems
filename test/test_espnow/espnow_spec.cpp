@@ -466,7 +466,7 @@ bool test_sending() {
   IS_EQUAL(sent.size(), 1U);
   IS_TRUE(sent[0].vif == vifs[0]);
   IS_TRUE(sent[0].encrypted);
-  IS_EQUAL(sent[0].callbackId, 0U);
+  IS_EQUAL(sent[0].callbackId, 7U);                                 // Also with no callback: 0 is the probe requests' number.
   IS_TRUE((sent[0].element == Bytes{ 221U, 7U, 0x18U, 0xfeU, 0x34U, 4U, 1U, 'h', 'i' }));
   (void)esp_now_register_send_cb(onStatus);
   IS_EQUAL(esp_now_send(nullptr, data.data(), 2), 0);

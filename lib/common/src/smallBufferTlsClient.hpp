@@ -5,7 +5,8 @@
 /// @brief TLS client that receives into a small buffer when the server agrees to send small records.
 /// @details The buffer size is offered to the server as the maximum fragment length. A server that
 /// does not take the offer may send records of any size up to the protocol's 16 KiB, so the client
-/// then connects once more with room for those and keeps that size until the device restarts.
+/// then connects once more with room for those. It keeps that size until the device restarts, once a
+/// completed handshake has shown that it is the server that needs it.
 /// Only the memory differs between the two: the versions, suites and trust anchors are the same.
 /// @tparam Base The BearSSL client of the ESP8266 core; a parameter so that a host test can stand in.
 template<typename Base>
@@ -22,10 +23,13 @@ public:
   /// @return 1 when the connection is up; otherwise, 0.
   int connect(const char* host, uint16_t port) override {
     int32_t result = attempt(host, port);
-    if(!fullBuffer && serverSendsLargeRecords(result != 0)) {
+    const bool wasUp = (result != 0);
+    if(!fullBuffer && serverSendsLargeRecords(wasUp)) {
       fullBuffer = true;
       (void)Base::stop();
       result = attempt(host, port);
+      // Before the handshake completes, a large record can come from anyone on the path.
+      fullBuffer = wasUp || (result != 0);
     }
     return result;
   }

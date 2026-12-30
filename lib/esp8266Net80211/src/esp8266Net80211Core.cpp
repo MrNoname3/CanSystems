@@ -361,7 +361,7 @@ uint32_t ieee80211_regdomain_is_active_scan(uint32_t ieee) {
 
 // The access point's country from its Country element `ie` (null without one) into `node`.
 // Returns 1 when the configured country stays in force or the element gave one, 0 otherwise; an
-// element with more than one subband, or one past channel 14, gives none.
+// element with more than one subband, or one without channels or past channel 14, gives none.
 uint32_t ieee80211_regdomain_update(uint8_t* node, const uint8_t* ie) {
   if(g_ic[0x135] == countryConfigured) { return 1U; }
   if(node == nullptr) { return 0U; }
@@ -374,7 +374,7 @@ uint32_t ieee80211_regdomain_update(uint8_t* node, const uint8_t* ie) {
   for(int32_t i = 0; i < subbands; ++i) {
     const uint8_t first = ie[5 + (3 * i)];
     const uint8_t count = ie[6 + (3 * i)];
-    if((first <= 14U) && ((first + count) < 16)) {
+    if((first <= 14U) && (count != 0U) && ((first + count) < 16)) {
       parsed[3] = first;
       parsed[4] = count;
     }
