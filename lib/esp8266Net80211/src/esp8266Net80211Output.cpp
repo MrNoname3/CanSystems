@@ -249,11 +249,14 @@ namespace {
     llc[7] = eh[13];
 
     // EAPOL goes in the clear but for the group key handshake (its key info's pairwise bit clear)
-    // and a pairwise rekey, which the supplicant marks.
+    // and a pairwise rekey, which the supplicant marks. Data of an encrypted network that finds no
+    // key, or a link not authorized yet, is dropped: it must not go out in the clear.
+    const bool eapol = (control(m, 0) & 0x100U) != 0U;
+    const bool authorized = (field<uint32_t>(node, 8) & 1U) != 0U;
+    const bool encrypted = (field<uint32_t>(vif, 0x50) & 0x10U) != 0U;
     uint8_t* key = nullptr;
-    if((field<uint32_t>(node, 8) & 1U) != 0U && (field<uint32_t>(vif, 0x50) & 0x10U) != 0U && ((control(m, 0) & 0x100U) == 0U || protectEapol || (bufferOf(m)[0x0e] & 8U) == 0U)) {
-      key = ieee80211_crypto_encap(vif, m);
-      // Without a key the frame is dropped: it must not go out in the clear.
+    if(encrypted && (!eapol || (authorized && (protectEapol || (bufferOf(m)[0x0e] & 8U) == 0U)))) {
+      key = authorized ? ieee80211_crypto_encap(vif, m) : nullptr;
       if(key == nullptr) {
         giveBack(m);
         return nullptr;
