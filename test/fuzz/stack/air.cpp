@@ -459,6 +459,7 @@ namespace {
   void changeMode() {
     if(modeInHandler == 0U) { return; }
     const u8 mode = modeInHandler & 3U, before = wifi_get_opmode();
+    memset(welcomed, 0, 6);                         // who it was takes the place along
     modeInHandler = 0U;
     (void)wifi_set_opmode_current(mode);
     (void)wifi_set_opmode_current(before);
@@ -1241,6 +1242,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* p, size_t n) {
     if(pmc[54] != 0U || pmc[55] != 0U || pmc[56] != 0U) { broken("a null frame counted as out when none is"); }
     const uint8_t* const vif = *reinterpret_cast<uint8_t* const*>(g_ic + 0x10);
     if(Esp8266Wpa::status().completed && (vif == nullptr || *reinterpret_cast<uint8_t* const*>(vif + 0x90) == nullptr)) { broken("a link outlives its access point's node"); }
+    wifi_country_t country = {};
+    (void)wifi_get_country(&country);
+    if(country.schan == 0U || country.nchan == 0U || country.schan + country.nchan > 15U) { broken("a country in force without channels"); }
   }
   // A scan or a probe takes the radio off the home channel and brings it back: the longest, a
   // passive scan of all channels, within 5.1 seconds.
