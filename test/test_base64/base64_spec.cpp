@@ -169,6 +169,27 @@ bool test_decode_three_chars_no_padding() {
   END_IT
 }
 
+bool test_excess_padding_stays_inside_the_buffer() {
+  IT("a block followed by excess padding never writes past the output buffer");
+  const uint8_t in[] = { 'T', 'W', 'F', 'u', 'T', 'W', 'F', 'u', '=', '=', '=', '=', '=', '=', '=', '=' };
+  uint8_t out[8] = { 0xAAU, 0xAAU, 0xAAU, 0xAAU, 0xAAU, 0xAAU, 0xAAU, 0xAAU };
+  IS_EQUAL(Base64::decodedLength(in, sizeof(in)), 4U);
+  IS_EQUAL(Base64::decodeBase64(in, out, sizeof(in), 4U), 0U);
+  IS_EQUAL(out[4], 0xAAU);
+  IS_EQUAL(out[5], 0xAAU);
+  IS_EQUAL(Base64::decodeBase64(in, out, sizeof(in), sizeof(out)), 6U);
+  END_IT
+}
+
+bool test_padding_alone_decodes_to_nothing() {
+  IT("padding without data has a decoded length of 0");
+  const uint8_t in[] = { '=', '=', '=', '=' };
+  uint8_t out[4] = {};
+  IS_EQUAL(Base64::decodedLength(in, sizeof(in)), 0U);
+  IS_EQUAL(Base64::decodeBase64(in, out, sizeof(in), sizeof(out)), 0U);
+  END_IT
+}
+
 int main() {
   SUITE("Base64");
   test_encoded_length();
@@ -188,5 +209,7 @@ int main() {
   test_decode_zero_length_input();
   test_decode_two_chars_no_padding();
   test_decode_three_chars_no_padding();
+  test_excess_padding_stays_inside_the_buffer();
+  test_padding_alone_decodes_to_nothing();
   FINISH
 }
