@@ -77,6 +77,7 @@ namespace {
   struct Broker final : public Client {
     In* in = nullptr;
     Bytes ready, written;
+    Bytes late;                                     // comes in while the client waits for it
     bool up = false, cut = false;                   // cut: a write was taken in part, so the stream ends there
     uint8_t refuse = 0U;
     bool connect(IPAddress, uint16_t) override { return open(); }
@@ -85,9 +86,10 @@ namespace {
       up = true;
       cut = false;
       ready.clear();
+      late.clear();
       written.clear();
       const uint8_t how = in->u8();
-      if(how != 0U) { ready = { 0x20U, 2U, 0U, 0U }; }
+      if(how != 0U) { ready = { 0x20U, 2U, 0U, static_cast<uint8_t>((how == 2U) ? in->u8() : 0U) }; }
       return how != 1U;
     }
     size_t write(uint8_t b) override { return write(&b, 1U); }
@@ -102,10 +104,25 @@ namespace {
         return part;
       }
       written.insert(written.end(), b, b + n);
+      if((n > 4U) && (b[0] == 0x82U)) { grant(&b[2]); }
       return n;
     }
+    // The answer to a SUBSCRIBE of less than 128 bytes, perhaps after a message or with another id.
+    void grant(const uint8_t* id) {
+      const uint8_t how = in->u8();
+      if((how & 0x10U) != 0U) { ready.insert(ready.end(), { 0x30U, 9U, 0U, 5U, 'i', 'o', 't', '/', 'a', static_cast<uint8_t>(how >> 5U), 'x' }); }
+      if((how & 3U) == 0U) { return; }
+      const uint8_t wrong = ((how & 3U) == 3U) ? 1U : 0U;
+      ready.insert(ready.end(), { 0x90U, 3U, id[0], static_cast<uint8_t>(id[1] ^ wrong), static_cast<uint8_t>((how & 0x0CU) == 0x0CU ? in->u8() : 0U) });
+    }
     int available() override {
-      if(ready.empty()) { pass(250U); }
+      if(ready.empty()) {
+        pass(250U);
+        const size_t n = (late.size() + 1U) / 2U;
+        ready.assign(late.begin(), late.begin() + static_cast<int32_t>(n));
+        late.erase(late.begin(), late.begin() + static_cast<int32_t>(n));
+        return 0;
+      }
       return static_cast<int>(ready.size());
     }
     int read() override {
@@ -127,6 +144,7 @@ namespace {
       if(up) { judge(); }
       up = false;
       ready.clear();
+      late.clear();
     }
     uint8_t connected() override { return (up || !ready.empty()) ? 1U : 0U; }
     operator bool() override { return up; }
@@ -191,7 +209,10 @@ namespace {
           CHECK(now - from <= 20'000U);
         } break;
         case 1U: (void)c->publish("iot/topic", "payload", (op & 0x10U) != 0U); break;
-        case 2U: (void)c->subscribe("iot/stod/#", 1U); break;
+        case 2U: {
+          const bool granted = c->subscribe("iot/stod/#", 1U);
+          CHECK(!granted || (c->state() == PubSubClient::State::CONNECTED));
+        } break;
         case 3U: broker.refuse = in.u8(); break;
         case 4U: broker.up = false; break;          // the link drops; what has arrived is still there
         case 5U: pass(static_cast<uint32_t>(in.u8()) * 100U); break;
@@ -213,14 +234,17 @@ namespace {
             head.push_back(static_cast<uint8_t>((length & 0x7FU) | (length > 0x7FU ? 0x80U : 0U)));
             length >>= 7U;
           } while(length > 0U);
-          if(broker.up) {
+          if(broker.up && broker.late.empty()) {
+            const int32_t whole = static_cast<int32_t>(packet.size());
+            const int32_t now = (op & 0x40U) != 0U ? in.u8() % whole : whole;
             broker.ready.insert(broker.ready.end(), head.begin(), head.end());
-            broker.ready.insert(broker.ready.end(), packet.begin(), packet.end());
+            broker.ready.insert(broker.ready.end(), packet.begin(), packet.begin() + now);
+            broker.late.assign(packet.begin() + now, packet.end());
           }
         } break;
         default: {
           const Bytes more = in.take(in.u8() % 64U);
-          if(broker.up) { broker.ready.insert(broker.ready.end(), more.begin(), more.end()); }
+          if(broker.up && broker.late.empty()) { broker.ready.insert(broker.ready.end(), more.begin(), more.end()); }
         } break;
       }
       const uint32_t from = now;
@@ -297,6 +321,7 @@ namespace {
   void settle(World& w) {                           // whatever was going on runs into its timeout
     LittleFS.reset();
     Update.setWriteSucceeds(true);
+    Update.setEndResult(true);
     for(uint8_t i = 0U; i < 4U; i++) {
       pass(600'000U);
       for(uint8_t k = 0U; k < 10U; k++) { w.run(); }
@@ -318,7 +343,32 @@ namespace {
     while(in.n > 0U) {
       const uint8_t op = in.u8();
       switch(op % 8U) {
-        case 0U: {                                  // a message as the input spells it
+        case 0U: {                                  // a message as the input spells it, or a known one with one thing wrong
+          if((op & 0x40U) != 0U) {
+            static const char* const known[] = {
+              R"({"cmd":"reboot"})",
+              R"({"cmd":"rebootx"})",
+              R"({"cmd":"reboo"})",
+              R"({"cmd":""})",
+              R"({"name":"espFirmware","fileSize":9,"md5":"00000000000000000000000000000000"})",
+              R"({"name":"espFirmware","fileSize":9,"md5":"00000000000000000000000000000000","binId":"native_tes"})",
+              R"({"name":"espFirmware","fileSize":9,"md5":"00000000000000000000000000000000","binId":"native_test1"})",
+              R"({"name":"/config/other.json","fileSize":9,"md5":"00000000000000000000000000000000"})",
+              R"({"name":"","fileSize":9,"md5":"00000000000000000000000000000000"})",
+              R"({"name":"/config/tube.json","fileSize":0,"md5":"00000000000000000000000000000000"})",
+              R"({"name":"/config/tube.json","fileSize":4294967295,"md5":"00000000000000000000000000000000"})",
+              R"({"name":"/config/tube.json","fileSize":9,"md5":"0"})",
+              R"({"name":"/config/tube.json","fileSize":9,"md5":""})",
+              R"({"piece":0,"data":"===="})",
+              R"({"piece":0,"data":"QU=D"})",
+              R"({"piece":0,"data":"QUI"})",
+              R"({"piece":0,"data":"\u0001\u0002\u0003\u0004"})",
+              R"({"piece":0,"data":""})",
+              R"({"piece":4294967295,"data":"QUJD"})",
+            };
+            w.deliver("common", known[in.u8() % (sizeof(known) / sizeof(known[0]))]);
+            break;
+          }
           const Bytes raw = in.take(in.u8() + ((op & 0x80U) != 0U ? 256U : 0U));
           const std::string json(raw.begin(), raw.end());
           JsonDocument doc;
@@ -346,13 +396,23 @@ namespace {
           send(w, sending, piece, piece * 126U);
           piece++;
         } break;
-        case 4U: send(w, sending, in.u8(), in.u8()); break;   // out of turn
+        case 4U: {                                  // out of turn, or longer than a piece may be
+          if((op & 0x80U) != 0U) {
+            w.deliver("common", R"({"piece":)" + std::to_string(piece) + R"(,"data":")" + base64Of(Bytes(120U + in.u8() % 16U, 'x')) + R"("})");
+            break;
+          }
+          send(w, sending, in.u8(), in.u8());
+        } break;
         case 5U: {
           LittleFS.setFailWrite((op & 0x08U) != 0U);
           LittleFS.setFailRead((op & 0x10U) != 0U);
           LittleFS.setFailRename((op & 0x20U) != 0U);
           LittleFS.setFailWriteOpen((op & 0x40U) != 0U);
-          Update.setWriteSucceeds((op & 0x80U) == 0U);
+          const uint8_t update = in.u8();
+          Update.setWriteSucceeds((update & 1U) == 0U);
+          Update.setBeginResult((update & 2U) == 0U);
+          Update.setSetMd5Result((update & 4U) == 0U);
+          Update.setEndResult((update & 8U) == 0U);
         } break;
         case 6U: pass(static_cast<uint32_t>(in.u8()) * 100U); break;
         default: {
@@ -501,8 +561,38 @@ namespace {
           node.flash.setBusy((op & 0x20U) != 0U);
           LittleFS.setFailRead((op & 0x40U) != 0U);
         } break;
-        case 5U: w.deliver("can", R"({"list":true})"); break;
-        case 6U: w.deliver("alert1", R"({"setCanId":)" + std::to_string(in.u8() * 5U) + "}"); break;
+        case 5U: {
+          if((op & 0x80U) != 0U) {                  // an address for a node that has announced itself, or for none
+            uint8_t uid[8] = {};
+            const Bytes d = in.take(8U);
+            if(!d.empty()) { memcpy(uid, d.data(), d.size()); }
+            if((op & 0x40U) != 0U) {
+              const CanHandler::CanFrame f(masterId, static_cast<uint16_t>(CanCmd::ANNOUNCE), static_cast<uint16_t>(0x300U | in.u8()), uid);
+              esp32Can.queueExtendedFrame(f.extId, f.data, 8U);
+              esp32TriggerCanInterrupt();
+              turn(w, node, nullptr);
+            }
+            std::string hex;
+            char two[3] = {};
+            for(uint8_t i = 0U; i < CanIdAssign::uidLength + ((op & 0x20U) != 0U ? 1U : 0U); i++) {
+              (void)snprintf(two, sizeof(two), (op & 0x10U) != 0U ? "%02X" : "%02x", uid[i % 8U]);
+              hex += two;
+            }
+            w.deliver("can", R"({"assign":{"uid":")" + hex + R"(","id":)" + std::to_string((in.u8() << 8U) | in.u8()) + "}}");
+            break;
+          }
+          w.deliver("can", R"({"list":true})");
+        } break;
+        case 6U: {
+          if((op & 0x80U) != 0U) {                  // the image is not replaced under the one who reads it
+            const bool inUse = OtaRegistry::isFileInUse(name.c_str());
+            w.deliver("common", R"({"name":")" + name + R"(","fileSize":3,"md5":"f561aaf6ef0bf14d4208bb46a4ccb3ad"})");
+            w.deliver("common", R"({"piece":0,"data":"eHh4"})");
+            CHECK(!inUse || (LittleFS.fileContent(name.c_str()) == std::string(image.begin(), image.end())));
+            break;
+          }
+          w.deliver("alert1", R"({"setCanId":)" + std::to_string(in.u8() * 5U) + "}");
+        } break;
         default: {
           for(uint8_t i = 0U; i < 8U; i++) {
             pass(10U);
@@ -521,11 +611,11 @@ namespace {
     LittleFS.setFailRead(false);
     std::string good;
     for(uint32_t i = 0U; i < 400U; i++) { good.push_back(static_cast<char>(i * 7U)); }
-    LittleFS.setFile(name.c_str(), good);
     for(uint32_t i = 0U; i < 1500U; i++) {
       pass(500U);
       turn(w, node, nullptr);
     }
+    LittleFS.setFile(name.c_str(), good);           // only now: a transfer may still have had its file to put in place
     const uint32_t before = node.boots;
     OtaRegistry::queueForFile(name.c_str());
     for(uint32_t i = 0U; (i < 1000U) && (node.boots == before); i++) {
@@ -567,8 +657,20 @@ namespace {
       return;
     }
     LittleFS.reset();
-    const Bytes text = in.take(in.n);
-    LittleFS.setFile(FileName::getMqttServerCredentialsLocation(), std::string(text.begin(), text.end()));
+    std::string file;
+    if((what & 4U) != 0U) {                         // the keys are right, their values anything
+      JsonDocument doc;
+      for(const char* key : { "ssid", "password", "mqttUserName", "mqttPassword", "mqttServerUrl" }) {
+        const Bytes value = in.take(in.u8() % 140U);
+        doc[key] = std::string(value.begin(), value.end());
+      }
+      doc["mqttServerPort"] = (in.u8() << 8U) | in.u8();
+      (void)serializeJson(doc, file);
+    } else {
+      const Bytes text = in.take(in.n);
+      file.assign(text.begin(), text.end());
+    }
+    LittleFS.setFile(FileName::getMqttServerCredentialsLocation(), file);
     char ssid[ConfigHandler::getMaxWifiSsidSize()] = {}, password[ConfigHandler::getMaxWifiPasswordSize()] = {};
     if(ConfigHandler::getWifiConfig(ssid, password) == 0U) {
       CHECK((strnlen(ssid, sizeof(ssid)) - 1U) < (sizeof(ssid) - 1U));
