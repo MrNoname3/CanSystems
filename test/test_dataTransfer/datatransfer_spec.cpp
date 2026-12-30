@@ -1,5 +1,6 @@
 #include "dataTransfer.hpp"
 #include "Arduino.h"
+#include "Esp.h"
 #include "LittleFS.h"
 #include "Update.h"
 #include "MD5Builder.h"
@@ -758,6 +759,21 @@ bool test_the_cleanup_of_a_file_leaves_an_open_image_alone() {
   END_IT
 }
 
+bool test_firmware_that_does_not_fit_is_refused_before_the_updater() {
+  IT("firmware larger than the space for it is refused without asking the Updater");
+  resetEnv();
+  DataTransfer dt(onCheckOk);
+  const uint32_t space = ESP.getFreeSketchSpace();
+  for(const uint32_t size : { space + 1U, UINT32_MAX - 4095U, UINT32_MAX - 4094U, UINT32_MAX }) {
+    IS_FALSE(dt.begin(size, kMd5, fwName()));
+    IS_EQUAL(dt.getErrorCode(), Err::NOT_ENOUGH_STORAGE);
+    IS_FALSE(Update.isOpen());
+    IS_FALSE(dt.isFirmwareTransfer());
+  }
+  IS_TRUE(dt.begin(space, kMd5, fwName()));
+  END_IT
+}
+
 int main() {
   SUITE("DataTransfer");
   test_md5_builder_matches_known_vectors();
@@ -812,5 +828,6 @@ int main() {
   test_a_file_that_cannot_be_read_back_is_not_published();
   test_a_failure_is_told_once_and_only_when_there_was_one();
   test_the_cleanup_of_a_file_leaves_an_open_image_alone();
+  test_firmware_that_does_not_fit_is_refused_before_the_updater();
   FINISH
 }
