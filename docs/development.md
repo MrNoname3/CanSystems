@@ -181,6 +181,9 @@ PRs would land where they cannot be merged.
   `python scripts/fuzz_stack.py [--seconds 60] [--scenario N]`: every source of the ESP8266 Wi-Fi
   libraries but the PHY's, as one 32-bit program around an imitated chip. Worth a run after a change
   to any of them; the script's docstring has the scenarios.
+- **Application fuzzing:** `python scripts/fuzz_app.py [--seconds 60] [--target N]` does the same, weekly
+  too, for what the application reads: MQTT, its messages and file transfer, the CAN bus with an update
+  running, the configuration files, the 433 MHz receiver and the pump.
 - **Wi-Fi security bench:** `pio run -e esp8266_wifi_bench -t upload`, then `pio device monitor`,
   runs `lib/esp8266Wpa` on its own and prints its status every 3 s: the AKM (8 SAE, 6 PSK-SHA256,
   2 PSK), PMF, H2E, and what the frame filter dropped. It joins the device's configured network,
