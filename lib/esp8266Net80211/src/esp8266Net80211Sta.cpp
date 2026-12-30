@@ -253,11 +253,15 @@ namespace {
     armOnce(&channelSwitchTimer, cnx_csa_fn, (g_ic[0x209] + 1U) * interval);
   }
 
+  // Shared key is WEP's. On a network with WPA the answer that asks for it can be anybody's, and the
+  // profile it would change is what keeps the port shut until the 4-way handshake.
+  bool mayUseSharedKey() { return securityProtocol() != Input::protocolWpaRsn; }
+
   void receiveAuthOpen(uint8_t* vif, uint16_t sequence, uint16_t status) {
     if(vifState(vif) != stateAuth) { return; }
     if(sequence != 2U) {
       failAttempt(vif);
-    } else if(status == 13U) {                    // algorithm not supported: try shared key
+    } else if(status == 13U && mayUseSharedKey()) {   // algorithm not supported: try shared key
       securityProtocol() = profileSharedKey;
       (void)ieee80211_send_mgmt(vif, subtypeAuth, 1U);
     } else if(status != 0U) {
@@ -269,6 +273,7 @@ namespace {
   }
 
   void receiveAuthShared(uint8_t* vif, const uint8_t* frm, const uint8_t* efrm, uint16_t sequence, uint16_t status) {
+    if(!mayUseSharedKey()) { return; }
     if(status == 13U) {
       securityProtocol() = profileSharedKey;
       (void)ieee80211_send_mgmt(vif, subtypeAuth, 1U);

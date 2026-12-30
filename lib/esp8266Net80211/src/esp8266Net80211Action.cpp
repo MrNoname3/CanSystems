@@ -44,6 +44,7 @@ namespace {
   constexpr uint32_t headerLength = 24U;
   constexpr uint32_t vendorHeader = 8U;           // category, OUI and the 4-byte nonce
   constexpr uint32_t extIv = 0x20U;
+  constexpr uint32_t peerKeyId = 0xc0U;           // 3, in the CCMP header's fourth byte
   constexpr uint32_t highestKeyIndex = 24U;
   volatile uint32_t* const randomRegister = reinterpret_cast<volatile uint32_t*>(0x3ff20e44U);
   volatile uint32_t* const macClock = reinterpret_cast<volatile uint32_t*>(0x3ff20c00U);
@@ -312,7 +313,8 @@ int32_t ieee80211_recv_action_vendor_spec(uint8_t* /*vif*/, const uint8_t* wh, c
       (void)sdkPrintf(typeMismatch, element[5]);
       return -3;
     }
-    if((frm[3] & extIv) == 0U) { return -3; }
+    // Only a frame with a peer's key id has been decrypted under that key (esp8266Wpa.cpp).
+    if((frm[3] & (peerKeyId | extIv)) != (peerKeyId | extIv)) { return -3; }
     field<uint32_t>(key, 8) = frm[0] | (static_cast<uint32_t>(frm[1]) << 8) | (static_cast<uint32_t>(frm[4]) << 16) | (static_cast<uint32_t>(frm[5]) << 24);
     field<uint32_t>(key, 0x0c) = frm[6] | (static_cast<uint32_t>(frm[7]) << 8U);
   } else if(protectedOnly[index] && get_iav_key(sender, index) != nullptr) {

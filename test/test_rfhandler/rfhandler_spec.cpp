@@ -88,6 +88,31 @@ bool test_different_frame_within_window_passes() {
   END_IT
 }
 
+bool test_a_flood_of_different_frames_is_limited() {
+  IT("different frames in a flood are published up to a burst, then a few a second, and freely after a pause");
+  resetEnv();
+  Connectivity conn;
+  RfHandler rf(conn, "rf433", RX_PIN, TX_PIN);
+  Task& task = rf;
+  uint32_t now = 0U;
+  uint64_t code = 1U;
+  for(; now < 10000U; now += 10U) {                  // 100 codes a second for ten seconds
+    setFakeMillis(now);
+    RCSwitch::injectReceived(code++, 24U, 1U, 320U);
+    IS_TRUE(task.run());                             // a dropped frame is no failure
+    IS_FALSE(RCSwitch::rxAvailable);
+  }
+  IS_EQUAL(MqttBase::messageCount, 20 + 49);         // the burst, and one for every 200 ms
+  now += 4000U;
+  setFakeMillis(now);
+  for(uint32_t i = 0U; i < 25U; i++) {
+    RCSwitch::injectReceived(code++, 24U, 1U, 320U);
+    IS_TRUE(task.run());
+  }
+  IS_EQUAL(MqttBase::messageCount, 20 + 49 + 20);    // the pause earned no more than a burst
+  END_IT
+}
+
 // ---- transmit path (messageArrivedCallback) ----
 
 bool test_mqtt_message_transmits_rf() {
@@ -351,6 +376,7 @@ int main() {
   test_duplicate_within_window_is_filtered();
   test_duplicate_after_window_passes();
   test_different_frame_within_window_passes();
+  test_a_flood_of_different_frames_is_limited();
   test_mqtt_message_transmits_rf();
   test_the_callback_itself_does_not_touch_the_transceiver();
   test_queued_commands_transmit_in_arrival_order();

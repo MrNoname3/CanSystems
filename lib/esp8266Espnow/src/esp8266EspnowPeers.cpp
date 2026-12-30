@@ -68,6 +68,7 @@ namespace {
     Espnow::Peers::encryptKey(nullptr, key, installed);
     peer.interface = ownInterface();
     const Espnow::VendorKey::Result result = Espnow::VendorKey::install(peer.key, peer.interface, peer.mac, installed);
+    Espnow::VendorKey::wipe(installed, sizeof(installed));
     if(result == Espnow::VendorKey::Result::noMemory) { return Espnow::Peers::errorNoMemory; }
     if(result == Espnow::VendorKey::Result::noEntry) { return Espnow::Peers::errorFull; }
     state.encrypted++;
@@ -256,6 +257,7 @@ namespace Espnow::Peers {
     uint8_t installed[keyLength];
     encryptKey(nullptr, key, installed);
     VendorKey::replace(peer->key, peer->interface, peer->mac, installed);
+    VendorKey::wipe(installed, sizeof(installed));
     return 0;
   }
 
@@ -269,6 +271,8 @@ namespace Espnow::Peers {
     br_aes_ct_cbcdec_init(&aes, state.masterKey, keyLength);
     memcpy(key, VendorKey::bytes(peer->key), keyLength);
     br_aes_ct_cbcdec_run(&aes, iv, key, keyLength);
+    VendorKey::wipe(&aes, sizeof(aes));
+    VendorKey::wipe(iv, sizeof(iv));
     *length = keyLength;
     return 0;
   }
@@ -285,6 +289,8 @@ namespace Espnow::Peers {
     br_aes_ct_cbcenc_init(&aes, (key != nullptr) ? key : state.masterKey, keyLength);
     memmove(out, plain, keyLength);
     br_aes_ct_cbcenc_run(&aes, iv, out, keyLength);
+    VendorKey::wipe(&aes, sizeof(aes));
+    VendorKey::wipe(iv, sizeof(iv));
   }
 
   int32_t send(const uint8_t* mac, const uint8_t* data, int32_t length) {

@@ -62,8 +62,15 @@ namespace Espnow::VendorKey {
     if(block == nullptr) { return; }
     ic_remove_key(block[entryOffset]);
     ieee80211_avs_clear_key_idx(block[entryOffset]);
+    wipe(block, blockSize);
     vPortFree(block, sourceFile, __LINE__);
     block = nullptr;
+  }
+
+  // Through a volatile pointer, so that the compiler keeps the writes.
+  void wipe(void* data, size_t length) {
+    volatile uint8_t* const target = static_cast<volatile uint8_t*>(data);
+    for(size_t i = 0U; i < length; i++) { target[i] = 0U; }
   }
 
   const uint8_t* bytes(const uint8_t* block) { return block + keyOffset; }

@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <map>
 #include <vector>
 
 #include "BDDTest.h"
@@ -87,6 +88,8 @@ namespace {
   std::array<Entry, 25> entries;
   std::vector<Event> events;
   int32_t allocations;
+  std::map<const void*, size_t> sizes;            // of what is allocated
+  int32_t keysFreed = 0;                          // how often a block with a key in it was freed
   int32_t failAllocation;                         // the how manieth from now fails; 0: none
   int32_t sendResult;
   int32_t freeEntries;
@@ -183,11 +186,20 @@ extern "C" {
 void* pvPortZalloc(size_t size, const char* /*file*/, int /*line*/) {
   if(failAllocation != 0 && --failAllocation == 0) { return nullptr; }
   allocations++;
-  return calloc(1U, size);
+  void* const pointer = calloc(1U, size);
+  sizes[pointer] = size;
+  return pointer;
 }
 
 void vPortFree(void* pointer, const char* /*file*/, int /*line*/) {
-  if(pointer != nullptr) { allocations--; }
+  if(pointer != nullptr) {
+    allocations--;
+    const uint8_t* const block = static_cast<const uint8_t*>(pointer);
+    for(const Key* key : { &fipsKey, &fipsPlain, &fipsCipher }) {
+      if(std::search(block, block + sizes[pointer], key->begin(), key->end()) != block + sizes[pointer]) { keysFreed++; }
+    }
+    sizes.erase(pointer);
+  }
   free(pointer);
 }
 
@@ -406,6 +418,26 @@ bool test_key_encryption() {
   IS_EQUAL(length, 16U);
   IS_TRUE(out == fipsPlain);
   (void)esp_now_deinit();
+  END_IT
+}
+
+bool test_no_key_in_freed_memory() {
+  IT("gives no memory back with a key in it: a peer's, a pairing's temporary one or its lasting one");
+  start();
+  keysFreed = 0;
+  IS_EQUAL(esp_now_set_kok(fipsKey.data(), 16U), 0);
+  IS_EQUAL(esp_now_add_peer(peerA.data(), 1U, 1U, fipsPlain.data(), 16U), 0);
+  IS_TRUE(onlyEntry().key == bytes(fipsCipher));
+  IS_EQUAL(esp_now_del_peer(peerA.data()), 0);
+  (void)esp_now_deinit();
+  startPairing(1U);
+  (void)simple_pair_ap_enter_announce_mode();
+  (void)simple_pair_ap_start_negotiate();
+  acknowledge(9, peerA, true);
+  IS_TRUE(onlyEntry().key == bytes(fipsKey));
+  simple_pair_deinit();
+  IS_EQUAL(allocations, 0);
+  IS_EQUAL(keysFreed, 0);
   END_IT
 }
 
@@ -704,7 +736,8 @@ bool test_pairing_errors() {
   fireTimer();
   IS_EQUAL(events.back().value, 3);
   (void)simple_pair_sta_enter_scan_mode();
-  deliver(1U, peerA, { 3U, 0U, 0U, 0U });                   // an answer nobody asked for
+  (void)simple_pair_sta_start_negotiate();
+  IS_EQUAL(simple_pair_sta_start_negotiate(), -1);
   fireTimer();
   IS_EQUAL(events.back().value, 7);
   deliver(1U, peerB, { 2U, 1U, 0U, 0U });                   // a request to a station
@@ -747,6 +780,68 @@ bool test_pairing_stranger() {
   IS_EQUAL(simple_pair_get_state(), 0U);
   IS_EQUAL(usedEntries(), 0U);
   simple_pair_deinit();
+  END_IT
+}
+
+bool test_pairing_out_of_turn_station() {
+  IT("as a station takes no frame out of turn: the lasting key stays, and so does the pairing");
+  Bytes forged = { 5U, 0U, 0U, 1U };
+  forged.insert(forged.end(), 16U, 0x66U);
+  startPairing(0U);
+  Key key = {};
+  (void)simple_pair_sta_enter_scan_mode();
+  deliver(1U, peerA, { 3U, 0U, 0U, 0U });                   // an answer nobody asked for
+  deliver(1U, peerA, forged);
+  IS_EQUAL(simple_pair_get_state(), 1U);
+  (void)simple_pair_sta_start_negotiate();
+  deliver(1U, peerA, forged);
+  IS_EQUAL(simple_pair_get_state(), 2U);
+  acknowledge(9, peerA, true);
+  deliver(1U, peerA, forged);
+  IS_EQUAL(simple_pair_get_state(), 3U);
+  IS_EQUAL(armed.size(), 1U);
+  IS_EQUAL(armed.back()->timer_period, 120000U);
+  deliver(1U, peerA, { 3U, 0U, 0U, 0U });
+  acknowledge(9, peerA, true);
+  deliver(1U, peerA, { 3U, 1U, 0U, 0U });                   // refused after all
+  IS_EQUAL(simple_pair_get_state(), 5U);
+  Bytes keyFrame = { 5U, 0U, 0U, 1U };
+  const Bytes lasting = bytes(fipsCipher);
+  keyFrame.insert(keyFrame.end(), lasting.begin(), lasting.end());
+  deliver(1U, peerA, keyFrame);
+  deliver(1U, peerA, forged);                               // the temporary key is gone: anybody can send it
+  fireTimer();
+  IS_EQUAL(events.size(), 1U);
+  IS_EQUAL(events[0].value, 0);
+  deliver(1U, peerA, forged);
+  IS_EQUAL(armed.size(), 0U);
+  IS_EQUAL(simple_pair_get_peer_ref(nullptr, nullptr, key.data()), 0);
+  IS_TRUE(key == fipsCipher);
+  simple_pair_deinit();
+  END_IT
+}
+
+bool test_pairing_out_of_turn_access_point() {
+  IT("as an access point takes no confirmation out of turn, of either kind");
+  for(uint8_t flag = 0U; flag <= 1U; flag++) {
+    const Bytes confirmation = { 4U, flag, 0U, 1U };
+    startPairing(1U);
+    (void)simple_pair_ap_enter_announce_mode();
+    deliver(1U, peerA, confirmation);
+    IS_EQUAL(simple_pair_get_state(), 7U);
+    (void)simple_pair_ap_start_negotiate();
+    deliver(1U, peerA, confirmation);
+    IS_EQUAL(simple_pair_get_state(), 9U);
+    acknowledge(9, peerA, true);
+    deliver(1U, peerA, { 4U, 1U, 0U, 1U });
+    acknowledge(9, peerA, true);
+    IS_EQUAL(simple_pair_get_state(), 12U);
+    deliver(1U, peerA, confirmation);
+    fireTimer();
+    IS_EQUAL(events.size(), 1U);
+    IS_EQUAL(events[0].value, 0);
+    simple_pair_deinit();
+  }
   END_IT
 }
 
@@ -796,6 +891,7 @@ int main() {
   test_limits();
   test_failures_leave_nothing();
   test_key_encryption();
+  test_no_key_in_freed_memory();
   test_packet_number_start();
   test_changing_keys();
   test_sending();
@@ -810,6 +906,8 @@ int main() {
   test_pairing_early_answers();
   test_pairing_errors();
   test_pairing_stranger();
+  test_pairing_out_of_turn_station();
+  test_pairing_out_of_turn_access_point();
   test_pairing_start_and_stop();
   FINISH
 }

@@ -75,7 +75,9 @@ namespace {
   u8 welcomed[6];                                 // the station last told that it is authenticated
   bool sentFreely;                                // wifi_send_pkt_freedom() has sent bytes of any kind
   bool requireProtection;                         // of ESP-NOW's peers with a key
-  bool protectedAction;                           // one has been sent: a pairing may be past its plain steps
+  bool pairProtected;                             // a frame under its key has been sent: a pairing may be past its plain steps
+  bool peerProtected;                             // what has just been sent has an ESP-NOW peer's frame under its key
+  bool peerForged;                                // or one that says so and is not
   struct {
     u8 kind, count;
     uint16_t at;
@@ -192,6 +194,19 @@ namespace {
     return n >= h + 8U && f[h + 6U] == 0x88U && f[h + 7U] == 0x8eU;
   }
 
+  // Whether an action frame is sealed under the key the chip holds for its sender in this slot, and
+  // carries what that key is for.
+  bool underPeerKey(const u8* frame, size_t n, uint32_t slot) {
+    constexpr size_t keyOffset = 0xa0U, typeAt = 45U;
+    if(frame[0] != 0xd0U || n <= typeAt + 8U || n > 600U || (frame[1] & 0x40U) == 0U || (frame[27] & 0xe0U) != 0xe0U) { return false; }
+    const u8* const block = get_iav_key(frame + 10, slot);
+    if(block == nullptr) { return false; }
+    u8 open[600];
+    memcpy(open, frame, n);
+    uint64_t number = 0U;
+    return Crypto::ccmpDecryptPeer(block + keyOffset, open, n, &number) && open[typeAt] == 4U + slot;
+  }
+
   // filters: the MAC's filter bits when not zero; status: what it says of the frame.
   bool snifferOn = false;                         // it copies a fixed length out of the receive buffer
   bool openAccessPoint = false;                   // set so by a call: plain data is right then
@@ -238,7 +253,13 @@ namespace {
     const uint32_t before = delivered, lost = disconnects, stations = stationsLost;
     const bool authorized = clientAuthorized();
     const bool linked = stationLinked();          // a new attempt has ended the link by itself
-    if(frame[0] == 0xd0U && (frame[1] & 0x40U) != 0U) { protectedAction = true; }
+    if(!unseen) { peerProtected = peerForged = false; }
+    if(n > 24U && frame[0] == 0xd0U && (frame[1] & 0x40U) != 0U) {
+      const bool sealed = underPeerKey(frame, n - 4U, 0U);
+      peerProtected = peerProtected || sealed;
+      pairProtected = pairProtected || underPeerKey(frame, n - 4U, 1U);
+      peerForged = !sealed && burst == 0U && !unseen && !ap.pmf && !client.pmf;   // a link's key covers such a frame too
+    }
     memset(welcomed, 0, 6);                         // an answer the radio held back is not this frame's
     if(!worldReceive(reinterpret_cast<const u8*>(rx), whole, n, snifferOn)) { return false; }
     if(burst != 0U) {
@@ -259,7 +280,7 @@ namespace {
     constexpr uint32_t pairDone = 6U, pairSendingKey = 11U, pairKeySent = 12U;   // esp8266EspnowSimplePair.cpp
     const uint32_t pair = simple_pair_get_state();
     if(!allocationsFail && welcomed[0] == 0x0aU && wifi_get_opmode() >= SOFTAP_MODE && cnx_node_search(welcomed) == nullptr) { broken("a station told that it is authenticated has no place"); }
-    if(!protectedAction && (pair == pairDone || pair == pairSendingKey || pair == pairKeySent)) { broken("a plain frame passed for a pairing's protected step"); }
+    if(!pairProtected && (pair == pairDone || pair == pairSendingKey || pair == pairKeySent)) { broken("a plain frame passed for a pairing's protected step"); }
     return true;
   }
 
@@ -495,7 +516,8 @@ namespace {
     touch(mac, 6);
     touch(data, n);
     if(worldVerbose) { fprintf(stderr, "esp-now: %u bytes\n", n); }
-    if(requireProtection && !protectedAction && get_iav_key(mac, 0U) != nullptr) { broken("a plain ESP-NOW frame passed for a protected one"); }
+    if(requireProtection && !peerProtected && get_iav_key(mac, 0U) != nullptr) { broken("a plain ESP-NOW frame passed for a protected one"); }
+    if(peerForged && !peerProtected) { broken("an ESP-NOW frame passed as protected under no key"); }
     changeMode();
   }
   void espnowSent(u8* mac, u8 status) {
@@ -976,18 +998,20 @@ namespace {
         const bool isProtected = (kind & 64U) != 0U;   // under the key the stack holds for the peer, if any
         const u8* const encryptedPeer = (kind & 2U) != 0U ? peerMac : clientMac;
         header(f, 0xd0, isProtected ? 0x40 : 0, (kind & 1U) != 0U ? all : own[station ? 0 : 1], isProtected ? encryptedPeer : ((kind & 2U) != 0U ? apMac : peerMac), (kind & 4U) != 0U ? apMac : all);
+        const bool forged = op == 234U;           // says it is protected, and has nobody's key
         if(isProtected) {
           espnowNumber++;
-          bytes(f, espnowNumber, espnowNumber >> 8U, 0, 0xe0, espnowNumber >> 16U, 0, 0, 0);
+          bytes(f, espnowNumber, espnowNumber >> 8U, 0, forged ? in.byte() | 0x20U : 0xe0, espnowNumber >> 16U, 0, 0, 0);
         }
         bytes(f, 127, 0x18, 0xfe, 0x34, in.byte(), 1, 2, 3);
         u8 body[255] = {};
         const size_t n = in.take(body, in.byte());
         bytes(f, 0xdd, (kind & 8U) != 0U ? in.byte() : 5U + n, 0x18, 0xfe, 0x34, (kind & 16U) != 0U ? in.byte() : 4, 1);
         add(f, body, n);
-        if(isProtected) {
+        if(isProtected && !forged) {
           constexpr uint32_t keyOffset = 0xa0U;
-          const u8* const block = get_iav_key(encryptedPeer, f.n > 45U && f.b[45] == 5U ? 1U : 0U);
+          const bool pairs = f.n > 45U && f.b[45] == 5U, crossed = op == 194U;   // under the other one's key
+          const u8* const block = get_iav_key(encryptedPeer, pairs != crossed ? 1U : 0U);
           if(block != nullptr && f.n + 8U <= sizeof(f.b)) { f.n = Crypto::ccmpEncryptPeer(block + keyOffset, f.b, f.n); }
         }
         if((kind & 32U) != 0U) { changes(in, f, 24U); }
@@ -1100,8 +1124,18 @@ namespace {
   }
 }   // namespace
 
+namespace {
+  // Whether the station passes for connected to a network with a password before a handshake.
+  bool linkUpEarly() {
+    const uint8_t* const vif = *reinterpret_cast<uint8_t* const*>(g_ic + 0x10);
+    const uint8_t* const node = vif == nullptr ? nullptr : *reinterpret_cast<uint8_t* const*>(vif + 0x90);
+    return !stationWasOpen && node != nullptr && (*reinterpret_cast<const uint32_t*>(node + 8) & 1U) != 0U && !Esp8266Wpa::status().completed;
+  }
+}   // namespace
+
 void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
   touch(f, n);
+  if(linkUpEarly()) { broken("a protected network's link up without a handshake"); }
   if(n > 36U && f[0] == 0xd0U && (f[1] & 0x40U) != 0U && memcmp(f + 32, "\x7f\x18\xfe\x34", 4) == 0) {   // readable so far: the MAC is to encrypt it
     const uint32_t control = **reinterpret_cast<uint32_t* const*>(reinterpret_cast<const u8*>(buffer) + 0x24);
     const uint32_t interfaceCrypto = REG((control & 2U) != 0U ? 0x50f20804U : 0x50f20800U);
@@ -1256,6 +1290,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* p, size_t n) {
     if(pmc[54] != 0U || pmc[55] != 0U || pmc[56] != 0U) { broken("a null frame counted as out when none is"); }
     const uint8_t* const vif = *reinterpret_cast<uint8_t* const*>(g_ic + 0x10);
     if(Esp8266Wpa::status().completed && (vif == nullptr || *reinterpret_cast<uint8_t* const*>(vif + 0x90) == nullptr)) { broken("a link outlives its access point's node"); }
+    if(linkUpEarly()) { broken("a protected network's link up without a handshake"); }
     const uint8_t* const softAp = *reinterpret_cast<uint8_t* const*>(g_ic + 0x14);
     if(softAp != nullptr && (softAp[0xd3] & 1U) != 0U && (wifi_get_opmode() & SOFTAP_MODE) == 0U) { broken("the soft AP runs in a mode without one"); }
     wifi_country_t country = {};

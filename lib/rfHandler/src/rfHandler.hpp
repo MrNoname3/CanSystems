@@ -12,6 +12,10 @@ class RfHandler final : public MqttBase {
 private:
   static constexpr uint8_t dataOutBufSize = 116U;                   // Size of the buffer used for outgoing MQTT data messages.
   static constexpr uint8_t dataCheckTime = 100U;                    // Minimum time interval (in milliseconds) for considering redundant RF data as new one.
+  // Reports that may go out in a row, and the time (in milliseconds) that earns one more: anybody
+  // in radio range can send any number of different codes, and each report is an MQTT message.
+  static constexpr uint32_t reportBurst = 20U;
+  static constexpr uint32_t reportInterval = 200U;
   static constexpr uint16_t pendingTxQueueSize = 4U;                // Commands that may wait for their turn to be transmitted.
   // Range a 433 MHz remote's pulse can plausibly take. A transmission is a bit-banged blocking
   // delay, so an unchecked value from an MQTT payload would decide how long the node stops
@@ -88,6 +92,11 @@ private:
       pulseLength(pulseLength) {}
   };
 
+  /// @brief Takes one of the reports that may go out now.
+  /// @param actualTime The current time in milliseconds.
+  /// @return `true` if there was one; `false` when a received frame is to be dropped.
+  bool takeReport(uint32_t actualTime);
+
   /// @brief Applies one queued command to the transceiver, transmitting when it carries data.
   /// @param command Command taken from the pending queue.
   void transmitCommand(const RfData& command);
@@ -97,5 +106,7 @@ private:
   const uint8_t rfTxPin;                                      // GPIO pin connected to the RF transmitter.
   RfData lastRfData;                                          // Last received RF data for duplicate filtering.
   uint32_t dataCheckTimer = 0U;                               // Timer for filtering out repeated RF data.
+  uint32_t reportsLeft = reportBurst;                         // Reports that may go out without waiting.
+  uint32_t reportTimer = 0U;                                  // When the last of them was earned.
   CircularBuffer<RfData, pendingTxQueueSize> pendingTx;       // Commands waiting to be transmitted from run().
 };
