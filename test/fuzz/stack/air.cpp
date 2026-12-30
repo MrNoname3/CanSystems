@@ -198,7 +198,7 @@ namespace {
   bool wasOpen = false;                           // it has been: what it sent then may still wait
   uint32_t burst = 0U;                            // frames yet to arrive before the chip looks at any
   bool unseen = false;                            // some have, and it has not
-  u8 modeInHandler = 0U;                          // the operating mode the next handler sets, and 4
+  u8 modeInHandler = 0U;                          // the operating mode the next handler sets, and 4; + 8 it ends there
 
   // cppcheck-suppress constParameterPointer ; it points at a function
   bool timerRuns(ETSTimerFunc* fn) {
@@ -458,13 +458,15 @@ namespace {
   }
 
   // What an application's handler may do: sets the operating mode and sets it back, so that the
-  // interfaces go and come with frames on their way to lwIP.
+  // interfaces go and come with frames on their way to lwIP and to the air. Or it thinks again.
   void changeMode() {
     if(modeInHandler == 0U) { return; }
     const u8 mode = modeInHandler & 3U, before = wifi_get_opmode();
+    const bool again = (modeInHandler & 8U) != 0U;
     modeInHandler = 0U;
     (void)wifi_set_opmode_current(mode);
     (void)wifi_set_opmode_current(before);
+    if(again) { (void)wifi_set_opmode_current(mode); }
   }
 
   void eventSeen(System_Event_t* e) {
@@ -772,7 +774,7 @@ namespace {
       return;
     }
     if(which >= 248U) {                           // the next handler sets the operating mode
-      modeInHandler = static_cast<u8>(4U | (a & 3U));
+      modeInHandler = static_cast<u8>(4U | (a & 3U) | ((a & 4U) << 1U));
       return;
     }
     switch(which % 12U) {
@@ -1251,6 +1253,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* p, size_t n) {
     if(pmc[54] != 0U || pmc[55] != 0U || pmc[56] != 0U) { broken("a null frame counted as out when none is"); }
     const uint8_t* const vif = *reinterpret_cast<uint8_t* const*>(g_ic + 0x10);
     if(Esp8266Wpa::status().completed && (vif == nullptr || *reinterpret_cast<uint8_t* const*>(vif + 0x90) == nullptr)) { broken("a link outlives its access point's node"); }
+    const uint8_t* const softAp = *reinterpret_cast<uint8_t* const*>(g_ic + 0x14);
+    if(softAp != nullptr && (softAp[0xd3] & 1U) != 0U && (wifi_get_opmode() & SOFTAP_MODE) == 0U) { broken("the soft AP runs in a mode without one"); }
     wifi_country_t country = {};
     (void)wifi_get_country(&country);
     if(country.schan == 0U || country.nchan == 0U || country.schan + country.nchan > 15U) { broken("a country in force without channels"); }
