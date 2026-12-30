@@ -33,8 +33,9 @@ bool RfHandler::run() {
       lastRfData = RfData();
     }
 
-    // Filter repeated data.
-    if((lastRfData.data != actualRfData.data) || (lastRfData.bitLength != actualRfData.bitLength) || (lastRfData.protocol != actualRfData.protocol)) {
+    // Filter repeated data, and what comes faster than it may be reported.
+    const bool isNew = (lastRfData.data != actualRfData.data) || (lastRfData.bitLength != actualRfData.bitLength) || (lastRfData.protocol != actualRfData.protocol);
+    if(isNew && takeReport(actualTime)) {
       char dataOut[dataOutBufSize] = { '\0' };
       const int32_t dataOutSize = snprintf_P(dataOut, sizeof(dataOut), rfMessageFrame, actualRfData.data, actualRfData.bitLength, actualRfData.protocol, actualRfData.pulseLength);
       const bool dataOutValid = (dataOutSize >= 0 && dataOutSize < static_cast<int32_t>(sizeof(dataOut)));
@@ -51,6 +52,15 @@ bool RfHandler::run() {
   // report did, which is somebody else's trouble and not the queue's.
   if(!pendingTx.isEmpty()) { transmitCommand(pendingTx.pop()); }
   return reported;
+}
+
+bool RfHandler::takeReport(uint32_t actualTime) {
+  const uint32_t earned = (actualTime - reportTimer) / reportInterval;
+  reportTimer += earned * reportInterval;
+  reportsLeft = (earned >= reportBurst - reportsLeft) ? reportBurst : (reportsLeft + earned);
+  if(reportsLeft == 0U) { return false; }
+  reportsLeft--;
+  return true;
 }
 
 void RfHandler::transmitCommand(const RfData& command) {
