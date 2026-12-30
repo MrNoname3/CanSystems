@@ -344,6 +344,7 @@ namespace {
     s.type = 0U;
     clearState(stateRunning | stateFound);
     ets_timer_disarm(&s.channelTimer);
+    ets_timer_disarm(&s.homeTimer);               // cancelled between two channels, the scan has it armed
     s.callback = nullptr;
     if(field<int32_t>(vif, 0x44) == vifStateRun) {
       wDev_SetRxPolicy(2, 0, currentNode());
