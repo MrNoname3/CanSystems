@@ -196,6 +196,7 @@ namespace {
   bool snifferOn = false;                         // it copies a fixed length out of the receive buffer
   bool openAccessPoint = false;                   // set so by a call: plain data is right then
   bool wasOpen = false;                           // it has been: what it sent then may still wait
+  bool stationWasOpen = false;                    // the station has been set to join a network without a password
   uint32_t burst = 0U;                            // frames yet to arrive before the chip looks at any
   bool unseen = false;                            // some have, and it has not
   u8 modeInHandler = 0U;                          // the operating mode the next handler sets, and 4; + 8 it ends there
@@ -629,7 +630,7 @@ namespace {
         memcpy(c.password, password, (a & 2U) != 0U ? 8U : 0U);
         c.bssid_set = (a >> 2U) & 1U;
         memcpy(c.bssid, apMac, 6);
-        (void)wifi_station_set_config_current(&c);
+        if(wifi_station_set_config_current(&c)) { stationWasOpen |= c.password[0] == 0U; }
         break;
       }
       case 15U: touched += static_cast<uint32_t>(wifi_station_get_rssi()); break;
@@ -1134,7 +1135,7 @@ void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
     }
     return;
   }
-  if(!sentFreely && (subtype & 0x4cU) == 8U && (f[1] & 0x40U) == 0U && ((f[1] & 3U) == 1U || !wasOpen)) { broken("data left unprotected"); }
+  if(!sentFreely && (subtype & 0x4cU) == 8U && (f[1] & 0x40U) == 0U && !((f[1] & 3U) == 1U ? stationWasOpen : wasOpen)) { broken("data left unprotected"); }
   if(station && !toClient) {
     if(subtype == 0x40U) {
       Frame* const r = reserve();
