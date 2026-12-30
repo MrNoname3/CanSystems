@@ -1297,31 +1297,37 @@ namespace Esp8266Wpa {
       return Pmf::isPeerProtected(frame, length) && ((peerKey(frame + 10, 0U) != nullptr) || (peerKey(frame + 10, 1U) != nullptr));
     }
 
+    // Which slot's key a peer's frame takes, by its element's type: of one about to be encrypted, or
+    // one decrypted in place.
+    constexpr size_t peerTypeOffset = headerLength + ccmpHeaderLength + 13U;
+    uint32_t peerSlotOf(const uint8_t* frame) {
+      constexpr uint8_t typeSimplePair = 5U;
+      return (frame[peerTypeOffset] == typeSimplePair) ? 1U : 0U;
+    }
+
+    // Decrypts a frame under a slot's key, and takes it only when it carries what that key is for: a
+    // simple pair's is given for any address, and opens nobody's ESP-NOW.
+    bool openPeer(uint32_t slot, uint8_t* frame, size_t length) {
+      uint64_t pn = 0U;
+      const uint8_t* const key = peerKey(frame + 10, slot);
+      return (key != nullptr) && (length > peerTypeOffset + ccmpMicLength) && Crypto::ccmpDecryptPeer(key, frame, length, &pn) && (peerSlotOf(frame) == slot);
+    }
+
     // A peer's protected frame, decrypted in place as the hardware would leave it, whatever link
     // there is to the same address: the key id tells them apart.
     // With two keys to try, a copy brings back what the wrong one spoils.
     Delivery filterPeer(uint8_t* frame, size_t length) {
-      uint64_t pn = 0U;
-      const uint8_t* const first = peerKey(frame + 10, 0U);
-      const uint8_t* const second = peerKey(frame + 10, 1U);
-      if((first == nullptr) || (second == nullptr)) { return Crypto::ccmpDecryptPeer((first != nullptr) ? first : second, frame, length, &pn) ? Delivery::Pass : Delivery::Drop; }
+      if((peerKey(frame + 10, 0U) == nullptr) || (peerKey(frame + 10, 1U) == nullptr)) { return (openPeer(0U, frame, length) || openPeer(1U, frame, length)) ? Delivery::Pass : Delivery::Drop; }
       uint8_t* const copy = static_cast<uint8_t*>(malloc(length));
       if(copy == nullptr) { return Delivery::Drop; }
       memcpy(copy, frame, length);
-      bool ok = Crypto::ccmpDecryptPeer(first, frame, length, &pn);
+      bool ok = openPeer(0U, frame, length);
       if(!ok) {
         memcpy(frame, copy, length);
-        ok = Crypto::ccmpDecryptPeer(second, frame, length, &pn);
+        ok = openPeer(1U, frame, length);
       }
       free(copy);
       return ok ? Delivery::Pass : Delivery::Drop;
-    }
-
-    // Which slot's key a peer's frame about to be encrypted takes: by its element's type.
-    uint32_t peerSlotOf(const uint8_t* frame) {
-      constexpr size_t typeOffset = headerLength + ccmpHeaderLength + 13U;
-      constexpr uint8_t typeSimplePair = 5U;
-      return (frame[typeOffset] == typeSimplePair) ? 1U : 0U;
     }
 
     // Whether a peer's frame is to be encrypted here: the interface it leaves through does not
