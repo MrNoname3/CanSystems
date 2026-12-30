@@ -200,6 +200,7 @@ namespace {
     beacon.flags &= static_cast<uint8_t>(~beaconInFlight);
     if(TmpSTAAPCloseAP != 0U) {
       PendFreeBcnEb = 1U;
+      beacon.beacon = nullptr;                    // pp gives the frame back after this, not a start that fails
       HdlAllBuffedEb(1);
       if((beacon.flags & startDeferred) != 0U) {
         beacon.flags &= static_cast<uint8_t>(~startDeferred);
