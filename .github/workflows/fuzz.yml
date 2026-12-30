@@ -1,9 +1,10 @@
 name: Fuzz
 
 # What reads from outside under libFuzzer, apart from the gate: the Wi-Fi libraries' parsers one by one
-# (scripts/fuzz_wifi.py), the whole stack around an imitated chip (scripts/fuzz_stack.py) and the
-# application's libraries (scripts/fuzz_app.py). A random search has no fixed answer, so no push waits for it. Each run starts from the corpus the
-# last one saved. A failure's log has the input that caused it, in Base64.
+# (scripts/fuzz_wifi.py), the whole stack around an imitated chip (scripts/fuzz_stack.py), the TLS
+# client (scripts/fuzz_tls.py) and the application's libraries (scripts/fuzz_app.py). A random search
+# has no fixed answer, so no push waits for it. Each run starts from the corpus the last one saved. A
+# failure's log has the input that caused it, in Base64.
 
 on:
   schedule:
@@ -26,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [wifi, stack, app]
+        part: [wifi, stack, tls, app]
     runs-on: ubuntu-latest
     timeout-minutes: 45   # five minutes a target, side by side; on the slowest runner the build takes longer
     steps:

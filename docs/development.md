@@ -181,6 +181,9 @@ PRs would land where they cannot be merged.
   `python scripts/fuzz_stack.py [--seconds 60] [--scenario N]`: every source of the ESP8266 Wi-Fi
   libraries but the PHY's, as one 32-bit program around an imitated chip. Worth a run after a change
   to any of them; the script's docstring has the scenarios.
+- **TLS fuzzing:** `python scripts/fuzz_tls.py [--seconds 60]`, weekly too: BearSSL's client, as the
+  ESP8266 uses it, against a server that lacks only the key of an acceptable certificate. Worth a run
+  after a change to the pinned BearSSL.
 - **Application fuzzing:** `python scripts/fuzz_app.py [--seconds 60] [--target N]` does the same, weekly
   too, for what the application reads: MQTT, its messages and file transfer, the CAN bus with an update
   running, the configuration files, the 433 MHz receiver and the pump.
