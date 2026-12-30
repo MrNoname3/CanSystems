@@ -34,6 +34,9 @@ public:
   /// @brief How many frames have been given up on since begin(), because the bus never took them.
   [[nodiscard]] uint32_t getAbandonedTxFrames() const { return abandonedTxFrames; }
 
+  /// @brief How many received frames were lost to overruns so far.
+  [[nodiscard]] uint32_t getOverrunRxFrames() const { return overrunRxFrames; }
+
   /// @brief Reads the next received frame out of the controller, if there is one.
   /// @return The frame's payload length in bytes, 0 when no frame was waiting. A zero-length
   /// frame is reported through packetId() rather than this return value.
@@ -80,6 +83,15 @@ public:
   /// controller stays off the bus until it happens.
   void recoverFromBusOff();
 
+  /// @brief Reports whether frames came faster than they were read and receiving has stopped.
+  /// @details The controller holds about four frames for as long as no interrupt can run, and what
+  /// it shows after them is not what was received; none of that is handed over.
+  [[nodiscard]] bool isOverrun() const { return rxOverrun; }
+
+  /// @brief Starts receiving again after an overrun, with the settings as they were.
+  /// @note For the task that sends, not for an interrupt. A frame on its way out is sent anew.
+  void recoverFromOverrun();
+
   /// @brief Selects the pins the transceiver is wired to.
   /// @param rx Receive pin.
   /// @param tx Transmit pin.
@@ -95,6 +107,7 @@ private:
   static constexpr gpio_num_t defaultTxPin = GPIO_NUM_5;
 
   void handleInterrupt();
+  void transmit() const;                                            // Fills the transmit buffer with the last packet and asks for it.
 
   static uint8_t readRegister(uint8_t address);
   static void modifyRegister(uint8_t address, uint8_t mask, uint8_t value);
@@ -108,6 +121,8 @@ private:
   intr_handle_t intrHandle = nullptr;
   bool txPending = false;                                           // A frame is in the transmit buffer, waiting for the bus.
   uint32_t txStartedAt = 0U;                                        // millis() when that frame was handed to the controller.
+  volatile bool rxOverrun = false;                                  // Set by the interrupt, which is off until the recovery.
+  volatile uint32_t overrunRxFrames = 0U;                           // Frames the controller had no room for; counted by the interrupt.
   uint32_t abandonedTxFrames = 0U;                                  // Frames aborted because the bus never took them.
 };
 

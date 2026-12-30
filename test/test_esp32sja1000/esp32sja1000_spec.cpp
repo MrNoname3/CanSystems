@@ -117,6 +117,64 @@ bool test_bus_off_is_recovered() {
   END_IT
 }
 
+bool test_nothing_of_an_overrun_is_handed_over() {
+  IT("frames the receive buffer had no room for are counted, not handed over, whatever the status says");
+  for(const uint8_t frames : { static_cast<uint8_t>(1U), static_cast<uint8_t>(20U), static_cast<uint8_t>(64U) }) {
+    IS_TRUE(startController(Esp32CanModel::TxBehaviour::Completes));
+    const uint32_t before = controller().getOverrunRxFrames();
+    esp32Can.overrun(frames);
+    IS_EQUAL(controller().parsePacket(), 0U);
+    IS_EQUAL(controller().packetId(), CANController::noId);
+    IS_TRUE(controller().isOverrun());
+    IS_EQUAL(controller().getOverrunRxFrames() - before, frames);
+    IS_EQUAL(esp32Can.reg(Esp32CanModel::regRmc), 0U);         // a waiting frame would keep the interrupt line up
+    IS_EQUAL(esp32Can.reg(Esp32CanModel::regIer), 0U);
+    IS_FALSE(receiveOneExtendedFrame(extIdOf(10U, 4U, 26U), 8U));  // nor what comes before the recovery
+  }
+  END_IT
+}
+
+bool test_an_overrun_is_recovered_with_the_settings_kept() {
+  IT("after an overrun the receive buffer is in step again and the filter as it was");
+  IS_TRUE(startController(Esp32CanModel::TxBehaviour::Completes));
+  IS_EQUAL(controller().filterExtended(10U, 0x3FFU), 1U);
+  esp32Can.overrun(5U);
+  IS_EQUAL(controller().parsePacket(), 0U);
+  uint8_t before[8];
+  static constexpr uint8_t kept[] = { 0x06U, 0x07U, 0x08U, 0x1FU };    // bus timing, output control, clock divider
+  for(uint8_t i = 0U; i < sizeof(kept); i++) { before[i] = esp32Can.reg(kept[i]); }
+
+  controller().recoverFromOverrun();
+  IS_FALSE(controller().isOverrun());
+  IS_FALSE(esp32Can.isInResetMode());
+  IS_EQUAL(esp32Can.reg(Esp32CanModel::regIer), 1U);
+  for(uint8_t i = 0U; i < sizeof(kept); i++) { IS_EQUAL(esp32Can.reg(kept[i]), before[i]); }
+  IS_TRUE(receiveOneExtendedFrame(extIdOf(10U, 4U, 26U), 8U));
+  uint8_t data[8] = {};
+  IS_EQUAL(controller().readBytes(data, sizeof(data)), sizeof(data));
+  IS_EQUAL(data[0], 0x5AU);
+  IS_FALSE(receiveOneExtendedFrame(extIdOf(11U, 4U, 26U), 8U));
+  END_IT
+}
+
+bool test_the_recovery_sends_the_frame_it_cut_off_again() {
+  IT("a frame on its way out when an overrun is recovered is sent again, one that has left is not");
+  IS_TRUE(startController(Esp32CanModel::TxBehaviour::NeverEnds));
+  IS_TRUE(controller().txReady());
+  IS_TRUE(sendOneFrame());
+  controller().recoverFromOverrun();
+  IS_EQUAL(esp32Can.transmitted().size(), 2U);
+  IS_EQUAL(esp32Can.transmitted()[1].id, esp32Can.transmitted()[0].id);
+  IS_EQUAL(esp32Can.transmitted()[1].data[1], 0xB2U);
+
+  IS_TRUE(startController(Esp32CanModel::TxBehaviour::Completes));
+  IS_TRUE(controller().txReady());
+  IS_TRUE(sendOneFrame());
+  controller().recoverFromOverrun();
+  IS_EQUAL(esp32Can.transmitted().size(), 1U);
+  END_IT
+}
+
 bool test_a_standard_frame_is_decoded() {
   IT("parsePacket() decodes a standard frame and hands its payload over");
   IS_TRUE(startController(Esp32CanModel::TxBehaviour::Completes));
@@ -208,6 +266,9 @@ int main() {
   test_transmit_does_not_wait_for_the_bus();
   test_a_frame_nobody_takes_is_abandoned();
   test_bus_off_is_recovered();
+  test_nothing_of_an_overrun_is_handed_over();
+  test_an_overrun_is_recovered_with_the_settings_kept();
+  test_the_recovery_sends_the_frame_it_cut_off_again();
   test_a_standard_frame_is_decoded();
   test_an_empty_controller_leaves_no_frame_behind();
   test_an_unfiltered_controller_takes_every_frame();

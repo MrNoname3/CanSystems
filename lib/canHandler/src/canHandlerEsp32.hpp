@@ -117,6 +117,7 @@ private:
   void (*unclaimedFrameCallback)(void*, const CanFrame&) = nullptr;       // Receiver for frames no device answers to.
   void* unclaimedFrameContext = nullptr;                                  // Handed back to that receiver.
   DeltaCounter rxQueueFullReporter;                                       // Mark for the queue-full counter.
+  DeltaCounter rxOverrunReporter;                                         // Mark for the driver's overrun counter.
   DeltaCounter txAbandonedReporter;                                       // Mark for the driver's abandoned-frame counter.
   // Recursive: dispatchRxFrame() calls a device's callback while holding this, and that callback
   // may ask the handler what else is registered - a plain mutex would answer its own timeout.

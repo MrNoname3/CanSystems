@@ -33,13 +33,21 @@ namespace {
   constexpr uint8_t regTxErr = 0x0FU;
   constexpr uint8_t regSff   = 0x10U;
   constexpr uint8_t regEff   = 0x10U;
+  constexpr uint8_t regRmc   = 0x1DU;
   constexpr uint8_t regCdr   = 0x1FU;
 
+  constexpr uint8_t srReceived     = 0x01U;   // Status: a frame is in the receive window.
+  constexpr uint8_t srOverrun      = 0x02U;   // Status: the one there was lost to an overrun.
   constexpr uint8_t srTxBufferFree = 0x04U;   // Status: transmit buffer released.
   constexpr uint8_t srTxComplete   = 0x08U;   // Status: last transmission finished.
   constexpr uint8_t srBusOff       = 0x80U;   // Status: controller is bus-off.
+  constexpr uint8_t ierReceive     = 0x01U;   // Interrupt enable: a frame has arrived.
   constexpr uint8_t modResetMode   = 0x01U;   // Mode: reset request.
+  constexpr uint8_t cmrTransmit    = 0x01U;   // Command: transmit.
+  constexpr uint8_t cmrSelfReception = 0x10U; // Command: transmit, and receive it too.
   constexpr uint8_t cmrAbortTx     = 0x02U;   // Command: abort transmission.
+  constexpr uint8_t rxCounterEnd   = 64U;     // Where the count of received frames stops.
+  constexpr uint8_t cmrReleaseRx   = 0x04U;   // Command: next received frame.
   // A frame is a few hundred microseconds at 500 kbit/s; bus-off arrives after ~32 failed
   // attempts. 50 ms covers both and stays far below the gateway's 10 s task watchdog.
   constexpr uint32_t txWaitTimeoutMs = 50U;
@@ -50,6 +58,7 @@ namespace {
 
 uint8_t ESP32SJA1000::begin(uint32_t baudRate) {
   resetPacketState();
+  rxOverrun = false;
 
   loopbackEnabled = false;
 
@@ -124,7 +133,7 @@ uint8_t ESP32SJA1000::begin(uint32_t baudRate) {
   }
 
   modifyRegister(regBtr1, 0x80U, 0x80U); // SAM = 1
-  writeRegister(regIer, 0x01U);          // receive interrupt only; handleInterrupt() reads no other bit
+  writeRegister(regIer, ierReceive);     // receive interrupt only; handleInterrupt() reads no other bit
 
   // set filter to allow anything
   writeRegister(regAcrN(0U), 0x00U);
@@ -183,7 +192,13 @@ bool ESP32SJA1000::txReady() {
 
 uint8_t ESP32SJA1000::endPacket() {
   if(!closePacket()) { return 0U; }
+  transmit();
+  txPending = true;
+  txStartedAt = millis();
+  return 1U;
+}
 
+void ESP32SJA1000::transmit() const {
   uint8_t dataReg;
 
   const uint32_t id = txId;
@@ -207,19 +222,24 @@ uint8_t ESP32SJA1000::endPacket() {
     writeRegister(static_cast<uint8_t>(dataReg + i), txData[i]);
   }
 
-  if(loopbackEnabled) {
-    modifyRegister(regCmr, 0x1FU, 0x10U); // self reception request
-  } else {
-    modifyRegister(regCmr, 0x1FU, 0x01U); // transmit request
-  }
-  txPending = true;
-  txStartedAt = millis();
-
-  return 1U;
+  writeRegister(regCmr, loopbackEnabled ? cmrSelfReception : cmrTransmit);
 }
 
 uint8_t ESP32SJA1000::parsePacket() {
-  if((readRegister(regSr) & 0x01U) != 0x01U) {
+  const uint8_t status = readRegister(regSr);
+  // The buffer holds about four frames. What came after them is counted but not stored, and the
+  // window shows leftovers in their place: with the overrun status, or without it once the counter
+  // has reached its end. Nothing read after that can be trusted, so receiving stops here. The
+  // interrupt line stays up for as long as a frame waits, enabled or not.
+  if(((status & srOverrun) != 0U) || (readRegister(regRmc) >= rxCounterEnd)) {
+    writeRegister(regIer, 0x00U);
+    for(uint8_t i = 0U; (i < rxCounterEnd) && (readRegister(regRmc) != 0U); i++) {
+      writeRegister(regCmr, cmrReleaseRx);
+      overrunRxFrames = overrunRxFrames + 1U;
+    }
+    rxOverrun = true;
+  }
+  if(rxOverrun || ((status & srReceived) == 0U)) {
     clearRxState();
     return 0U;
   }
@@ -261,7 +281,7 @@ uint8_t ESP32SJA1000::parsePacket() {
     }
   }
 
-  modifyRegister(regCmr, 0x04U, 0x04U); // release RX buffer
+  writeRegister(regCmr, cmrReleaseRx);
 
   return rxDlc;
 }
@@ -355,6 +375,45 @@ bool ESP32SJA1000::isBusOff() const {
 
 void ESP32SJA1000::recoverFromBusOff() {
   modifyRegister(regMod, modResetMode, 0x00U);
+}
+
+void ESP32SJA1000::recoverFromOverrun() {
+  // Neither releasing the frames nor reset mode puts the receive buffer back in step; a reset of the
+  // peripheral does, and takes the settings with it. The error counters start again too.
+  static constexpr uint8_t kept[] = {
+    regCdr,
+    regBtr0,
+    regBtr1,
+    regOcr,
+    regAcrN(0U),
+    regAcrN(1U),
+    regAcrN(2U),
+    regAcrN(3U),
+    regAmrN(0U),
+    regAmrN(1U),
+    regAmrN(2U),
+    regAmrN(3U),
+  };
+  static constexpr uint8_t keptCount = sizeof(kept);
+  uint8_t values[keptCount];
+  const bool sending = txPending && ((readRegister(regSr) & srTxBufferFree) == 0U);
+  const uint8_t mode = readRegister(regMod);
+  writeRegister(regMod, static_cast<uint8_t>(mode | modResetMode));  // where the filter can be read
+  for(uint8_t i = 0U; i < keptCount; i++) { values[i] = readRegister(kept[i]); }
+  // The masks are ESP-IDF's BIT(n), as in begin().
+  // NOLINTBEGIN(bugprone-signed-bitwise)
+  DPORT_SET_PERI_REG_MASK(DPORT_PERIP_RST_EN_REG, DPORT_CAN_RST);
+  DPORT_CLEAR_PERI_REG_MASK(DPORT_PERIP_RST_EN_REG, DPORT_CAN_RST);
+  // NOLINTEND(bugprone-signed-bitwise)
+  writeRegister(regMod, static_cast<uint8_t>(mode | modResetMode));
+  for(uint8_t i = 0U; i < keptCount; i++) { writeRegister(kept[i], values[i]); }
+  writeRegister(regTxErr, 0x00U);
+  writeRegister(regRxErr, 0x00U);
+  readRegister(regIr);
+  rxOverrun = false;
+  writeRegister(regIer, ierReceive);
+  writeRegister(regMod, static_cast<uint8_t>(mode & static_cast<uint8_t>(~modResetMode)));
+  if(sending) { transmit(); }                                        // the frame the reset cut off
 }
 
 void ESP32SJA1000::setPins(uint8_t rx, uint8_t tx) {

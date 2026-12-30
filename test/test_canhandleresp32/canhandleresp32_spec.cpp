@@ -363,6 +363,27 @@ bool test_bus_off_is_recovered() {
   END_IT
 }
 
+bool test_an_overrun_reaches_no_device_and_is_recovered() {
+  IT("frames lost to an overrun reach no device, and the next pass has receiving going again");
+  resetEnv();
+  ESP32SJA1000 controller;
+  CanHandler handler(controller);
+  TestDevice device(handler, kDeviceId);
+  IS_TRUE(handler.init());
+  deliverFrame(handler, kDeviceId, static_cast<uint16_t>(CanCmd::PING), 7U);
+  IS_EQUAL(device.received, 1U);
+
+  esp32Can.overrun(3U);
+  esp32TriggerCanInterrupt();
+  (void)handler.run();
+  IS_EQUAL(device.received, 1U);
+
+  deliverFrame(handler, kDeviceId, static_cast<uint16_t>(CanCmd::PING), 9U);
+  IS_EQUAL(device.received, 2U);
+  IS_EQUAL(device.lastData0, 9U);
+  END_IT
+}
+
 bool test_storing_ids_leaves_the_running_ones_alone() {
   IT("storeCanIds writes the new ids without moving the ones the handler is running with");
   resetEnv();
@@ -449,6 +470,7 @@ int main() {
   test_the_transmit_queue_refuses_what_it_cannot_hold();
   test_the_master_does_not_send_to_itself();
   test_bus_off_is_recovered();
+  test_an_overrun_reaches_no_device_and_is_recovered();
   test_storing_ids_leaves_the_running_ones_alone();
   test_saving_ids_moves_the_running_ones();
   test_a_device_can_ask_about_an_address_from_its_own_callback();
