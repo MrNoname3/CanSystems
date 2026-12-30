@@ -294,8 +294,7 @@ namespace Espnow::Peers {
     uint8_t* const element = static_cast<uint8_t*>(pvPortZalloc(elementLength, sourceFile, __LINE__));
     if(element == nullptr) { return errorNoMemory; }
     (void)ieee80211_add_ie_vendor_esp_now(element, data, static_cast<uint8_t>(length));
-    const uint32_t callbackId = (state.sent != nullptr) ? static_cast<uint32_t>(txCallbackId) : 0U;
-    const int32_t result = ieee80211_send_action_vendor_spec(interfaceOf(ownInterface()), mac, element, elementLength, callbackId, vendorSlot);
+    const int32_t result = ieee80211_send_action_vendor_spec(interfaceOf(ownInterface()), mac, element, elementLength, static_cast<uint32_t>(txCallbackId), vendorSlot);
     vPortFree(element, sourceFile, __LINE__);
     return (result == 0) ? 0 : static_cast<int32_t>(errorSend);
   }

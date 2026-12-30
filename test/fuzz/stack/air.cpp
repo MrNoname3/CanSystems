@@ -1101,6 +1101,8 @@ void onAir(const uint8_t* f, size_t n, const EsfBuf* buffer) {
   }
   if(worldVerbose) { fprintf(stderr, "%u.%03u <- %02x%02x %zu bytes to %02x..%02x\n", worldNow() / 1000000U, worldNow() / 1000U % 1000U, f[0], f[1], n, f[4], f[9]); }
   if(n < 24U) { return; }
+  const uint32_t told = (*reinterpret_cast<uint32_t* const*>(reinterpret_cast<const u8*>(buffer) + 0x24))[4];
+  if((told & 1U) != 0U && f[0] != 0x40U) { broken("the end of another frame told as a probe request's"); }
   if(!sentFreely && memcmp(f + 10, own[0], 6) != 0 && memcmp(f + 10, own[1], 6) != 0) { broken("a frame sent under another's address"); }
   const u8 subtype = f[0];
   if(subtype == 0xb0U && n >= 30U && memcmp(f + 24, "\0\0\2\0\0\0", 6) == 0) { memcpy(welcomed, f + 4, 6); }
