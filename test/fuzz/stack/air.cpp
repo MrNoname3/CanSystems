@@ -193,6 +193,9 @@ namespace {
   // filters: the MAC's filter bits when not zero; status: what it says of the frame.
   bool snifferOn = false;                         // it copies a fixed length out of the receive buffer
   bool openAccessPoint = false;                   // set so by a call: plain data is right then
+  uint32_t burst = 0U;                            // frames yet to arrive before the chip looks at any
+  bool unseen = false;                            // some have, and it has not
+  u8 modeInHandler = 0U;                          // the operating mode the next handler sets, and 4
 
   // cppcheck-suppress constParameterPointer ; it points at a function
   bool timerRuns(ETSTimerFunc* fn) {
@@ -234,7 +237,16 @@ namespace {
     if(frame[0] == 0xd0U && (frame[1] & 0x40U) != 0U) { protectedAction = true; }
     memset(welcomed, 0, 6);                         // an answer the radio held back is not this frame's
     if(!worldReceive(reinterpret_cast<const u8*>(rx), whole, n, snifferOn)) { return false; }
+    if(burst != 0U) {
+      burst--;
+      unseen = true;
+      return true;
+    }
     worldRun();
+    if(unseen) {                                  // which of them did what cannot be told
+      unseen = false;
+      return true;
+    }
     const bool data = (frame[0] & 0x0cU) == 8U, plain = (frame[1] & 0x40U) == 0U;
     if(data && delivered != before && (plain || status != 0U) && !(openAccessPoint && (!station || memcmp(frame + 4, own[1], 6) == 0))) { broken(plain ? "an unprotected data frame reached lwIP" : "a data frame the MAC rejected reached lwIP"); }
     if(station && ap.pmf && ap.done && linked && plain && (frame[0] == 0xc0U || frame[0] == 0xa0U) && disconnects != lost) { broken("an unprotected deauthentication ended a link with PMF"); }
@@ -442,6 +454,16 @@ namespace {
     }
   }
 
+  // What an application's handler may do: sets the operating mode and sets it back, so that the
+  // interfaces go and come with frames on their way to lwIP.
+  void changeMode() {
+    if(modeInHandler == 0U) { return; }
+    const u8 mode = modeInHandler & 3U, before = wifi_get_opmode();
+    modeInHandler = 0U;
+    (void)wifi_set_opmode_current(mode);
+    (void)wifi_set_opmode_current(before);
+  }
+
   void eventSeen(System_Event_t* e) {
     touch(e, 44);
     if(worldVerbose) { fprintf(stderr, "event %u\n", e->event); }
@@ -452,6 +474,7 @@ namespace {
     }
     if(e->event == EVENT_STAMODE_CONNECTED) { connected = true; }
     if(e->event == EVENT_SOFTAPMODE_STADISCONNECTED) { stationsLost++; }
+    changeMode();
   }
   void scanSeen(void* list, STATUS status) {
     uint32_t n = 0U;
@@ -467,6 +490,7 @@ namespace {
     touch(data, n);
     if(worldVerbose) { fprintf(stderr, "esp-now: %u bytes\n", n); }
     if(requireProtection && !protectedAction && get_iav_key(mac, 0U) != nullptr) { broken("a plain ESP-NOW frame passed for a protected one"); }
+    changeMode();
   }
   void espnowSent(u8* mac, u8 status) {
     touch(mac, 6);
@@ -740,6 +764,14 @@ namespace {
   void moreStep(In& in) {
     static Frame f;
     const u8 which = in.byte(), a = in.byte();
+    if(which >= 252U) {                           // the next frames arrive together
+      burst = 1U + a % 4U;
+      return;
+    }
+    if(which >= 248U) {                           // the next handler sets the operating mode
+      modeInHandler = static_cast<u8>(4U | (a & 3U));
+      return;
+    }
     switch(which % 12U) {
       case 0U:                                    // a PS-Poll: a header of 16 bytes
         f.n = 0U;
@@ -1204,6 +1236,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* p, size_t n) {
   In in = { p, n };
   for(uint32_t steps = 0U; in.n != 0U && steps < 64U; steps++) {
     step(in);
+    if(unseen && in.n != 0U) { continue; }
     worldRun();
     if(pmc[54] != 0U || pmc[55] != 0U || pmc[56] != 0U) { broken("a null frame counted as out when none is"); }
     const uint8_t* const vif = *reinterpret_cast<uint8_t* const*>(g_ic + 0x10);
