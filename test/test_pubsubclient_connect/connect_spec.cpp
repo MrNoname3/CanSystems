@@ -517,6 +517,38 @@ bool test_connect_refuses_a_client_id_it_cannot_send() {
   END_IT
 }
 
+// Tries one CONNECT with a string that does not fit, and says whether it was refused as such.
+static bool refusesToConnect(const char* user, const char* pass, const char* willTopic, const char* willMessage) {
+  ShimClient shimClient;
+  shimClient.setAllowConnect(true);
+  PubSubClient client(server, 1883U, callback, shimClient);
+  if(client.connect("id", user, pass, willTopic, 0U, false, willMessage)) { return false; }
+  return (client.state() == PubSubClient::State::PACKET_TOO_LARGE) && (shimClient.received() == 0U);
+}
+
+bool test_connect_checks_the_length_of_every_string() {
+  IT("a will, a user name or a password that does not fit ends the connect before anything is sent");
+  // Each case leaves room for every string before the long one, so that each has its own check.
+  static char longText[MQTT_MAX_PACKET_SIZE + 100U];
+  memset(longText, 'a', sizeof(longText) - 1U);
+  IS_TRUE(refusesToConnect(nullptr, nullptr, longText, "m"));
+  IS_TRUE(refusesToConnect(nullptr, nullptr, "t", longText));
+  IS_TRUE(refusesToConnect(longText, nullptr, nullptr, nullptr));
+  IS_TRUE(refusesToConnect("u", longText, nullptr, nullptr));
+  END_IT
+}
+
+bool test_the_buffer_is_not_made_larger_than_it_is() {
+  IT("refuses a buffer size of zero and one past the storage behind it");
+  ShimClient shimClient;
+  PubSubClient client(server, 1883U, callback, shimClient);
+  IS_FALSE(client.setBufferSize(0U));
+  IS_FALSE(client.setBufferSize(MQTT_MAX_PACKET_SIZE + 1U));
+  IS_TRUE(client.setBufferSize(MQTT_MAX_PACKET_SIZE));
+
+  END_IT
+}
+
 int main() {
   SUITE("Connect");
 
@@ -547,5 +579,7 @@ int main() {
   test_connect_disconnect_connect();
 
   test_connect_custom_keepalive();
+  test_connect_checks_the_length_of_every_string();
+  test_the_buffer_is_not_made_larger_than_it_is();
   FINISH
 }

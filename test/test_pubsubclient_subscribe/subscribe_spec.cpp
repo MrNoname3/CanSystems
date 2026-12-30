@@ -434,6 +434,74 @@ bool test_subscribe_carries_on_a_half_read_message() {
   END_IT
 }
 
+bool test_subscribe_waits_for_its_own_answer() {
+  IT("neither an answer to another request nor another packet settles a subscription");
+
+  ShimClient shimClient;
+  shimClient.setAllowConnect(true);
+  const uint8_t connack[] = { 0x20U, 0x02U, 0x00U, 0x00U };
+  shimClient.respond(connack, 4U);
+  PubSubClient client(server, 1883U, callback, shimClient);
+  IS_TRUE(client.connect("client_test1"));
+
+  // An UNSUBACK carrying the id waited for, a SUBACK carrying another, then the answer, a refusal.
+  const uint8_t unsuback[] = { 0xB0U, 0x02U, 0x00U, 0x01U };
+  shimClient.respond(unsuback, 4U);
+  const uint8_t other[] = { 0x90U, 0x03U, 0x00U, 0x07U, 0x00U };
+  shimClient.respond(other, 5U);
+  const uint8_t refusal[] = { 0x90U, 0x03U, 0x00U, 0x01U, 0x80U };
+  shimClient.respond(refusal, 5U);
+  IS_FALSE(client.subscribe("topic", 0U));
+  IS_TRUE(client.connected());
+  IS_EQUAL(shimClient.available(), 0);
+
+  END_IT
+}
+
+bool test_subscribe_ends_the_session_on_a_packet_that_breaks_the_rules() {
+  IT("a message breaking the rules while an answer is waited for ends the session");
+
+  ShimClient shimClient;
+  shimClient.setAllowConnect(true);
+  const uint8_t connack[] = { 0x20U, 0x02U, 0x00U, 0x00U };
+  shimClient.respond(connack, 4U);
+  PubSubClient client(server, 1883U, callback, shimClient);
+  IS_TRUE(client.connect("client_test1"));
+
+  const uint8_t publish[] = { 0x30U, 0x04U, 0x00U, 0x00U, 0x41U, 0x42U };   // an empty topic
+  shimClient.respond(publish, 6U);
+  const uint8_t suback[] = { 0x90U, 0x03U, 0x00U, 0x01U, 0x00U };
+  shimClient.respond(suback, 5U);
+  IS_FALSE(client.subscribe("topic", 0U));
+  IS_TRUE(client.state() == PubSubClient::State::PROTOCOL_ERROR);
+  IS_FALSE(client.connected());
+
+  END_IT
+}
+
+bool test_unsubscribe_too_long() {
+  IT("unsubscribe fails with a filter that does not fit, and with none");
+
+  ShimClient shimClient;
+  shimClient.setAllowConnect(true);
+  const uint8_t connack[] = { 0x20U, 0x02U, 0x00U, 0x00U };
+  shimClient.respond(connack, 4U);
+  PubSubClient client(server, 1883U, callback, shimClient);
+  IS_TRUE(client.connect("client_test1"));
+
+  IS_TRUE(client.setBufferSize(32U));
+  const uint16_t before = shimClient.received();
+  IS_FALSE(client.unsubscribe("a/filter/longer/than/the/buffer/holds"));
+  IS_FALSE(client.unsubscribe(nullptr));
+  IS_FALSE(client.subscribe(nullptr, 0U));
+  IS_FALSE(client.subscribe("a+/b", 0U));
+  IS_FALSE(client.subscribe("+a/b", 0U));
+  // cppcheck-suppress knownConditionTrueFalse ; the client writes to it through its reference
+  IS_EQUAL(shimClient.received(), before);
+
+  END_IT
+}
+
 int main() {
   SUITE("Subscribe");
   test_subscribe_no_qos();
@@ -454,5 +522,8 @@ int main() {
   test_subscribe_accepts_the_wildcards_the_standard_allows();
   test_subscribe_carries_on_a_half_read_message();
 
+  test_subscribe_waits_for_its_own_answer();
+  test_subscribe_ends_the_session_on_a_packet_that_breaks_the_rules();
+  test_unsubscribe_too_long();
   FINISH
 }
