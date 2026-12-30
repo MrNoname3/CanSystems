@@ -25,6 +25,11 @@ namespace WifiErr {
 }  // namespace WifiErr
 namespace CredErr {
   // clang-format off
+  constexpr uint16_t FILE_OPEN  = 1U << 0U;
+  constexpr uint16_t JSON_PARSE = 1U << 1U;
+  constexpr uint16_t NO_USER    = 1U << 2U;
+  constexpr uint16_t NO_PASS    = 1U << 3U;
+  constexpr uint16_t NO_URL     = 1U << 4U;
   constexpr uint16_t NO_PORT    = 1U << 5U;
   constexpr uint16_t USER_LEN   = 1U << 6U;
   constexpr uint16_t PASS_LEN   = 1U << 7U;
@@ -440,6 +445,52 @@ bool test_server_cert_storing_failed() {
   END_IT
 }
 
+bool test_one_missing_key_is_reported_alone() {
+  IT("each missing key is reported on its own, and nothing is handed over");
+  char ssid[ConfigHandler::getMaxWifiSsidSize()] = "old";
+  char password[ConfigHandler::getMaxWifiPasswordSize()] = "old";
+  LittleFS.reset();
+  LittleFS.setFile(credPath(), R"({"password":"secretpw"})");
+  IS_EQUAL(ConfigHandler::getWifiConfig(ssid, password), WifiErr::NO_SSID);
+  LittleFS.setFile(credPath(), R"({"ssid":"MyNet","password":12345678})");
+  IS_EQUAL(ConfigHandler::getWifiConfig(ssid, password), WifiErr::NO_PWD);
+  IS_TRUE(strcmp(ssid, "old") == 0);
+  IS_TRUE(strcmp(password, "old") == 0);
+
+  static const char* const files[] = { R"({"mqttPassword":"p","mqttServerUrl":"h","mqttServerPort":1})",
+                                       R"({"mqttUserName":"u","mqttServerUrl":"h","mqttServerPort":1})",
+                                       R"({"mqttUserName":"u","mqttPassword":"p","mqttServerPort":1})",
+                                       R"({"mqttUserName":"u","mqttPassword":"p","mqttServerUrl":"h"})",
+                                       R"({"mqttUserName":"u","mqttPassword":"p","mqttServerUrl":"h","mqttServerPort":0})" };
+  static constexpr uint16_t expected[] = { CredErr::NO_USER, CredErr::NO_PASS, CredErr::NO_URL, CredErr::NO_PORT, CredErr::PORT_NUM };
+  char user[ConfigHandler::getMaxMqttUserNameSize()] = "old";
+  char pass[ConfigHandler::getMaxMqttPasswordSize()] = "old";
+  char url[ConfigHandler::getMaxMqttServerUrlSize()] = "old";
+  uint16_t port = 7U;
+  for(uint8_t i = 0U; i < 5U; i++) {
+    LittleFS.setFile(credPath(), files[i]);
+    IS_EQUAL(ConfigHandler::getServerCredentials(user, pass, url, port), expected[i]);
+  }
+  IS_TRUE(strcmp(user, "old") == 0);
+  IS_TRUE(strcmp(pass, "old") == 0);
+  IS_TRUE(strcmp(url, "old") == 0);
+  IS_EQUAL(port, 7U);
+  END_IT
+}
+
+bool test_absent_and_broken_credentials_are_told_apart() {
+  IT("an absent and an unreadable credentials file each report their own error");
+  char user[ConfigHandler::getMaxMqttUserNameSize()] = { '\0' };
+  char pass[ConfigHandler::getMaxMqttPasswordSize()] = { '\0' };
+  char url[ConfigHandler::getMaxMqttServerUrlSize()] = { '\0' };
+  uint16_t port = 0U;
+  LittleFS.reset();
+  IS_EQUAL(ConfigHandler::getServerCredentials(user, pass, url, port), CredErr::FILE_OPEN);
+  LittleFS.setFile(credPath(), R"({"mqttUserName":)");
+  IS_EQUAL(ConfigHandler::getServerCredentials(user, pass, url, port), CredErr::JSON_PARSE);
+  END_IT
+}
+
 int main() {
   SUITE("ConfigHandler");
   test_init_fs_succeeds();
@@ -469,5 +520,7 @@ int main() {
   test_server_cert_file_missing();
   test_server_cert_empty();
   test_server_cert_storing_failed();
+  test_one_missing_key_is_reported_alone();
+  test_absent_and_broken_credentials_are_told_apart();
   FINISH
 }

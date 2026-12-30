@@ -79,12 +79,25 @@ public:
 
   static inline bool sWriteShouldFail = false;       // test hook: make write() report a short write
 
+  /// What the next close() of a written file loses, as a filesystem in trouble does.
+  enum class Loss : uint8_t {
+    None,
+    LastByte,
+    File
+  };
+  static inline Loss sLossOnClose = Loss::None;
+
   // Both cores release the handle here (fs::File::close() nulls its _p), so the handle reads
   // false afterwards and a second close() does nothing - which is what `if(receivedFile)` means
   // at DataTransfer's call sites.
   void close() {
     if(!valid_) { return; }
-    if(write_ && (store_ != nullptr)) { (*store_)[path_] = buf_; }
+    if(write_ && (store_ != nullptr)) {
+      if((sLossOnClose == Loss::LastByte) && !buf_.empty()) { buf_.pop_back(); }
+      (*store_)[path_] = buf_;
+      if(sLossOnClose == Loss::File) { (void)store_->erase(path_); }
+      sLossOnClose = Loss::None;
+    }
     store_ = nullptr;
     valid_ = false;
   }
@@ -154,6 +167,7 @@ public:
   void setFailWriteOpen(bool fail) { failWriteOpen_ = fail; }
   void setFailWrite(bool fail) { File::sWriteShouldFail = fail; }
   void setFailRead(bool fail) { File::sReadShouldFail = fail; }
+  void setLoseOnClose(File::Loss loss) { File::sLossOnClose = loss; }
   void setFailRename(bool fail) { failRename_ = fail; }
   void reset() {
     files_.clear();
@@ -162,6 +176,7 @@ public:
     failRename_ = false;
     File::sWriteShouldFail = false;
     File::sReadShouldFail = false;
+    File::sLossOnClose = File::Loss::None;
     capacity_ = defaultCapacity;
   }
 

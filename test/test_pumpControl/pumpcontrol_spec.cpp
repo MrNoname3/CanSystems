@@ -597,6 +597,79 @@ bool test_a_wrapping_flow_counter_is_flow() {
   END_IT
 }
 
+bool test_a_normal_current_is_no_error() {
+  IT("a current-checked irrigation drawing a normal current runs its time without an error");
+  Wire.reset();
+  Wire.setEndTransmissionResult(0U);
+  PCF8574 pcf(5000U, 0x27U);
+  (void)pcf.init();
+  RgbLedWrapper led(1U, 6U);
+  PumpControl pc(pcf, led, kPwmPin, kIntPin, kCurrentPin, onError);
+  driveToIdle(pc, 512U);
+  resetErr();
+  pc.createIrrigation(0U, 1U, false, true, 200U, 0U);
+  setFakeMillis(6000U);
+  (void)pc.run();         // RUN
+  setAnalogReadValue(532U);                              // a few hundred mA over the idle reading
+  for(uint8_t i = 0U; i < 120U; i++) { (void)pc.run(); }
+  for(uint8_t i = 1U; i < 50U; i++) {
+    setFakeMillis(6000U + (i * 1001U));
+    (void)pc.run();
+  }
+  IS_TRUE(pc.getPositiveCurrent() > 100U);
+  IS_TRUE(pc.getPositiveCurrent() < 1000U);
+  IS_EQUAL(g_errCount, 0U);
+  IS_EQUAL(getDigitalWriteValue(kPwmPin), 200U);
+  clearFakeMillis();
+  END_IT
+}
+
+bool test_the_pump_stops_between_two_channels() {
+  IT("the pump stops before another channel is opened, and runs on for the same one");
+  for(uint8_t next = 0U; next < 2U; next++) {
+    Wire.reset();
+    Wire.setEndTransmissionResult(0U);
+    PCF8574 pcf(5000U, 0x27U);
+    (void)pcf.init();
+    RgbLedWrapper led(1U, 6U);
+    PumpControl pc(pcf, led, kPwmPin, kIntPin, kCurrentPin, onError);
+    driveToIdle(pc, 512U);
+    pc.createIrrigation(0U, 1U, false, false, 200U, 0U);
+    pc.createIrrigation(next, 1U, false, false, 200U, 0U);
+    setFakeMillis(6000U);
+    (void)pc.run();         // RUN
+    setFakeMillis(6000U + 60001U);
+    (void)pc.run();         // STOP
+    (void)pc.run();         // IDLE, with the next one waiting
+    IS_EQUAL(getDigitalWriteValue(kPwmPin), (next == 0U) ? 200U : 0U);
+    clearFakeMillis();
+  }
+  END_IT
+}
+
+bool test_a_small_offset_is_calibrated_away_and_a_large_one_is_not() {
+  IT("a small idle offset of the current sensor is taken out, a large one stays a finding");
+  static constexpr uint16_t readings[] = { 525U, 505U, 560U };
+  static constexpr bool isSmall[] = { true, true, false };
+  for(uint8_t i = 0U; i < 3U; i++) {
+    resetErr();
+    Wire.reset();
+    PCF8574 pcf(5000U, 0x27U);
+    RgbLedWrapper led(1U, 6U);
+    PumpControl pc(pcf, led, kPwmPin, kIntPin, kCurrentPin, onError);
+    driveToIdle(pc, readings[i]);
+    resetErr();
+    for(uint8_t k = 0U; k < 120U; k++) { (void)pc.run(); }    // the filter settles on the corrected reading
+    setFakeMillis(9000U);
+    resetErr();
+    (void)pc.run();
+    IS_EQUAL(pc.getPositiveCurrent() < 100U, isSmall[i]);
+    IS_EQUAL(g_errCount, isSmall[i] ? 0U : 1U);
+    clearFakeMillis();
+  }
+  END_IT
+}
+
 int main() {
   SUITE("PumpControl");
   test_current_positive();
@@ -623,5 +696,8 @@ int main() {
   test_an_idle_pulse_is_reported_once();
   test_a_lasting_idle_error_is_reported_at_a_bounded_rate();
   test_a_wrapping_flow_counter_is_flow();
+  test_a_normal_current_is_no_error();
+  test_the_pump_stops_between_two_channels();
+  test_a_small_offset_is_calibrated_away_and_a_large_one_is_not();
   FINISH
 }

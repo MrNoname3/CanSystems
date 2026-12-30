@@ -10,7 +10,7 @@ public:
 
   template<typename T>
   void put(uint16_t addr, const T& val) {
-    if(static_cast<uint32_t>(addr) + sizeof(T) <= EEPROM_SHIM_SIZE) {
+    if(!failPut && (static_cast<uint32_t>(addr) + sizeof(T) <= EEPROM_SHIM_SIZE)) {
       memcpy(storage + addr, &val, sizeof(T));
     }
   }
@@ -22,9 +22,12 @@ public:
     }
   }
 
+  void setFailPut(bool fail) { failPut = fail; }   // test hook: cells that keep what they hold
+
   void clear() { memset(storage, 0xFFU, sizeof(storage)); }
 
 private:
+  bool failPut = false;
   uint8_t storage[EEPROM_SHIM_SIZE];
 };
 

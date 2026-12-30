@@ -308,6 +308,42 @@ bool test_the_largest_valid_bit_length_still_transmits() {
   END_IT
 }
 
+bool test_every_field_has_to_be_there() {
+  IT("a message lacking any one field, or carrying it as another type, is ignored");
+  static const char* const messages[] = { R"({"Bits":24,"Protocol":2,"Pulse":400})", R"({"Data":4096,"Protocol":2,"Pulse":400})", R"({"Data":4096,"Bits":24,"Pulse":400})",
+                                          R"({"Data":4096,"Bits":24,"Protocol":2})", R"({"Data":-1,"Bits":24,"Protocol":2,"Pulse":400})", R"({"Data":4096,"Bits":-24,"Protocol":2,"Pulse":400})",
+                                          R"({"Data":4096,"Bits":24,"Protocol":"2","Pulse":400})", R"({"Data":4096,"Bits":24,"Protocol":2,"Pulse":null})" };
+  for(const char* const message : messages) {
+    resetEnv();
+    Connectivity conn;
+    RfHandler rf(conn, "rf433", RX_PIN, TX_PIN);
+    MqttBase& mqttSide = rf;
+    JsonDocument doc;
+    IS_TRUE(deserializeJson(doc, message) == DeserializationError::Ok);
+    mqttSide.messageArrivedCallback(doc);
+    IS_TRUE(rf.run());
+    IS_EQUAL(RCSwitch::sendCount, 0);
+    IS_EQUAL(RCSwitch::lastProtocol, 0);
+    IS_EQUAL(RCSwitch::lastPulseLength, 0);
+  }
+  END_IT
+}
+
+bool test_a_command_of_no_bits_is_not_sent() {
+  IT("a command of no bits sets the transceiver up but sends nothing");
+  resetEnv();
+  Connectivity conn;
+  RfHandler rf(conn, "rf433", RX_PIN, TX_PIN);
+  MqttBase& mqttSide = rf;
+  JsonDocument doc;
+  IS_TRUE(deserializeJson(doc, R"({"Data":4096,"Bits":0,"Protocol":2,"Pulse":400})") == DeserializationError::Ok);
+  mqttSide.messageArrivedCallback(doc);
+  IS_TRUE(rf.run());
+  IS_EQUAL(RCSwitch::lastProtocol, 2);
+  IS_EQUAL(RCSwitch::sendCount, 0);
+  END_IT
+}
+
 int main() {
   SUITE("RfHandler");
   test_received_frame_is_published_as_json();
@@ -327,5 +363,7 @@ int main() {
   test_mqtt_message_missing_fields_is_ignored();
   test_an_oversized_bit_length_is_rejected();
   test_the_largest_valid_bit_length_still_transmits();
+  test_every_field_has_to_be_there();
+  test_a_command_of_no_bits_is_not_sent();
   FINISH
 }

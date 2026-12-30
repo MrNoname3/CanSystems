@@ -26,6 +26,7 @@ namespace Err {
   constexpr uint32_t B64_DECODED_ERROR  = 1UL << 14U;
   constexpr uint32_t TEMP_OPEN_ERROR    = 1UL << 15U;
   constexpr uint32_t TEMP_WRITE_ERROR   = 1UL << 16U;
+  constexpr uint32_t RECEIVED_SIZE_ERR  = 1UL << 17U;
   constexpr uint32_t FILE_MD5_ERROR     = 1UL << 18U;
   constexpr uint32_t TEMP_READ_ERROR    = 1UL << 25U;
   constexpr uint32_t TEMP_RENAME_ERROR  = 1UL << 19U;
@@ -677,6 +678,86 @@ bool test_md5_builder_matches_known_vectors() {
   END_IT
 }
 
+bool test_no_piece_is_taken_once_everything_arrived() {
+  IT("storeBase64() takes no piece while the finished file is being checked");
+  resetEnv();
+  DataTransfer dt(onCheckOk);
+  IS_TRUE(dt.begin(3U, kMd5_abc, fileName()));
+  IS_TRUE(dt.storeBase64(0U, b64("abc").c_str()));
+  IS_FALSE(dt.storeBase64(1U, b64("abc").c_str()));
+  IS_EQUAL(dt.getErrorCode(), Err::BEGIN_NOT_CALLED);
+  END_IT
+}
+
+bool test_store_rejects_an_empty_piece() {
+  IT("storeBase64() rejects an empty piece as one of the wrong length");
+  resetEnv();
+  DataTransfer dt(onCheckOk);
+  IS_TRUE(dt.begin(3U, kMd5_abc, fileName()));
+  IS_FALSE(dt.storeBase64(0U, ""));
+  IS_EQUAL(dt.getErrorCode(), Err::B64_SIZE_ERROR);
+  END_IT
+}
+
+bool test_a_file_that_cannot_be_read_back_is_not_published() {
+  IT("a finished file that is gone or came out shorter is reported and not published");
+  resetEnv();
+  DataTransfer dt(onCheckOk);
+  IS_TRUE(dt.begin(3U, kMd5_abc, fileName()));
+  LittleFS.setLoseOnClose(File::Loss::File);
+  IS_FALSE(dt.storeBase64(0U, b64("abc").c_str()));
+  IS_EQUAL(dt.getErrorCode(), Err::TEMP_OPEN_ERROR);
+  dt.runValidityCheck();
+  IS_FALSE(LittleFS.exists(fileName()));
+
+  LittleFS.setLoseOnClose(File::Loss::LastByte);
+  IS_TRUE(dt.begin(3U, kMd5_abc, fileName()));
+  IS_FALSE(dt.storeBase64(0U, b64("abc").c_str()));
+  IS_EQUAL(dt.getErrorCode(), Err::RECEIVED_SIZE_ERR);
+  dt.runValidityCheck();
+  IS_FALSE(LittleFS.exists(fileName()));
+  IS_EQUAL(g_cbCount, 0);
+  END_IT
+}
+
+bool test_a_failure_is_told_once_and_only_when_there_was_one() {
+  IT("the callback hears of a failed transfer, and only of a success after a good one");
+  resetEnv();
+  DataTransfer dt(onCheckOk);
+  IS_TRUE(dt.begin(3U, kMd5_abc, fileName()));
+  IS_TRUE(dt.storeBase64(0U, b64("abc").c_str()));
+  for(uint8_t i = 0U; i < 5U; i++) { dt.runValidityCheck(); }
+  IS_EQUAL(g_cbCount, 1);
+  IS_TRUE(g_lastValid);
+
+  IS_TRUE(dt.begin(3U, kMd5_abcdef, fileName()));
+  IS_TRUE(dt.storeBase64(0U, b64("abc").c_str()));
+  for(uint8_t i = 0U; i < 5U; i++) { dt.runValidityCheck(); }
+  IS_EQUAL(g_cbCount, 2);
+  IS_FALSE(g_lastValid);
+
+  // Without a callback the same two endings pass quietly.
+  DataTransfer quiet(nullptr);
+  IS_TRUE(quiet.begin(3U, kMd5_abcdef, fileName()));
+  IS_TRUE(quiet.storeBase64(0U, b64("abc").c_str()));
+  for(uint8_t i = 0U; i < 5U; i++) { quiet.runValidityCheck(); }
+  IS_EQUAL(quiet.getErrorCode(), Err::FILE_MD5_ERROR);
+  END_IT
+}
+
+bool test_the_cleanup_of_a_file_leaves_an_open_image_alone() {
+  IT("a file given up on does not release an image something else has open");
+  resetEnv();
+  DataTransfer dt(onCheckOk);
+  IS_TRUE(dt.begin(6U, kMd5_abcdef, fileName()));
+  IS_TRUE(Update.begin(100U));
+  IS_FALSE(dt.storeBase64(0U, b64("abcdefg").c_str()));     // more than was announced: given up on
+  dt.runValidityCheck();
+  IS_TRUE(Update.isOpen());
+  Update.reset();
+  END_IT
+}
+
 int main() {
   SUITE("DataTransfer");
   test_md5_builder_matches_known_vectors();
@@ -726,5 +807,10 @@ int main() {
   test_fw_set_md5_failure();
   test_failed_firmware_begin_leaves_no_firmware_transfer_behind();
   test_failed_firmware_md5_leaves_no_firmware_transfer_behind();
+  test_no_piece_is_taken_once_everything_arrived();
+  test_store_rejects_an_empty_piece();
+  test_a_file_that_cannot_be_read_back_is_not_published();
+  test_a_failure_is_told_once_and_only_when_there_was_one();
+  test_the_cleanup_of_a_file_leaves_an_open_image_alone();
   FINISH
 }

@@ -300,6 +300,35 @@ bool test_an_upload_is_refused_while_its_target_is_only_queued() {
   END_IT
 }
 
+bool test_half_a_message_is_neither_a_begin_nor_a_piece() {
+  IT("a message with a field missing or of the wrong type is not taken for a begin or a piece");
+  resetEnv();
+  Connectivity conn;
+  MqttCommon mc(conn, "common");
+  static const char* const messages[] = { R"({"fileSize":3,"md5":"900150983cd24fb0d6963f7d28e17f72"})", R"({"name":"/canAlertFw.bin","md5":"900150983cd24fb0d6963f7d28e17f72"})",
+                                          R"({"name":"/canAlertFw.bin","fileSize":3})", R"({"name":"/canAlertFw.bin","fileSize":-3,"md5":"900150983cd24fb0d6963f7d28e17f72"})",
+                                          R"({"piece":0})", R"({"data":"YWJj"})", R"({"piece":-1,"data":"YWJj"})", R"({"piece":0,"data":7})" };
+  for(const char* const message : messages) { deliver(mc, message); }
+  IS_EQUAL(MqttBase::responseCount, 0);
+  END_IT
+}
+
+bool test_a_piece_the_transfer_refuses_is_nacked_with_its_code() {
+  IT("a refused begin and a refused piece are answered with what was wrong");
+  resetEnv();
+  Connectivity conn;
+  MqttCommon mc(conn, "common");
+  deliver(mc, R"({"name":"/canAlertFw.bin","fileSize":0,"md5":"900150983cd24fb0d6963f7d28e17f72"})");
+  IS_TRUE(MqttBase::lastResponse == MqttBase::Response::NACK);
+  IS_EQUAL(MqttBase::lastErrCode, 1UL << 0U);
+  deliver(mc, R"({"name":"/canAlertFw.bin","fileSize":3,"md5":"900150983cd24fb0d6963f7d28e17f72"})");
+  IS_TRUE(MqttBase::lastResponse == MqttBase::Response::ACK);
+  deliver(mc, R"({"piece":1,"data":"YWJj"})");
+  IS_TRUE(MqttBase::lastResponse == MqttBase::Response::NACK);
+  IS_EQUAL(MqttBase::lastErrCode, 1UL << 8U);
+  END_IT
+}
+
 int main() {
   SUITE("MqttCommon");
   test_init_returns_true();
@@ -321,5 +350,7 @@ int main() {
   test_a_binid_that_only_starts_with_the_env_name_is_rejected();
   test_an_upload_is_refused_while_its_target_still_reads_the_file();
   test_an_upload_is_refused_while_its_target_is_only_queued();
+  test_half_a_message_is_neither_a_begin_nor_a_piece();
+  test_a_piece_the_transfer_refuses_is_nacked_with_its_code();
   FINISH
 }
