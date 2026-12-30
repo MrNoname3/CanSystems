@@ -76,6 +76,22 @@ bool test_setting_an_extended_filter_keeps_the_rollover() {
   END_IT
 }
 
+bool test_an_extended_filter_holds_all_29_bits() {
+  IT("filterExtended() writes every bit of the identifier and of the mask, as a frame carries them");
+  IS_TRUE(startController());
+  for(uint8_t bit = 0U; bit < 29U; bit++) {
+    const uint32_t id = static_cast<uint32_t>(1U) << bit;
+    IS_EQUAL(CAN.filterExtended(id, id), 1U);
+    for(const uint8_t first : { static_cast<uint8_t>(0x00U), static_cast<uint8_t>(0x20U) }) {   // filter 0, mask 0
+      const uint32_t sidl = mcp2515.reg(static_cast<uint8_t>(first + 1U));
+      const uint32_t held = (static_cast<uint32_t>(mcp2515.reg(first)) << 21U) | ((sidl >> 5U) << 18U) | ((sidl & 0x03U) << 16U) |
+                            (static_cast<uint32_t>(mcp2515.reg(static_cast<uint8_t>(first + 2U))) << 8U) | mcp2515.reg(static_cast<uint8_t>(first + 3U));
+      IS_EQUAL(held, id);
+    }
+  }
+  END_IT
+}
+
 bool test_parse_packet_reports_nothing_when_no_frame_arrived() {
   IT("parsePacket() returns 0 and an invalid id when no receive flag is set");
   IS_TRUE(startController());
@@ -306,6 +322,7 @@ int main() {
   test_writing_past_the_payload_reports_what_fit();
   test_the_first_receive_buffer_rolls_over_into_the_second();
   test_setting_an_extended_filter_keeps_the_rollover();
+  test_an_extended_filter_holds_all_29_bits();
   test_parse_packet_reports_nothing_when_no_frame_arrived();
   test_parse_packet_reads_an_extended_frame();
   test_parse_packet_drains_one_buffer_per_call();
