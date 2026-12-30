@@ -76,6 +76,22 @@ bool test_setting_an_extended_filter_keeps_the_rollover() {
   END_IT
 }
 
+bool test_an_extended_filter_holds_all_29_bits() {
+  IT("filterExtended() writes every bit of the identifier and of the mask, as a frame carries them");
+  IS_TRUE(startController());
+  for(uint8_t bit = 0U; bit < 29U; bit++) {
+    const uint32_t id = static_cast<uint32_t>(1U) << bit;
+    IS_EQUAL(CAN.filterExtended(id, id), 1U);
+    for(const uint8_t first : { static_cast<uint8_t>(0x00U), static_cast<uint8_t>(0x20U) }) {   // filter 0, mask 0
+      const uint32_t sidl = mcp2515.reg(static_cast<uint8_t>(first + 1U));
+      const uint32_t held = (static_cast<uint32_t>(mcp2515.reg(first)) << 21U) | ((sidl >> 5U) << 18U) | ((sidl & 0x03U) << 16U) |
+                            (static_cast<uint32_t>(mcp2515.reg(static_cast<uint8_t>(first + 2U))) << 8U) | mcp2515.reg(static_cast<uint8_t>(first + 3U));
+      IS_EQUAL(held, id);
+    }
+  }
+  END_IT
+}
+
 bool test_parse_packet_reports_nothing_when_no_frame_arrived() {
   IT("parsePacket() returns 0 and an invalid id when no receive flag is set");
   IS_TRUE(startController());
@@ -300,12 +316,64 @@ bool test_the_rx_pump_dispatches_nothing_on_an_empty_controller() {
   END_IT
 }
 
+bool test_what_no_frame_can_carry_is_refused() {
+  IT("an identifier or a length no frame can carry is refused, and nothing goes out without a packet begun");
+  IS_TRUE(startController());
+  const uint8_t payload[1] = { 0x11U };
+  IS_EQUAL(CAN.beginPacket(0x800U, 1U), 0U);
+  IS_EQUAL(CAN.beginPacket(0x7FFU, 9U), 0U);
+  IS_EQUAL(CAN.beginExtendedPacket(0x20000000U, 1U), 0U);
+  IS_EQUAL(CAN.beginExtendedPacket(0x1FFFFFFFU, 9U), 0U);
+  IS_EQUAL(CAN.write(payload, 1U), 0U);
+  IS_EQUAL(CAN.endPacket(), 0U);
+  IS_EQUAL(CAN.beginPacket(0x7FFU, 8U), 1U);
+  IS_EQUAL(CAN.beginExtendedPacket(0x1FFFFFFFU, 8U), 1U);
+  IS_EQUAL(CAN.endPacket(), 1U);
+  IS_EQUAL(CAN.endPacket(), 0U);
+  END_IT
+}
+
+bool test_a_length_past_eight_is_eight_bytes() {
+  IT("a frame whose length field says more than eight hands over eight bytes and no more");
+  IS_TRUE(startController());
+  const uint8_t payload[15] = { 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U, 11U, 12U, 13U, 14U, 15U };
+  mcp2515.deliverExtendedFrame(0U, 0x0000001AU, payload, 8U);
+  mcp2515.reg(static_cast<uint8_t>(Mcp2515Model::rxCtrl(0U) + 5U)) = 0x0FU;
+  IS_EQUAL(CAN.parsePacket(), 8U);
+  IS_EQUAL(CAN.packetDlc(), 8U);
+  IS_EQUAL(CAN.available(), 8U);
+  IS_EQUAL(CAN.peek(), 1);
+  IS_EQUAL(CAN.read(), 1);
+  uint8_t received[12] = { 0U };
+  IS_EQUAL(CAN.readBytes(received, 3U), 3U);               // no more than was asked for
+  IS_EQUAL(received[2], 4U);
+  IS_EQUAL(received[3], 0U);
+  IS_EQUAL(CAN.readBytes(received, sizeof(received)), 4U); // no more than there is
+  IS_EQUAL(received[3], 8U);
+  IS_EQUAL(received[4], 0U);
+  IS_EQUAL(CAN.peek(), -1);
+  IS_EQUAL(CAN.read(), -1);
+  END_IT
+}
+
+bool test_a_remote_frame_carries_no_bytes() {
+  IT("a remote frame reports the length it asks for and hands over no bytes");
+  IS_TRUE(startController());
+  mcp2515.deliverExtendedFrame(0U, 0x0000001AU, nullptr, 4U, true);
+  IS_EQUAL(CAN.parsePacket(), 4U);
+  IS_TRUE(CAN.packetRtr());
+  IS_EQUAL(CAN.available(), 0U);
+  IS_EQUAL(CAN.read(), -1);
+  END_IT
+}
+
 int main() {
   SUITE("MCP2515");
   test_begin_configures_the_controller();
   test_writing_past_the_payload_reports_what_fit();
   test_the_first_receive_buffer_rolls_over_into_the_second();
   test_setting_an_extended_filter_keeps_the_rollover();
+  test_an_extended_filter_holds_all_29_bits();
   test_parse_packet_reports_nothing_when_no_frame_arrived();
   test_parse_packet_reads_an_extended_frame();
   test_parse_packet_drains_one_buffer_per_call();
@@ -321,5 +389,8 @@ int main() {
   test_one_parse_per_pass_leaves_the_controller_backed_up();
   test_the_rx_pump_drains_the_controller_in_one_pass();
   test_the_rx_pump_dispatches_nothing_on_an_empty_controller();
+  test_what_no_frame_can_carry_is_refused();
+  test_a_length_past_eight_is_eight_bytes();
+  test_a_remote_frame_carries_no_bytes();
   FINISH
 }

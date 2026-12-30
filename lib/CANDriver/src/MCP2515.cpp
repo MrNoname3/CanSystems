@@ -321,14 +321,14 @@ uint8_t MCP2515::filterExtended(uint32_t id, uint32_t mask) {
     writeRegister(regRxBnCtrl(n), rxCtrlMode(n, flagRxm1));
 
     writeRegister(regRxMnSidh(n), static_cast<uint8_t>(mask >> 21));
-    writeRegister(regRxMnSidl(n), static_cast<uint8_t>((((mask >> 18) & 0x03U) << 5) | flagExide | ((mask >> 16) & 0x03U)));
+    writeRegister(regRxMnSidl(n), static_cast<uint8_t>((((mask >> 18) & 0x07U) << 5) | flagExide | ((mask >> 16) & 0x03U)));
     writeRegister(regRxMnEid8(n), static_cast<uint8_t>((mask >> 8) & 0xFFU));
     writeRegister(regRxMnEid0(n), static_cast<uint8_t>(mask & 0xFFU));
   }
 
   for(uint8_t n = 0U; n < 6U; n++) {
     writeRegister(regRxFnSidh(n), static_cast<uint8_t>(id >> 21));
-    writeRegister(regRxFnSidl(n), static_cast<uint8_t>((((id >> 18) & 0x03U) << 5) | flagExide | ((id >> 16) & 0x03U)));
+    writeRegister(regRxFnSidl(n), static_cast<uint8_t>((((id >> 18) & 0x07U) << 5) | flagExide | ((id >> 16) & 0x03U)));
     writeRegister(regRxFnEid8(n), static_cast<uint8_t>((id >> 8) & 0xFFU));
     writeRegister(regRxFnEid0(n), static_cast<uint8_t>(id & 0xFFU));
   }

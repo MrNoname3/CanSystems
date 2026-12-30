@@ -788,6 +788,65 @@ bool test_a_packet_of_a_length_its_type_cannot_have_ends_the_session() {
   END_IT
 }
 
+bool test_a_topic_length_one_past_the_packet_ends_the_session() {
+  IT("does not read a topic on into what the message before it left in the buffer");
+  reset_callback();
+
+  ShimClient shimClient;
+  shimClient.setAllowConnect(true);
+  const uint8_t connack[] = { 0x20U, 0x02U, 0x00U, 0x00U };
+  shimClient.respond(connack, 4U);
+  PubSubClient client(server, 1883U, callback, shimClient);
+  IS_TRUE(client.connect("client_test1"));
+
+  const uint8_t first[] = { 0x30U, 0x0AU, 0x00U, 0x05U, 0x74U, 0x6fU, 0x70U, 0x69U, 0x63U, 0x41U, 0x42U, 0x43U };
+  shimClient.respond(first, sizeof(first));
+  IS_TRUE(client.loop());
+  IS_TRUE(callback_called);
+
+  // At QoS 1 the packet id is part of what has to fit, so that is tried on its own.
+  const uint8_t second[] = { 0x32U, 0x06U, 0x00U, 0x03U, 0x74U, 0x6fU, 0x70U, 0x01U };
+  reset_callback();
+  shimClient.respond(second, sizeof(second));
+  IS_FALSE(client.loop());
+  IS_TRUE(client.state() == PubSubClient::State::PROTOCOL_ERROR);
+  IS_FALSE(callback_called);
+
+  shimClient.respond(connack, 4U);
+  IS_TRUE(client.connect("client_test1"));
+  shimClient.respond(first, sizeof(first));
+  IS_TRUE(client.loop());
+  const uint8_t third[] = { 0x30U, 0x04U, 0x00U, 0x03U, 0x74U, 0x6fU };
+  reset_callback();
+  shimClient.respond(third, sizeof(third));
+  IS_FALSE(client.loop());
+  IS_TRUE(client.state() == PubSubClient::State::PROTOCOL_ERROR);
+  IS_FALSE(callback_called);
+
+  END_IT
+}
+
+bool test_a_packet_type_that_names_nothing_ends_the_session() {
+  IT("ends the session on the two packet types the standard reserves");
+  static const uint8_t headers[] = { 0x00U, 0xF0U };
+  // cppcheck-suppress useStlAlgorithm ; the checks return from the test
+  for(const uint8_t header : headers) {
+    ShimClient shimClient;
+    shimClient.setAllowConnect(true);
+    const uint8_t connack[] = { 0x20U, 0x02U, 0x00U, 0x00U };
+    shimClient.respond(connack, 4U);
+    PubSubClient client(server, 1883U, callback, shimClient);
+    IS_TRUE(client.connect("client_test1"));
+
+    const uint8_t packet[] = { header, 0x00U };
+    shimClient.respond(packet, 2U);
+    IS_FALSE(client.loop());
+    IS_TRUE(client.state() == PubSubClient::State::PROTOCOL_ERROR);
+  }
+
+  END_IT
+}
+
 int main() {
   SUITE("Receive");
   test_receive_callback();
@@ -816,5 +875,7 @@ int main() {
   test_a_topic_name_carrying_a_wildcard_ends_the_session();
   test_a_packet_of_a_length_its_type_cannot_have_ends_the_session();
 
+  test_a_topic_length_one_past_the_packet_ends_the_session();
+  test_a_packet_type_that_names_nothing_ends_the_session();
   FINISH
 }

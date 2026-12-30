@@ -20,8 +20,10 @@ public:
   static constexpr uint8_t regCmr = 0x01U;    // Command: bit 0 = transmission request, bit 1 = abort.
   static constexpr uint8_t regSr = 0x02U;     // Status: bit 2 = TX buffer free, bit 3 = TX complete.
   static constexpr uint8_t regIr = 0x03U;     // Interrupt.
+  static constexpr uint8_t regIer = 0x04U;    // Interrupt enable.
   static constexpr uint8_t regEcc = 0x0CU;    // Error code capture.
   static constexpr uint8_t regTxErr = 0x0FU;  // Transmit error counter.
+  static constexpr uint8_t regRmc = 0x1DU;    // How many received frames wait.
   static constexpr uint8_t regSff = 0x10U;    // Standard-frame receive window: header, then payload.
   // 0x10-0x17 mean two different things depending on the mode: the transmit/receive window while
   // the controller is operating, the acceptance code and mask registers while it is in reset mode.
@@ -33,6 +35,7 @@ public:
   static constexpr uint8_t modResetMode = 0x01U;
   static constexpr uint8_t irReceive = 0x01U;
   static constexpr uint8_t srReceiveBuffer = 0x01U;
+  static constexpr uint8_t srOverrun = 0x02U;
   static constexpr uint8_t srTxBufferFree = 0x04U;
   static constexpr uint8_t srTxComplete = 0x08U;
   static constexpr uint8_t srBusOff = 0x80U;
@@ -68,12 +71,37 @@ public:
     memset(acceptanceCode, 0, sizeof(acceptanceCode));
     memset(acceptanceMask, 0xFF, sizeof(acceptanceMask));      // undefined on the part; open here
     filteredFrames = 0U;
+    outOfStep = false;
     txBehaviour = TxBehaviour::Completes;
     pollDurationMs = 0U;
     statusReads = 0U;
     transmitRequests = 0U;
     transmitAborts = 0U;
     sentFrames.clear();
+  }
+
+  /// @brief What a reset of the peripheral through the DPORT register does: the settings are gone
+  /// and the receive buffer is in step again. The test's own records stay.
+  void resetPeripheral() {
+    memset(registers, 0, sizeof(registers));
+    registers[regSr] = static_cast<uint32_t>(srTxBufferFree) | srTxComplete;
+    registers[regMod] = modResetMode;
+    memset(acceptanceCode, 0, sizeof(acceptanceCode));
+    memset(acceptanceMask, 0, sizeof(acceptanceMask));
+    outOfStep = false;
+  }
+
+  /// @brief Leaves this many frames waiting that the receive buffer had no room for.
+  /// @details The window shows an earlier frame's leftovers in their place, and until the peripheral
+  /// is reset every frame that comes is spoilt as well.
+  /// @param frames How many; the counter stops at 64, and the overrun status is not shown there.
+  void overrun(uint8_t frames) {
+    registers[regSff] = 0x88U;
+    registers[regRmc] = frames;
+    registers[regSr] |= srReceiveBuffer;
+    if(frames < 64U) { registers[regSr] |= srOverrun; }
+    registers[regIr] |= irReceive;
+    outOfStep = true;
   }
 
   void setTxBehaviour(TxBehaviour behaviour) { txBehaviour = behaviour; }
@@ -94,8 +122,12 @@ public:
     registers[regSff + 1U] = static_cast<uint8_t>(id >> 3U);
     registers[regSff + 2U] = static_cast<uint8_t>(id << 5U);
     for(uint8_t i = 0U; i < dlc; i++) { registers[regSff + 3U + i] = data[i]; }
+    registers[regRmc] = 1U;
     registers[regSr] |= srReceiveBuffer;
   }
+
+  /// @brief Rewrites the frame-information byte of the frame at the head of the receive buffer.
+  void setHeadFrameInfo(uint8_t info) { registers[regSff] = info; }
 
   /// @brief Places an extended 29-bit frame in the receive window and raises receive buffer
   /// status, the way the controller does when one arrives.
@@ -114,7 +146,8 @@ public:
     registers[regSff + 2U] = static_cast<uint8_t>(id >> 13U);
     registers[regSff + 3U] = static_cast<uint8_t>(id >> 5U);
     registers[regSff + 4U] = static_cast<uint8_t>(id << 3U);
-    for(uint8_t i = 0U; i < dlc; i++) { registers[regSff + 5U + i] = data[i]; }
+    for(uint8_t i = 0U; i < dlc; i++) { registers[regSff + 5U + i] = outOfStep ? static_cast<uint8_t>(~data[i]) : data[i]; }
+    registers[regRmc] = 1U;
     registers[regSr] |= srReceiveBuffer;
     registers[regIr] |= irReceive;                             // an arriving frame also raises the interrupt
   }
@@ -186,7 +219,8 @@ private:
       registers[regSr] |= static_cast<uint32_t>(srTxComplete) | srTxBufferFree;
     }
     if((command & 0x04U) != 0U) {                                // release receive buffer
-      registers[regSr] &= ~static_cast<uint32_t>(srReceiveBuffer);
+      if(registers[regRmc] != 0U) { registers[regRmc]--; }
+      if(registers[regRmc] == 0U) { registers[regSr] &= ~static_cast<uint32_t>(srReceiveBuffer); }
     }
   }
 
@@ -244,6 +278,7 @@ private:
   uint32_t transmitRequests = 0U;
   uint32_t transmitAborts = 0U;
   uint32_t filteredFrames = 0U;
+  bool outOfStep = false;
   uint8_t acceptanceCode[4] = {};
   uint8_t acceptanceMask[4] = { 0xFFU, 0xFFU, 0xFFU, 0xFFU };
   std::vector<SentFrame> sentFrames;

@@ -292,7 +292,7 @@ namespace {
     if(fromAp) {
       header(f, 0x88, protect ? 0x42 : 0x02, to != nullptr ? to : own[0], apMac, apMac);
     } else {
-      header(f, 0x88, protect ? 0x41 : 0x01, own[1], clientMac, own[1]);
+      header(f, 0x88, protect ? 0x41 : 0x01, own[1], clientMac, to != nullptr ? to : own[1]);
     }
     bytes(f, 0, 0);
     if(protect) {
@@ -950,7 +950,9 @@ namespace {
       case 11U: {                                 // a data frame the hardware has verified
         if(!s.done) { break; }
         const u8 kind = in.byte();
-        dataHeader(f, station, true, s.pn, (kind & 1U) != 0U ? all : nullptr);
+        const u8* to = (kind & 1U) != 0U ? all : nullptr;
+        if((kind & 32U) != 0U && !station) { to = address(in.byte()); }   // passed on by the access point
+        dataHeader(f, station, true, s.pn, to);
         if((kind & 1U) != 0U && station) { f.b[29] = 0x60U; }
         if((kind & 2U) != 0U) { f.b[24] = in.byte(); }
         if((kind & 4U) == 0U) { bytes(f, 0xaa, 0xaa, 3, 0, 0, 0, 8, (kind & 8U) != 0U ? 6 : 0); }

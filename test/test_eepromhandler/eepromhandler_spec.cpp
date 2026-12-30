@@ -140,6 +140,20 @@ bool test_instance_null_pointer_load_returns_false() {
   END_IT
 }
 
+bool test_a_write_the_cells_did_not_take_is_reported() {
+  IT("save() returns false when the cells read back something else, and what they held still loads");
+  EEPROM.clear();
+  uint32_t data = 0x11223344U;
+  IS_TRUE((EEPROMHandler<uint32_t, 90U>::save(&data)));
+  EEPROM.setFailPut(true);
+  data = 0x55667788U;
+  IS_FALSE((EEPROMHandler<uint32_t, 90U>::save(&data)));
+  EEPROM.setFailPut(false);
+  IS_TRUE((EEPROMHandler<uint32_t, 90U>::load(&data)));
+  IS_EQUAL(data, 0x11223344U);
+  END_IT
+}
+
 int main() {
   SUITE("EEPROMHandler");
   test_static_save_null_returns_false();
@@ -154,5 +168,6 @@ int main() {
   test_instance_save_load();
   test_instance_null_pointer_save_returns_false();
   test_instance_null_pointer_load_returns_false();
+  test_a_write_the_cells_did_not_take_is_reported();
   FINISH
 }

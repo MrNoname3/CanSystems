@@ -7,6 +7,7 @@
 #include <vector>
 #include "SPI.h"
 #include "esp32CanModel.h"
+#include "soc/dport_reg.h"
 #include "esp_intr_alloc.h"
 
 static uint32_t fakeMillisValue = 0U;
@@ -305,3 +306,6 @@ Esp32CanModel esp32Can;
 Esp32IntrRegistration esp32Intr;
 uint32_t* esp32CanRegisterFile() { return esp32Can.file(); }
 void esp32CanOnAccess(uint8_t address, bool isWrite) { esp32Can.onAccess(address, isWrite); }
+void esp32DportSet(uint32_t reg, uint32_t mask) {
+  if((reg == DPORT_PERIP_RST_EN_REG) && ((mask & DPORT_CAN_RST) != 0U)) { esp32Can.resetPeripheral(); }
+}

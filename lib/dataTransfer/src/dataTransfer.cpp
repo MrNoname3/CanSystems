@@ -1,5 +1,6 @@
 #include "dataTransfer.hpp"
 #include "base64.hpp"                                               /// Base64 encoding and decoding utilities.
+#include <Esp.h>                                                    /// The space a firmware update may take.
 #include <inttypes.h>                                               /// PRIu32: uint32_t is not unsigned int on every core.
 #ifdef ESP8266
 #include <Updater.h>                                                /// ESP8266-specific firmware update functionality.
@@ -86,6 +87,14 @@ bool DataTransfer::begin(uint32_t fileSize, const char* fileMd5, const char* fil
   }
   isFwTransfer = FileName::isOwnFirmwareFileName(fileNameLocal);
   if(isFwTransfer) {
+    // Asked here too: the ESP8266 Updater rounds the size up to a sector, which takes one close to
+    // 2^32 to 0, and the ESP32 one takes the largest for "not known".
+    if(fileSizeLocal > ESP.getFreeSketchSpace()) {
+      Logger::get()->printf_P(PSTR("[FT] Firmware does not fit: %" PRIu32 "\r\n"), fileSizeLocal);
+      dataTransferErrState.setError(DataTransferError::NOT_ENOUGH_STORAGE);
+      isFwTransfer = false;
+      return false;
+    }
     const bool updateBeginResult = Update.begin(fileSizeLocal);
     Logger::get()->printf_P(PSTR("[FT] Firmware update begin -> %s\r\n"), Str::getStateStr(updateBeginResult));
     // Neither early return below reaches CLEANUP, which is where the flag is otherwise cleared:

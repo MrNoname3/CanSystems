@@ -633,6 +633,44 @@ bool test_an_unusable_address_is_refused() {
   END_IT
 }
 
+bool test_a_batch_reads_the_image_once() {
+  IT("a queued update runs one target after another, and only the first reads the image through");
+  // In static storage: the registry these enter has no way out of it.
+  static TestCan can;
+  static Connectivity conn;
+  static TestGateway first(can, 26U, conn, "alert1", kFwFile);
+  static TestGateway second(can, 27U, conn, "alert2", kFwFile);
+  resetEnv();
+  Task& firstTask = first;
+  Task& secondTask = second;
+  IS_TRUE(firstTask.init());
+  IS_TRUE(secondTask.init());
+  const uint8_t pong[8] = { 0U };
+  injectFrame(first, static_cast<uint16_t>(CanCmd::PING), pong);
+  injectFrame(second, static_cast<uint16_t>(CanCmd::PING), pong);
+  (void)runOnce(first);
+  (void)runOnce(second);
+  LittleFS.setFile(kFwFile, std::string(200U, 'Z'));
+
+  OtaRegistry::queueForFile(kFwFile);
+  IS_TRUE(pumpUntilFrame(first, static_cast<uint16_t>(CanCmd::OTA_START), 1U));
+  (void)runOnce(second);
+  IS_FALSE(second.isOtaInProgress());                    // its turn comes when the first is done
+  const uint8_t nack[8] = { 0U };
+  injectFrame(first, static_cast<uint16_t>(CanCmd::OTA_START), nack);
+  (void)runOnce(first);
+  IS_FALSE(first.isOtaInProgress());
+
+  esp32Can.clearTransmitted();
+  (void)runOnce(second);
+  IS_TRUE(second.isOtaInProgress());
+  IS_EQUAL(countFrames(static_cast<uint16_t>(CanCmd::OTA_START)), 1U);   // on its first pass
+  injectFrame(second, static_cast<uint16_t>(CanCmd::OTA_START), nack);
+  (void)runOnce(second);
+  IS_FALSE(second.isOtaInProgress());
+  END_IT
+}
+
 int main() {
   SUITE("CanMqttGateway");
   test_init_builds_topics_and_publishes_offline();
@@ -659,5 +697,6 @@ int main() {
   test_the_nodes_answer_is_consumed_here();
   test_an_address_another_device_holds_is_refused();
   test_an_unusable_address_is_refused();
+  test_a_batch_reads_the_image_once();
   FINISH
 }

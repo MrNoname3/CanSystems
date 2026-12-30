@@ -124,6 +124,7 @@ bool CanHandlerEsp32::run() {
     Logger::get()->printf_P(PSTR("[CAN] Bus-off detected, recovering\r\n"));
     controller.recoverFromBusOff();
   }
+  if(controller.isOverrun()) { controller.recoverFromOverrun(); }
   reportDroppedFrames();
   { // Handle received CAN frames.
     // The mutex is taken around the whole pass rather than per frame: it guards the device list,
@@ -158,6 +159,10 @@ void CanHandlerEsp32::reportDroppedFrames() {
   const uint32_t queueFull = rxQueueFullReporter.takeGrowth(rxQueueFullFrames);
   if(queueFull != 0U) {
     Logger::get()->printf_P(PSTR("[CAN] RX dropped: %" PRIu32 " frames the queue had no room for\r\n"), queueFull);
+  }
+  const uint32_t overrun = rxOverrunReporter.takeGrowth(controller.getOverrunRxFrames());
+  if(overrun != 0U) {
+    Logger::get()->printf_P(PSTR("[CAN] RX overrun: %" PRIu32 " frames the controller had no room for\r\n"), overrun);
   }
   // endPacket() hands the frame over without waiting for it, so this is where a frame the bus
   // never took is reported.

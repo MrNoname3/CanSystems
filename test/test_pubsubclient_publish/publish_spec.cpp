@@ -441,6 +441,33 @@ bool test_publish_gives_up_on_a_message_that_never_finishes() {
   END_IT
 }
 
+bool test_publish_P_checks_the_whole_length() {
+  IT("a PROGMEM publish whose length overflows its field is refused, and so is one offline");
+
+  ShimClient shimClient;
+  shimClient.setAllowConnect(true);
+  const uint8_t connack[] = { 0x20U, 0x02U, 0x00U, 0x00U };
+  shimClient.respond(connack, 4U);
+  PubSubClient client(server, 1883U, callback, shimClient);
+  IS_TRUE(client.connect("client_test1"));
+
+  // Two bytes and the topic more would wrap the length to a few bytes.
+  static const uint8_t payload[] = { 0x41U };
+  const uint16_t before = shimClient.received();
+  IS_FALSE(client.publish_P("topic", payload, UINT16_MAX - 6U, false));
+  // cppcheck-suppress knownConditionTrueFalse ; the client writes to it through its reference
+  IS_EQUAL(shimClient.received(), before);
+  IS_TRUE(client.connected());
+
+  client.disconnect();
+  const uint16_t after = shimClient.received();
+  IS_FALSE(client.publish_P("topic", payload, 1U, false));
+  // cppcheck-suppress knownConditionTrueFalse ; the client writes to it through its reference
+  IS_EQUAL(shimClient.received(), after);
+
+  END_IT
+}
+
 int main() {
   SUITE("Publish");
   test_publish();
@@ -460,5 +487,6 @@ int main() {
   test_publish_half_written_ends_the_session();
   test_publish_refused_keeps_the_session();
 
+  test_publish_P_checks_the_whole_length();
   FINISH
 }

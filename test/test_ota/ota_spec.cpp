@@ -439,6 +439,31 @@ bool test_is_own_fw_other_block() {
   END_IT
 }
 
+bool test_a_first_byte_that_reads_back_otherwise_is_invalid() {
+  IT("first bytes that land on cells not erased end the check as INVALID, though every command succeeded");
+  SPIFlash flash(0U);
+  OTA ota(flash);
+  uint8_t fw[OTA::fwPieceSize] = { 0x0CU, 0x94U, 0x03U, 0x04U };
+  IS_TRUE(ota.start(0U, OTA::fwPieceSize, Crc16::calculate(fw, OTA::fwPieceSize)));
+  IS_TRUE(ota.storeNextData(0U, fw));
+  IS_TRUE(flash.writeByte(1U, 0x00U));    // a bit programmed to 0 stays 0 until the next erase
+  IS_EQUAL(runToVerdict(ota), OtaState::INVALID);
+  END_IT
+}
+
+bool test_an_image_of_one_byte_ends_where_it_says() {
+  IT("an image shorter than the bytes kept back takes one byte and is checked");
+  SPIFlash flash(0U);
+  OTA ota(flash);
+  uint8_t fw[OTA::fwPieceSize] = { 0x0CU, 0x94U, 0x03U, 0x04U };
+  IS_TRUE(ota.start(0U, 1U, Crc16::calculate(fw, 1U)));
+  IS_TRUE(ota.storeNextData(0U, fw));
+  IS_FALSE(ota.storeNextData(1U, fw));
+  IS_EQUAL(flash.readByte(2U), 0xFFU);
+  IS_EQUAL(runToVerdict(ota), OtaState::VALID);
+  END_IT
+}
+
 int main() {
   SUITE("OTA");
   test_start_rejects_zero_size();
@@ -474,5 +499,7 @@ int main() {
   test_is_own_fw_before_start();
   test_is_own_fw_block_zero();
   test_is_own_fw_other_block();
+  test_a_first_byte_that_reads_back_otherwise_is_invalid();
+  test_an_image_of_one_byte_ends_where_it_says();
   FINISH
 }
