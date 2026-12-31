@@ -33,9 +33,14 @@ bool Connectivity::init() {
   if(!initialised) { backoff.onFailure(); }
   RtcStore::write(RtcStore::Slot::BackoffStep, backoff.getStepIndex());
   // The link came up inside initOnce(), and run() sees no online transition to stamp because the
-  // device starts out marked online, so the settle window has to be started here or it would be
-  // measured from millis() zero and expire almost at once.
-  if(initialised) { onlineSinceTimer = millis(); }
+  // device starts out marked online, so everything measured from the link's start begins here; from
+  // millis() zero the settle window and the first wait would be over almost at once.
+  if(initialised) {
+    const uint32_t nowMs = millis();
+    onlineSinceTimer = nowMs;
+    deviceResetTimer = nowMs;
+    backoff.startWait(nowMs);
+  }
   return initialised;
 }
 
