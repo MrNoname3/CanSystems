@@ -73,6 +73,10 @@ bool test_no_connection_without_a_certificate() {
   LittleFS.setFile(FileName::getMqttServerCertLocation(), "");
   Connectivity empty(network, nullptr, armWatchdog);
   IS_FALSE(empty.init());
+  LittleFS.setFile(FileName::getMqttServerCertLocation(), "damaged");
+  Connectivity damaged(network, nullptr, armWatchdog);
+  IS_FALSE(damaged.init());
+  IS_TRUE(BootProgress::getCurrent() == BootStage::Certificate);
   IS_EQUAL(ScriptedBroker::connects, 0U);
   END_IT
 }

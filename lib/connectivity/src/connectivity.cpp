@@ -167,7 +167,7 @@ bool Connectivity::loadServerCertificate() {
     serverCert.emplace(certFile, certFileSize);
     tcpClient.setTrustAnchors(&serverCert.value());
     Logger::get()->printf_P(PSTR("[TCP] Trust anchor count: %u\r\n"), serverCert.value().getCount());
-    return true;
+    return serverCert.value().getCount() != 0U;                      // A file with no readable certificate leaves the list empty.
 #elif defined ESP32
     tcpClient.setConnectionTimeout(ConnectionLimits::tcpConnectMs);  // setTimeout() would set only what Stream's readers wait.
     const bool loaded = tcpClient.loadCACert(certFile, certFileSize);
