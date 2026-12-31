@@ -127,6 +127,10 @@ void pp_soft_wdt_init();
 void pp_soft_wdt_feed();
 void pp_soft_wdt_stop();
 void pp_soft_wdt_restart();
+// Milliseconds, 0 for the time the chip starts with; pp_ is for a caller that holds the interrupts.
+void system_hw_wdt_set_timeout(uint32_t ms);
+void pp_hw_wdt_set_timeout(uint32_t ms);
+bool pp_hw_wdt_extend();
 void pp_disable_noise_timer();
 void reset_noise_timer(uint16_t interval);
 void pp_disable_idle_timer();

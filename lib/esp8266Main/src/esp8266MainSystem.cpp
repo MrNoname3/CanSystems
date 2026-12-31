@@ -389,6 +389,7 @@ void system_restart_local() {
   user_uart_wait_tx_fifo_empty(0U, uartDrainTimeout);
   user_uart_wait_tx_fifo_empty(1U, uartDrainTimeout);
   ets_intr_lock();
+  pp_hw_wdt_set_timeout(0U);  // The watchdog runs on into the bootloader, where no interrupt feeds it.
   reg(dport + 0x218U) |= 0x7500U;
   reg(dport + 0x218U) &= 0xffff8affU;
   reg(0x60000d48U) |= 2U;

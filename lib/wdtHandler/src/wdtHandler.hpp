@@ -5,6 +5,7 @@
 #include <avr/wdt.h>                                                /// Watchdog timer library for AVR.
 #elif defined(ESP8266)
 #include <Esp.h>                                                    /// ESP8266 watchdog timer functions.
+extern "C" void system_hw_wdt_set_timeout(uint32_t ms);             /// Sets the hardware watchdog's time (esp8266Pp), 0: as at boot.
 #elif defined(ESP32)
 #include <esp_task_wdt.h>                                           /// ESP32 task watchdog timer functions.
 #include <esp_err.h>                                                /// ESP32 error codes.
@@ -57,9 +58,12 @@ public:
     wdt_reset();
   }
 #elif defined(ESP8266)
+  static constexpr uint32_t defaultTimeMs = 10000U;                 // The ESP32's default.
+
   /// @brief Constructs a `WdtHandler` object and enables the watchdog timer.
-  WdtHandler() {
-    enableWatchdog();
+  /// @param wdtTimeMs Timeout of the hardware watchdog in milliseconds.
+  explicit WdtHandler(uint32_t wdtTimeMs = defaultTimeMs) {
+    enableWatchdog(wdtTimeMs);
   }
 
   /// @brief Destructor that disables the watchdog timer.
@@ -67,18 +71,20 @@ public:
     disableWatchdog();
   }
 
-  /// @brief Arms this firmware's watchdog policy on ESP8266.
+  /// @brief Sets the hardware watchdog's timeout and makes it the only one.
   /// @details Counter-intuitively calls wdt_disable(): it turns OFF the short (~3.2 s) software
-  /// WDT so only the hardware WDT (~8.4 s, cannot be disabled) guards the device — long
-  /// operations like the TLS handshake need the bigger budget. Named for cross-platform symmetry.
-  static void enableWatchdog() {
+  /// WDT, which long operations like the TLS handshake would run into.
+  /// @param wdtTimeMs Timeout in milliseconds, met to 7 ms; at least 100, at most an hour. With
+  /// the interrupts locked the reset comes sooner, after a quarter of it or more (3.4 s of 10 s).
+  static void enableWatchdog(uint32_t wdtTimeMs = defaultTimeMs) {
     wdt_disable();
+    system_hw_wdt_set_timeout(wdtTimeMs);
   }
 
-  /// @brief Restores the default short (~3.2 s) software WDT on ESP8266.
-  /// @details The hardware WDT cannot be turned off on this platform; "disable" here means
-  /// reverting this firmware's relaxed watchdog policy. Named for cross-platform symmetry.
+  /// @brief Restores the watchdogs the chip starts with: the short (~3.2 s) software WDT and the
+  /// hardware WDT, which cannot be turned off.
   static void disableWatchdog() {
+    system_hw_wdt_set_timeout(0U);
     wdt_enable(0U);
   }
 

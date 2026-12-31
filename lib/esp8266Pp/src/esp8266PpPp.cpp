@@ -20,6 +20,7 @@
 #include "esp8266PhyApi.hpp"
 #include "esp8266PpApi.hpp"
 #include "esp8266PpFrameRules.hpp"
+#include "esp8266PpWdtRules.hpp"
 #include "esp8266WpaApi.hpp"
 #include "esp8266PpTypes.hpp"
 
@@ -202,6 +203,9 @@ namespace {
                              admitHold = 2U,
   };
 
+  constexpr uint32_t wdtControl = 0x60000900U;
+  constexpr uint32_t wdtFirstStage = 0x60000904U;
+  constexpr uint32_t wdtSecondStage = 0x60000908U;
   constexpr uint32_t wdtFeed = 0x60000914U;
   constexpr uint32_t rtcResetReason = 0x60000730U;
   constexpr uint32_t frequencyCalibration = 0x60001078U;
@@ -221,6 +225,8 @@ namespace {
   const uint8_t cipherOverhead[4] = { 4U, 8U, 16U, 12U };
 
   uint8_t softWdtCount;
+  volatile uint32_t hwWdtExtends;                 // How often the interrupt feeds after a feed,
+  volatile uint32_t hwWdtLeft;                    // and how often it still does.
   ETSTimer noiseTimer;
   uint8_t noiseSkips;
   uint32_t noiseTicks;
@@ -285,10 +291,15 @@ namespace {
     return buffer;
   }
 
+  inline __attribute__((always_inline)) void feedHardwareWdt() {
+    hwWdtLeft = hwWdtExtends;
+    reg(wdtFeed) = 0x73U;
+  }
+
   // Feeds the hardware watchdog unless stopped for debugging, and the software one too.
   void feedWatchdogs() {
     if(dbg_stop_sw_wdt == 0U) { softWdtCount = 0U; }
-    if(dbg_stop_hw_wdt == 0U) { reg(wdtFeed) = 0x73U; }
+    if(dbg_stop_hw_wdt == 0U) { feedHardwareWdt(); }
     wdtPending = 0U;
   }
 
@@ -908,7 +919,7 @@ namespace {
 extern "C" {
 
 void PPWdtReset() {
-  reg(wdtFeed) = 0x73U;
+  feedHardwareWdt();
   softWdtCount = 0U;
   wDev_MacTim1Arm(soft_wdt_interval);
 }
@@ -920,11 +931,11 @@ void pp_soft_wdt_init() {
 
 void pp_soft_wdt_feed() {
   softWdtCount = 0U;
-  reg(wdtFeed) = 0x73U;
+  feedHardwareWdt();
 }
 
 void pp_soft_wdt_stop() {
-  reg(wdtFeed) = 0x73U;
+  feedHardwareWdt();
   softWdtCount = 0U;
   wDev_MacTim1Arm(0x042c1d80U);
 }
@@ -933,7 +944,30 @@ void pp_soft_wdt_restart() {
   wDev_MacTim1SetFunc(pp_soft_wdt_feed_local);
   wDev_MacTim1Arm(soft_wdt_interval);
   softWdtCount = 0U;
+  feedHardwareWdt();
+}
+
+void pp_hw_wdt_set_timeout(uint32_t ms) {
+  const Esp8266Pp::WdtRules::Stages stages = Esp8266Pp::WdtRules::stagesFor(ms);
+  reg(wdtControl) &= ~1U;
+  reg(wdtFirstStage) = stages.first;
+  reg(wdtSecondStage) = stages.second;
+  hwWdtExtends = stages.extends;
+  reg(wdtControl) |= 1U;
+  feedHardwareWdt();
+}
+
+void system_hw_wdt_set_timeout(uint32_t ms) {
+  ets_intr_lock();
+  pp_hw_wdt_set_timeout(ms);
+  ets_intr_unlock();
+}
+
+bool IRAM_ATTR pp_hw_wdt_extend() {
+  if(hwWdtLeft == 0U) { return false; }
+  hwWdtLeft = hwWdtLeft - 1U;
   reg(wdtFeed) = 0x73U;
+  return true;
 }
 
 void system_soft_wdt_feed() __attribute__((alias("pp_soft_wdt_feed")));
@@ -1429,7 +1463,7 @@ int32_t IRAM_ATTR pp_post(uint32_t signal) {
     ets_intr_lock();
     softWdtCount = 0U;
     posted[signal]--;
-    reg(wdtFeed) = 0x73U;
+    feedHardwareWdt();
     ets_intr_unlock();
   }
   return result;
