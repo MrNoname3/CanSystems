@@ -123,7 +123,7 @@ class MQTTConfig:
     client_id: str = ""                       # Unique client ID
     username: Optional[str] = None            # MQTT username
     password: Optional[str] = None            # MQTT password
-    tls_enabled: bool = False                 # Use TLS encryption
+    tls_enabled: bool = True                  # Use TLS encryption
     cafile: Optional[str] = None             # CA certificate file path
 
     # Default ports keyed by (protocol, tls_enabled)

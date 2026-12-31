@@ -58,8 +58,9 @@ broker:
   username: ota
   password: change-me
 
-  # TLS (recommended). When tls_enabled is true, point cafile at the broker's CA cert,
-  # or leave it null to use the system CA store. A relative path resolves against ota/.
+  # TLS, on unless tls_enabled is false: without it the password travels in the clear. Point
+  # cafile at the broker's CA cert, or leave it null to use the system CA store. A relative path
+  # resolves against ota/.
   tls_enabled: true
   cafile: mosq-ca.crt
 

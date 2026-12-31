@@ -112,6 +112,18 @@ broker:
     assert config.tls_enabled is True
 
 
+def test_a_broker_section_that_says_nothing_of_tls_uses_it(tmp_path: Path) -> None:
+    manager = _write_secrets(tmp_path, """
+broker:
+  host: broker
+  username: user
+  password: pass
+""")
+    config = manager.load_mqtt_config()
+    assert config.tls_enabled is True
+    assert config.port == 8883
+
+
 def test_relative_cafile_resolves_against_ota_dir(tmp_path: Path) -> None:
     (tmp_path / "ca.crt").write_bytes(b"cert")
     manager = _write_secrets(tmp_path, """
