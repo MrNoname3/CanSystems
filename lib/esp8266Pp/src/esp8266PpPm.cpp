@@ -295,7 +295,7 @@ namespace {
       }
       ets_intr_unlock();
       clockgate_watchdog(0);
-      pp_soft_wdt_restart();
+      pp_soft_wdt_wake();
       if(pmc.cpu160 == 1U) {
         reg(cpuClock) = reg(cpuClock) | 1U;
         ets_update_cpu_frequency(160);
@@ -340,7 +340,7 @@ namespace {
       reg(cpuClock) = reg(cpuClock) & ~1U;
       ets_update_cpu_frequency(80);
     }
-    pp_soft_wdt_stop();
+    pp_soft_wdt_sleep();
     clockgate_watchdog(1);
     pm_set_sleep_mode(2U);
     pm_rtc_clock_cali_proc();

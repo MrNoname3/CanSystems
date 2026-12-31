@@ -226,6 +226,7 @@ namespace {
   const uint8_t cipherOverhead[4] = { 4U, 8U, 16U, 12U };
 
   uint8_t softWdtCount;
+  volatile uint8_t softWdtStopped;                // Until pp_soft_wdt_restart(): its timer then does nothing.
   volatile uint32_t hwWdtExtends;                 // How often the interrupt feeds after a feed,
   volatile uint32_t hwWdtLeft;                    // and how often it still does.
   ETSTimer noiseTimer;
@@ -920,6 +921,7 @@ namespace {
 extern "C" {
 
 void PPWdtReset() {
+  if(softWdtStopped != 0U) { return; }
   feedHardwareWdt();
   softWdtCount = 0U;
   wDev_MacTim1Arm(soft_wdt_interval);
@@ -935,17 +937,30 @@ void pp_soft_wdt_feed() {
   feedHardwareWdt();
 }
 
+// Holds until pp_soft_wdt_restart(); the SDK's copy only puts the timer off by 70 s.
 void pp_soft_wdt_stop() {
+  softWdtStopped = 1U;
+  feedHardwareWdt();
+  softWdtCount = 0U;
+}
+
+void pp_soft_wdt_restart() {
+  softWdtStopped = 0U;
+  wDev_MacTim1SetFunc(pp_soft_wdt_feed_local);
+  wDev_MacTim1Arm(soft_wdt_interval);
+  softWdtCount = 0U;
+  feedHardwareWdt();
+}
+
+void pp_soft_wdt_sleep() {
+  if(softWdtStopped != 0U) { return; }
   feedHardwareWdt();
   softWdtCount = 0U;
   wDev_MacTim1Arm(0x042c1d80U);
 }
 
-void pp_soft_wdt_restart() {
-  wDev_MacTim1SetFunc(pp_soft_wdt_feed_local);
-  wDev_MacTim1Arm(soft_wdt_interval);
-  softWdtCount = 0U;
-  feedHardwareWdt();
+void pp_soft_wdt_wake() {
+  if(softWdtStopped == 0U) { pp_soft_wdt_restart(); }
 }
 
 void pp_hw_wdt_set_timeout(uint32_t ms) {
@@ -978,6 +993,7 @@ void system_soft_wdt_restart() __attribute__((alias("pp_soft_wdt_restart")));
 // The software watchdog's timer: a second period without a feed records the exception state as
 // reset reason 3 and restarts; the first records reason 1 and asks the task to feed.
 void IRAM_ATTR pp_soft_wdt_feed_local() {
+  if(softWdtStopped != 0U) { return; }
   uint32_t record[7];
   asm volatile("rsr.exccause %0" : "=a"(record[1]));
   asm volatile("rsr.epc1 %0" : "=a"(record[2]));

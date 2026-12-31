@@ -16,6 +16,7 @@ public:
   int connect(const char* host, uint16_t port) override {
     connects++;
     lastHost = host;
+    if(duringConnect != nullptr) { duringConnect(); }
     lastPort = port;
     up = reachable;
     toClient.clear();
@@ -78,6 +79,7 @@ public:
   // Static, so that a test reaches the client its subject keeps to itself.
   static inline bool reachable = true;                              // Whether a connect() goes through.
   static inline bool up = false;
+  static inline void (*duringConnect)() = nullptr;                  // Called in every connect().
   static inline uint32_t connects = 0U;
   static inline std::string lastHost;
   static inline uint16_t lastPort = 0U;

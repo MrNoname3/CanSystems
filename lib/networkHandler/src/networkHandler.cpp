@@ -2,6 +2,9 @@
 #include "common.hpp"                                               /// Common definitions and functions.
 #include "configHandler.hpp"
 #include "bootProgress.hpp"                                        /// Records how far startup got.
+#ifdef ESP32
+#include <esp_mac.h>                                               /// The chip's own addresses.
+#endif
 
 namespace {
   // clang-format off
@@ -41,17 +44,17 @@ void NetworkHandler::buildHostname() {
   snprintf(hostnameBuffer, sizeof(hostnameBuffer), "%s_%02x%02x%02x", envName, mac[3], mac[4], mac[5]);
 }
 
-NetworkHandler::NetworkErrorType NetworkHandler::connect(void (*resetWdt)()) {
+NetworkHandler::NetworkErrorType NetworkHandler::connect() {
   ErrorState<NetworkError, NetworkErrorType> networkErrState;
   BootProgress::set(BootStage::NetworkStart);
   Logger::get()->printf_P(PSTR("[NETWORK] Network interface: "));
   NetworkErrorType interfaceResult = 0U;
   switch(networkInterface) {
-    case Interface::WIFI: interfaceResult = connectWifi(resetWdt); break;
+    case Interface::WIFI: interfaceResult = connectWifi(); break;
 #ifdef ESP8266
-    case Interface::ENC28J60: interfaceResult = connectEnc28j60(resetWdt); break;
+    case Interface::ENC28J60: interfaceResult = connectEnc28j60(); break;
 #elif defined ESP32
-    case Interface::LAN8720: interfaceResult = connectLan8720(resetWdt); break;
+    case Interface::LAN8720: interfaceResult = connectLan8720(); break;
 #endif
     default: {
       Logger::get()->printf_P(PSTR("[INVALID]\r\n"));
@@ -72,11 +75,15 @@ NetworkHandler::NetworkErrorType NetworkHandler::connect(void (*resetWdt)()) {
   return networkErrState.getRawErrorState();
 }
 
-NetworkHandler::NetworkErrorType NetworkHandler::connectWifi(void (*resetWdt)()) {
+NetworkHandler::NetworkErrorType NetworkHandler::connectWifi() {
   ErrorState<NetworkError, NetworkErrorType> networkErrState;
   Logger::get()->printf_P(PSTR("[Wi-Fi]\r\n"));
   WiFi.disconnect(true);                           // Wipe cached BSSID/FT state from SDK flash before each connect attempt.
+#ifdef ESP8266
   WiFi.macAddress(mac);
+#elif defined ESP32
+  (void)esp_read_mac(mac, ESP_MAC_WIFI_STA);        // From the chip: the interface has it only some time after its start.
+#endif
   buildHostname();
   WiFi.persistent(false);                           // Credentials stay in LittleFS only. Before mode(), where the ESP32 reads it.
   const bool wifiInit = WiFi.mode(WIFI_STA);
@@ -112,7 +119,6 @@ NetworkHandler::NetworkErrorType NetworkHandler::connectWifi(void (*resetWdt)())
       networkErrState.setError(NetworkError::WIFI_CONNECT_TIMEOUT);
       return networkErrState.getRawErrorState();
     }
-    if(resetWdt != nullptr) { resetWdt(); }
     yield();
   }
   Logger::get()->printf_P(logIp, WiFi.localIP().toString().c_str());
@@ -125,7 +131,7 @@ NetworkHandler::NetworkErrorType NetworkHandler::connectWifi(void (*resetWdt)())
 }
 
 #ifdef ESP8266
-NetworkHandler::NetworkErrorType NetworkHandler::connectEnc28j60(void (*resetWdt)()) {
+NetworkHandler::NetworkErrorType NetworkHandler::connectEnc28j60() {
   ErrorState<NetworkError, NetworkErrorType> networkErrState;
   Logger::get()->printf_P(PSTR("[ENC28J60]\r\n"));
   WiFi.macAddress(mac);
@@ -157,7 +163,6 @@ NetworkHandler::NetworkErrorType NetworkHandler::connectEnc28j60(void (*resetWdt
       networkErrState.setError(NetworkError::ENC28J60_CONNECT_TIMEOUT);
       return networkErrState.getRawErrorState();
     }
-    if(resetWdt != nullptr) { resetWdt(); }
     yield();
   }
   Logger::get()->printf_P(logIp, ethernetEnc28j60.value().localIP().toString().c_str());
@@ -168,7 +173,7 @@ NetworkHandler::NetworkErrorType NetworkHandler::connectEnc28j60(void (*resetWdt
 #endif
 
 #ifdef ESP32
-NetworkHandler::NetworkErrorType NetworkHandler::connectLan8720(void (*resetWdt)()) {
+NetworkHandler::NetworkErrorType NetworkHandler::connectLan8720() {
   ErrorState<NetworkError, NetworkErrorType> networkErrState;
   Logger::get()->printf_P(PSTR("[LAN8720]\r\n"));
   WiFi.mode(WIFI_OFF);
@@ -190,7 +195,6 @@ NetworkHandler::NetworkErrorType NetworkHandler::connectLan8720(void (*resetWdt)
       networkErrState.setError(NetworkError::LAN8720_CONNECT_TIMEOUT);
       return networkErrState.getRawErrorState();
     }
-    if(resetWdt != nullptr) { resetWdt(); }
     yield();
   }
   Logger::get()->printf_P(logIp, ETH.localIP().toString().c_str());
