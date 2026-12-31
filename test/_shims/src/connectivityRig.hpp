@@ -40,17 +40,37 @@ namespace {
     LittleFS.setFile(FileName::getMqttServerCertLocation(), caText);
   }
 
-  void resetRig() {
+  void (*whileWaiting)() = nullptr;                                 // Called in every delay().
+
+  /// @brief Collects what is logged while it lives.
+  class LogReader final {
+  public:
+    LogReader() { HardwareSerial::printed = &text; }
+    ~LogReader() { HardwareSerial::printed = nullptr; }
+    [[nodiscard]] bool has(const std::string& part) const { return text.find(part) != std::string::npos; }
+    void clear() { text.clear(); }
+
+    LogReader(const LogReader&) = delete;
+    LogReader& operator=(const LogReader&) = delete;
+    LogReader(LogReader&&) = delete;
+    LogReader& operator=(LogReader&&) = delete;
+
+  private:
+    std::string text;
+  };
+
+  /// @param restarted Whether there was a run before this one; after a power-up nothing is stored.
+  void resetRig(bool restarted = true) {
     LittleFS.reset();
     writeConfig();
     WiFiClientSecure::resetState();
     ResetHandler::resetState();
-    RtcStore::write(RtcStore::Slot::BackoffStep, 0U);
+    if(restarted) { RtcStore::write(RtcStore::Slot::BackoffStep, 0U); }
+    whileWaiting = nullptr;
     fakeNow = buildTime + (30 * oneDay);
     setUptime(1000U);
     watchdogMs = 0U;
     watchdogBit = false;
-    ScriptedBroker::duringConnect = nullptr;
   }
 
   /// @brief Remembers what reaches it.
@@ -83,6 +103,7 @@ namespace {
 // What delay() does in connectivity.cpp: time passes, and a watchdog that is not fed bites.
 static void passTime(uint32_t ms) {
   setUptime(fakeUptime + ms);
+  if(whileWaiting != nullptr) { whileWaiting(); }
   if((watchdogMs != 0U) && ((fakeUptime - watchdogArmedAt) >= watchdogMs)) { watchdogBit = true; }
 }
 

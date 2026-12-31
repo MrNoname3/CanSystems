@@ -25,7 +25,7 @@ NetworkHandler::NetworkHandler(Interface interface, uint8_t ethernetShieldCsPin)
   setNetworkInterface(interface, ethernetShieldCsPin);
 }
 
-void NetworkHandler::setNetworkInterface(Interface interface, uint8_t ethernetShieldCsPin) {
+void NetworkHandler::setNetworkInterface(Interface interface, [[maybe_unused]] uint8_t ethernetShieldCsPin) {
   if(interface == Interface::UNKNOWN) { return; }
 #ifdef ESP8266
   if((interface == Interface::ENC28J60) && (ethernetShieldCsPin != invalidPin)) {
@@ -33,15 +33,6 @@ void NetworkHandler::setNetworkInterface(Interface interface, uint8_t ethernetSh
   }
 #endif
   networkInterface = interface;
-}
-
-void NetworkHandler::buildHostname() {
-  const char* envName = Build::getPioEnv();
-  static constexpr uint8_t prefixLen = sizeof(hostnamePrefix) - 1U;
-  if(strncmp(envName, hostnamePrefix, prefixLen) == 0) {
-    envName += prefixLen;
-  }
-  snprintf(hostnameBuffer, sizeof(hostnameBuffer), "%s_%02x%02x%02x", envName, mac[3], mac[4], mac[5]);
 }
 
 NetworkHandler::NetworkErrorType NetworkHandler::connect() {
@@ -84,7 +75,7 @@ NetworkHandler::NetworkErrorType NetworkHandler::connectWifi() {
 #elif defined ESP32
   (void)esp_read_mac(mac, ESP_MAC_WIFI_STA);        // From the chip: the interface has it only some time after its start.
 #endif
-  buildHostname();
+  DeviceHostname::build(hostnameBuffer, sizeof(hostnameBuffer), Build::getPioEnv(), mac);
   WiFi.persistent(false);                           // Credentials stay in LittleFS only. Before mode(), where the ESP32 reads it.
   const bool wifiInit = WiFi.mode(WIFI_STA);
   Logger::get()->printf_P(PSTR("[NETWORK] Initialising Wi-Fi: %s\r\n"), Str::getStateStr(wifiInit));
@@ -135,7 +126,7 @@ NetworkHandler::NetworkErrorType NetworkHandler::connectEnc28j60() {
   ErrorState<NetworkError, NetworkErrorType> networkErrState;
   Logger::get()->printf_P(PSTR("[ENC28J60]\r\n"));
   WiFi.macAddress(mac);
-  buildHostname();
+  DeviceHostname::build(hostnameBuffer, sizeof(hostnameBuffer), Build::getPioEnv(), mac);
   if(!ethernetEnc28j60.has_value()) {
     networkErrState.setError(NetworkError::ENC28J60_NO_DRIVER);
     return networkErrState.getRawErrorState();
@@ -185,7 +176,7 @@ NetworkHandler::NetworkErrorType NetworkHandler::connectLan8720() {
     return networkErrState.getRawErrorState();
   }
   ETH.macAddress(mac);
-  buildHostname();
+  DeviceHostname::build(hostnameBuffer, sizeof(hostnameBuffer), Build::getPioEnv(), mac);
   ETH.setHostname(hostnameBuffer);  // before while loop: set before DHCP REQUEST is sent
   Logger::get()->printf_P(logConnecting);
   BootProgress::set(BootStage::AddressWait);
@@ -306,9 +297,8 @@ void NetworkHandler::WiFiEvent(WiFiEvent_t event) {
     case ARDUINO_EVENT_ETH_GOT_IP: {
       ethConnected = true;
     } break;
-    case ARDUINO_EVENT_ETH_DISCONNECTED: {
-      ethConnected = false;
-    } break;
+    case ARDUINO_EVENT_ETH_DISCONNECTED:
+    case ARDUINO_EVENT_ETH_LOST_IP:                    // The router may take the address back with the link still up.
     case ARDUINO_EVENT_ETH_STOP: {
       ethConnected = false;
     } break;

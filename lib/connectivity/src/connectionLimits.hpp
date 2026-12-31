@@ -28,7 +28,7 @@ namespace ConnectionLimits {
   constexpr uint32_t runWatchdogMs = WdtHandler::defaultTimeMs;     // Otherwise.
 
   static_assert((NetworkHandler::connectTimeoutMs + clockSyncMs) < connectWatchdogMs, "The watchdog bites before the network or the clock gives up!");
-  // One stalled send is enough: it ends the attempt.
+  // One stalled send is enough: it ends the attempt, or the announcing of the entities.
   static_assert((nameLookupMs + tcpConnectMs + tlsHandshakeMs + sendMs + brokerAnswersMs) < connectWatchdogMs, "The watchdog bites before the broker is given up!");
   static_assert(sendMs < runWatchdogMs, "The watchdog bites before a stalled send is given up!");
 

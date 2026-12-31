@@ -20,7 +20,7 @@ Connectivity::Connectivity(NetworkHandler& networkHandler, void (*debugLedFunc)(
   haDiscovery([](void* ctx, const char* topic, const char* payload, bool retained) -> bool {
     return static_cast<Connectivity*>(ctx)->publishRaw(topic, payload, retained);
   },
-              this, mqttCredentials.clientName, mqttCredentials.senderTopic, mqttCredentials.receiverTopic, mqttCredentials.availabilityTopic) {
+              this, names.client, names.sender, names.receiver, names.availability) {
 }
 
 bool Connectivity::init() {
@@ -33,9 +33,14 @@ bool Connectivity::init() {
   if(!initialised) { backoff.onFailure(); }
   RtcStore::write(RtcStore::Slot::BackoffStep, backoff.getStepIndex());
   // The link came up inside initOnce(), and run() sees no online transition to stamp because the
-  // device starts out marked online, so the settle window has to be started here or it would be
-  // measured from millis() zero and expire almost at once.
-  if(initialised) { onlineSinceTimer = millis(); }
+  // device starts out marked online, so everything measured from the link's start begins here; from
+  // millis() zero the settle window and the first wait would be over almost at once.
+  if(initialised) {
+    const uint32_t nowMs = millis();
+    onlineSinceTimer = nowMs;
+    deviceResetTimer = nowMs;
+    backoff.startWait(nowMs);
+  }
   return initialised;
 }
 
@@ -56,7 +61,7 @@ bool Connectivity::initOnce() {
   setupMqttClient();
   applyHaDiscoveryToggle();
   if(!connectToMqttServer()) { return false; }
-  if(!publishStartupInfo()) { return false; }
+  publishStartupInfo();
   return true;
 }
 
@@ -140,32 +145,18 @@ bool Connectivity::loadCredentials() {
 bool Connectivity::buildMqttTopics() {
   uint8_t mac[6] = { 0U };
   if(!networkHandler.getMacAddress(mac)) { return false; }
-  const char* pioEnv = Build::getPioEnv();
-  const char* underscore = strchr(pioEnv, '_');
-  if(underscore == nullptr || *(underscore + 1) == '\0') {
+  const char* deviceId = MqttNames::getDeviceId(Build::getPioEnv());
+  if(deviceId == nullptr) {
     Logger::get()->printf_P(PSTR("[MQTT] Device ID is invalid!\r\n"));
     return false;
   }
-  const char* deviceId = underscore + 1;
-  char macHex[MqttTopics::getMacHexLen() + 1U] = { '\0' };
-  const int32_t macHexSize = snprintf_P(macHex, sizeof(macHex), PSTR("%02x%02x%02x%02x%02x%02x"), mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-  const bool macHexValid = (macHexSize == static_cast<int32_t>(MqttTopics::getMacHexLen()));
-  Logger::get()->printf_P(PSTR("[MQTT] MAC hex: %s\r\n"), Str::getStateStr(macHexValid));
-  if(!macHexValid) { return false; }
   haDiscovery.buildDeviceName(mac, deviceId);
-  const int32_t clientNameSize = snprintf_P(mqttCredentials.clientName, sizeof(mqttCredentials.clientName), MqttTopics::getMqttClientName(), deviceId, macHex);
-  const int32_t senderTopicSize = snprintf_P(mqttCredentials.senderTopic, sizeof(mqttCredentials.senderTopic), MqttTopics::getMqttOutTopic(), macHex);
-  const int32_t receiverTopicSize = snprintf_P(mqttCredentials.receiverTopic, sizeof(mqttCredentials.receiverTopic), MqttTopics::getMqttInTopic(), macHex);
-  const bool clientNameValid = (clientNameSize >= 0 && clientNameSize < static_cast<int32_t>(sizeof(mqttCredentials.clientName)));
-  const bool senderTopicValid = (senderTopicSize >= 0 && senderTopicSize < static_cast<int32_t>(sizeof(mqttCredentials.senderTopic)));
-  const bool receiverTopicValid = (receiverTopicSize >= 0 && receiverTopicSize < static_cast<int32_t>(sizeof(mqttCredentials.receiverTopic)));
-  const int32_t availTopicSize = snprintf_P(mqttCredentials.availabilityTopic, sizeof(mqttCredentials.availabilityTopic), MqttTopics::getMqttAvailTopic(), mqttCredentials.senderTopic);
-  const bool availTopicValid = (availTopicSize >= 0 && availTopicSize < static_cast<int32_t>(sizeof(mqttCredentials.availabilityTopic)));
-  Logger::get()->printf_P(PSTR("[MQTT] Client name: %s\r\n"), clientNameValid ? mqttCredentials.clientName : Str::getErrStr());
-  Logger::get()->printf_P(PSTR("[MQTT] Sender topic: %s\r\n"), senderTopicValid ? mqttCredentials.senderTopic : Str::getErrStr());
-  Logger::get()->printf_P(PSTR("[MQTT] Receiver topic: %s\r\n"), receiverTopicValid ? mqttCredentials.receiverTopic : Str::getErrStr());
-  Logger::get()->printf_P(PSTR("[MQTT] Availability topic: %s\r\n"), availTopicValid ? mqttCredentials.availabilityTopic : Str::getErrStr());
-  return clientNameValid && senderTopicValid && receiverTopicValid && availTopicValid;
+  const bool namesValid = names.build(deviceId, mac);
+  Logger::get()->printf_P(PSTR("[MQTT] Client name: %s\r\n"), namesValid ? names.client : Str::getErrStr());
+  Logger::get()->printf_P(PSTR("[MQTT] Sender topic: %s\r\n"), names.sender);
+  Logger::get()->printf_P(PSTR("[MQTT] Receiver topic: %s\r\n"), names.receiver);
+  Logger::get()->printf_P(PSTR("[MQTT] Availability topic: %s\r\n"), names.availability);
+  return namesValid;
 }
 
 bool Connectivity::loadServerCertificate() {
@@ -174,11 +165,9 @@ bool Connectivity::loadServerCertificate() {
   const uint8_t certResult = ConfigHandler::getServerCert([this](File& certFile, size_t certFileSize) -> bool {
 #ifdef ESP8266
     serverCert.emplace(certFile, certFileSize);
-    if(serverCert.has_value()) {
-      tcpClient.setTrustAnchors(&serverCert.value());
-      Logger::get()->printf_P(PSTR("[TCP] Trust anchor count: %u\r\n"), serverCert.value().getCount());
-    }
-    return serverCert.has_value();
+    tcpClient.setTrustAnchors(&serverCert.value());
+    Logger::get()->printf_P(PSTR("[TCP] Trust anchor count: %u\r\n"), serverCert.value().getCount());
+    return serverCert.value().getCount() != 0U;                      // A file with no readable certificate leaves the list empty.
 #elif defined ESP32
     tcpClient.setConnectionTimeout(ConnectionLimits::tcpConnectMs);  // setTimeout() would set only what Stream's readers wait.
     const bool loaded = tcpClient.loadCACert(certFile, certFileSize);
@@ -234,7 +223,7 @@ void Connectivity::setupMqttClient() {
   // a retained reboot would never let the device go.
   mqttClient.setDeliverRetained(false);
   mqttClient.setCallback([this](const char* topic, const uint8_t* payload, uint32_t length) -> void {
-    if((topic == nullptr) || (payload == nullptr) || (length == 0U)) { return; }
+    if(length == 0U) { return; }
     const char* subtopic = MqttTopics::getSubtopicOf(topic);
     if(!MqttBase::isSubtopicValid(subtopic)) { return; }
     JsonDocument payloadJson;
@@ -268,19 +257,17 @@ void Connectivity::applyHaDiscoveryToggle() {
   Logger::get()->printf_P(PSTR("[HA] Discovery: %s\r\n"), haEnabled ? PSTR("enabled") : PSTR("disabled"));
 }
 
-bool Connectivity::publishStartupInfo() {
+void Connectivity::publishStartupInfo() {
   LockGuard guard(mqttMutex);                                     // Exclusive PubSubClient access.
   char infoTopic[MqttTopics::getInfoTopicBufSize()] = { '\0' };
-  const int32_t infoTopicSize = snprintf_P(infoTopic, sizeof(infoTopic), MqttTopics::getMqttInfoTopic(), mqttCredentials.senderTopic);
+  const int32_t infoTopicLength = snprintf_P(infoTopic, sizeof(infoTopic), MqttTopics::getMqttInfoTopic(), names.sender);
   char infoPayload[MqttTopics::getInfoPayloadBufSize()] = { '\0' };
-  const int32_t infoPayloadSize = snprintf_P(infoPayload, sizeof(infoPayload), MqttTopics::getMqttInfoPayload(), Build::getFwVersion(), Build::getGitHash(), Build::getGitDirty(), ResetHandler::getResetReason(),
-                                             static_cast<uint8_t>(BootProgress::getPrevious()));
-  const bool infoTopicValid = (infoTopicSize >= 0 && infoTopicSize < static_cast<int32_t>(sizeof(infoTopic)));
-  const bool infoPayloadValid = (infoPayloadSize >= 0 && infoPayloadSize < static_cast<int32_t>(sizeof(infoPayload)));
-  if(!infoTopicValid || !infoPayloadValid) { return false; }
-  const bool infoResult = mqttClient.publish(infoTopic, infoPayload, true);
+  const int32_t infoPayloadLength = snprintf_P(infoPayload, sizeof(infoPayload), MqttTopics::getMqttInfoPayload(), Build::getFwVersion(), Build::getGitHash(), Build::getGitDirty(), ResetHandler::getResetReason(),
+                                               static_cast<uint8_t>(BootProgress::getPrevious()));
+  // Only informative: one that is not whole is left out, and the start goes on.
+  const bool infoResult = MqttTopics::isWhole(infoTopicLength, sizeof(infoTopic)) && MqttTopics::isWhole(infoPayloadLength, sizeof(infoPayload)) &&
+                          mqttClient.publish(infoTopic, infoPayload, true);
   Logger::get()->printf_P(PSTR("[MQTT] Device info: %s\r\n"), Str::getStateStr(infoResult));
-  return true;
 }
 
 bool Connectivity::connectToMqttServer() {
@@ -300,8 +287,8 @@ bool Connectivity::openMqttSession() {
   // Printed before connect(), which can take over a minute with a broker that does not answer.
   Logger::get()->printf_P(PSTR("[MQTT] Connecting to: %s:%hu\r\n"), mqttCredentials.serverName, mqttCredentials.serverPort);
   const bool mqttConResult = mqttClient.connect(
-      mqttCredentials.clientName, mqttCredentials.userName, mqttCredentials.password,
-      mqttCredentials.availabilityTopic, 1U, true, MqttTopics::getAvailOfflinePayload());
+      names.client, mqttCredentials.userName, mqttCredentials.password,
+      names.availability, 1U, true, MqttTopics::getAvailOfflinePayload());
   Logger::get()->printf_P(PSTR("  Connection: %s\r\n  State: %s\r\n"), Str::getStateStr(mqttConResult), getMqttStatusStr(mqttClient.state()));
   if(!mqttConResult) {
 #ifdef ESP8266
@@ -322,25 +309,27 @@ bool Connectivity::openMqttSession() {
   }
 #endif
   BootProgress::set(BootStage::Subscribe);
-  const bool subResult = mqttClient.subscribe(mqttCredentials.receiverTopic, 1U);
+  const bool subResult = mqttClient.subscribe(names.receiver, 1U);
   Logger::get()->printf_P(PSTR("[MQTT] Subscription: %s\r\n"), Str::getStateStr(subResult));
   if(!subResult) {
     mqttClient.disconnect();
     return false;
   }
   BootProgress::set(BootStage::Announce);
-  const bool availResult = mqttClient.publish(mqttCredentials.availabilityTopic, MqttTopics::getAvailOnlinePayload(), true);
+  const bool availResult = mqttClient.publish(names.availability, MqttTopics::getAvailOnlinePayload(), true);
   Logger::get()->printf_P(PSTR("[MQTT] Availability: %s\r\n"), Str::getStateStr(availResult));
   if(!availResult) {
     mqttClient.disconnect();
     return false;
   }
+  announcement = Announcement::Running;
   (void)haDiscovery.publishConnectivity();
   for(MqttBase* h = handlerList.first(); h != nullptr; h = h->getNext()) {
     if(!h->publishDiscovery()) {
       Logger::get()->printf_P(PSTR("[MQTT] Discovery failed: %s\r\n"), h->getSubtopic());
     }
   }
+  announcement = Announcement::None;
   return true;
 }
 
@@ -362,6 +351,7 @@ bool Connectivity::run() {
   if(mqttClient.loop()) {
     backoff.startWait(actualTime);
   } else {
+    updateOnlineState(false);                                       // Before the attempt, which may bring the link back in this same pass.
     if(networkState && backoff.isDue(actualTime)) {
       if(!connectToMqttServer()) {
         backoff.onFailure();
@@ -372,25 +362,14 @@ bool Connectivity::run() {
     }
   }
 
-  const bool actualOnlineState = networkState && mqttClient.connected();
-  if(actualOnlineState) {
+  updateOnlineState(networkState && mqttClient.connected());
+  if(onlineState) {
     deviceResetTimer = actualTime;
     // The ladder only resets once the link has proven itself: a connection that comes up and dies
     // again keeps climbing instead of dropping back to the shortest wait every time.
-    if((backoff.getStepIndex() != 0U) && Time::hasElapsed(actualTime, onlineSinceTimer, onlineSettleTime)) {
+    if((backoff.getStepIndex() != 0U) && Time::hasElapsed(millis(), onlineSinceTimer, onlineSettleTime)) {
       backoff.onSuccess();
       RtcStore::write(RtcStore::Slot::BackoffStep, backoff.getStepIndex());
-    }
-  }
-  if(actualOnlineState != onlineState) {
-    onlineState = actualOnlineState;
-    if(debugLed != nullptr) { debugLed(onlineState); }
-    Logger::get()->printf_P(PSTR("[RUN] Device is: %s\r\n"), Str::getOnlineStateStr(onlineState));
-    if(onlineState) {
-      onlineSinceTimer = actualTime;
-      publishDisconnectDiag();
-    } else {
-      recordDisconnect(actualTime);
     }
   }
 
@@ -399,6 +378,20 @@ bool Connectivity::run() {
     ResetHandler::restartMCU();
   }
   return true;
+}
+
+void Connectivity::updateOnlineState(bool actualOnlineState) {
+  if(actualOnlineState == onlineState) { return; }
+  onlineState = actualOnlineState;
+  if(debugLed != nullptr) { debugLed(onlineState); }
+  Logger::get()->printf_P(PSTR("[RUN] Device is: %s\r\n"), Str::getOnlineStateStr(onlineState));
+  const uint32_t nowMs = millis();                                  // The attempt is no part of the time the link has held.
+  if(onlineState) {
+    onlineSinceTimer = nowMs;
+    publishDisconnectDiag();
+  } else {
+    recordDisconnect(nowMs);
+  }
 }
 
 void Connectivity::recordDisconnect(uint32_t actualTime) {
@@ -422,7 +415,7 @@ void Connectivity::publishDisconnectDiag() {
                                              report.reconnectCount,
                                              mqttClient.getRefusedPingCount(), mqttClient.getLatePingCount(),
                                              mqttClient.getMaxPingRoundTripMs());
-  const bool diagPayloadValid = (diagPayloadSize >= 0 && diagPayloadSize < static_cast<int32_t>(sizeof(diagPayload)));
+  const bool diagPayloadValid = MqttTopics::isWhole(diagPayloadSize, sizeof(diagPayload));
   if(diagPayloadValid) {
     const bool diagResult = publishRetained(MqttTopics::getDiagSubtopic(), diagPayload);
     Logger::get()->printf_P(PSTR("[DIAG] Disconnect diagnostics: %s\r\n"), Str::getStateStr(diagResult));
@@ -431,7 +424,7 @@ void Connectivity::publishDisconnectDiag() {
 
 void Connectivity::shutdownMqtt() {
   LockGuard guard(mqttMutex);                                       // Exclusive PubSubClient access.
-  (void)mqttClient.publish(mqttCredentials.availabilityTopic, MqttTopics::getAvailOfflinePayload(), true);
+  (void)mqttClient.publish(names.availability, MqttTopics::getAvailOfflinePayload(), true);
   mqttClient.disconnect();
 }
 
@@ -439,7 +432,7 @@ bool Connectivity::sendMqttMessage(const char* subTopic, const char* payload) {
   if(subTopic == nullptr || payload == nullptr) { return false; }
   LockGuard guard(mqttMutex);                                       // Exclusive PubSubClient access (callable from any task).
   char actualTopic[MqttTopics::getPublishTopicBufSize()] = { '\0' };
-  strlcpy(actualTopic, mqttCredentials.senderTopic, sizeof(actualTopic));
+  strlcpy(actualTopic, names.sender, sizeof(actualTopic));
   const size_t actualTopicLen = strlcat(actualTopic, subTopic, sizeof(actualTopic));
   if(actualTopicLen >= sizeof(actualTopic)) { return false; }
   return mqttClient.publish(actualTopic, payload);
@@ -474,14 +467,22 @@ bool Connectivity::publishEntityDiscovery(const char* subtopic, const HADiscover
 bool Connectivity::publishRaw(const char* topic, const char* payload, bool retained) {
   if(topic == nullptr || payload == nullptr) { return false; }
   LockGuard guard(mqttMutex);                                       // Sole PubSubClient owner serializes every publish.
-  return mqttClient.publish(topic, payload, retained);
+  if(announcement == Announcement::Stalled) { return false; }
+  const uint32_t startMs = millis();
+  const bool published = mqttClient.publish(topic, payload, retained);
+  // A send that waited for a link that takes nothing: each of the entities left would wait as long.
+  // The session stays, for the keep-alive to judge.
+  if(!published && (announcement == Announcement::Running) && ((millis() - startMs) >= (ConnectionLimits::sendMs / 2U))) {
+    announcement = Announcement::Stalled;
+  }
+  return published;
 }
 
 bool Connectivity::publishRetained(const char* subSubTopic, const char* payload) {
   if(subSubTopic == nullptr || payload == nullptr) { return false; }
   LockGuard guard(mqttMutex);                                       // Exclusive PubSubClient access (callable from any task).
   char actualTopic[MqttTopics::getPublishTopicBufSize()] = { '\0' };
-  strlcpy(actualTopic, mqttCredentials.senderTopic, sizeof(actualTopic));
+  strlcpy(actualTopic, names.sender, sizeof(actualTopic));
   const size_t len = strlcat(actualTopic, subSubTopic, sizeof(actualTopic));
   if(len >= sizeof(actualTopic)) { return false; }
   return mqttClient.publish(actualTopic, payload, true);

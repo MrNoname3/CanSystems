@@ -17,7 +17,7 @@ public:
     text(size, '\0') {
     (void)file.read(reinterpret_cast<uint8_t*>(text.data()), size);
   }
-  [[nodiscard]] size_t getCount() const { return text.empty() ? 0U : 1U; }
+  [[nodiscard]] size_t getCount() const { return (text.find("certificate") == std::string::npos) ? 0U : 1U; }
 
   std::string text;
 };
