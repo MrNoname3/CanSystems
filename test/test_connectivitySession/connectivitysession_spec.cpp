@@ -201,6 +201,45 @@ bool test_only_a_link_that_holds_clears_the_ladder() {
   END_IT
 }
 
+bool test_the_link_before_does_not_count_as_holding() {
+  IT("a new link has to hold itself, however long the one before did");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  IS_TRUE(connectivity.init());
+  runFor(connectivity, 3600U);
+  dropLink();
+  ScriptedBroker::reachable = false;
+  (void)secondsToNextAttempt(connectivity);
+  (void)secondsToNextAttempt(connectivity);
+  ScriptedBroker::reachable = true;
+  IS_EQUAL(secondsToNextAttempt(connectivity), 20U);
+  IS_EQUAL(storedStep(), 2U);
+  dropLink();
+  IS_EQUAL(secondsToNextAttempt(connectivity), 20U);
+  END_IT
+}
+
+bool test_connecting_does_not_count_as_holding() {
+  IT("the time an attempt took does not count towards the link holding");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  IS_TRUE(connectivity.init());
+  runFor(connectivity, 1U);
+  dropLink();
+  ScriptedBroker::reachable = false;
+  (void)secondsToNextAttempt(connectivity);
+  ScriptedBroker::reachable = true;
+  ScriptedBroker::duringConnect = []() -> void { passTime(40000U); };
+  (void)secondsToNextAttempt(connectivity);
+  runFor(connectivity, 280U);
+  IS_EQUAL(storedStep(), 1U);
+  runFor(connectivity, 25U);
+  IS_EQUAL(storedStep(), 0U);
+  END_IT
+}
+
 bool test_an_outage_is_reported_once() {
   IT("an outage is reported once, with its cause and length, and never at the first start");
   resetSession();
@@ -371,6 +410,8 @@ int main() {
   test_the_waits_grow_and_stay();
   test_a_watchdog_reset_costs_a_rung();
   test_only_a_link_that_holds_clears_the_ladder();
+  test_the_link_before_does_not_count_as_holding();
+  test_connecting_does_not_count_as_holding();
   test_an_outage_is_reported_once();
   test_no_attempt_without_a_network();
   test_restarts_after_hours_offline();

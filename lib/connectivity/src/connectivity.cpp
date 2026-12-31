@@ -373,24 +373,24 @@ bool Connectivity::run() {
   }
 
   const bool actualOnlineState = networkState && mqttClient.connected();
-  if(actualOnlineState) {
-    deviceResetTimer = actualTime;
-    // The ladder only resets once the link has proven itself: a connection that comes up and dies
-    // again keeps climbing instead of dropping back to the shortest wait every time.
-    if((backoff.getStepIndex() != 0U) && Time::hasElapsed(actualTime, onlineSinceTimer, onlineSettleTime)) {
-      backoff.onSuccess();
-      RtcStore::write(RtcStore::Slot::BackoffStep, backoff.getStepIndex());
-    }
-  }
   if(actualOnlineState != onlineState) {
     onlineState = actualOnlineState;
     if(debugLed != nullptr) { debugLed(onlineState); }
     Logger::get()->printf_P(PSTR("[RUN] Device is: %s\r\n"), Str::getOnlineStateStr(onlineState));
     if(onlineState) {
-      onlineSinceTimer = actualTime;
+      onlineSinceTimer = millis();                                  // The attempt is no part of the time the link has held.
       publishDisconnectDiag();
     } else {
       recordDisconnect(actualTime);
+    }
+  }
+  if(onlineState) {
+    deviceResetTimer = actualTime;
+    // The ladder only resets once the link has proven itself: a connection that comes up and dies
+    // again keeps climbing instead of dropping back to the shortest wait every time.
+    if((backoff.getStepIndex() != 0U) && Time::hasElapsed(millis(), onlineSinceTimer, onlineSettleTime)) {
+      backoff.onSuccess();
+      RtcStore::write(RtcStore::Slot::BackoffStep, backoff.getStepIndex());
     }
   }
 
