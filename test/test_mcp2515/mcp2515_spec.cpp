@@ -92,6 +92,23 @@ bool test_an_extended_filter_holds_all_29_bits() {
   END_IT
 }
 
+bool test_all_six_filters_and_both_masks_are_written() {
+  IT("filterExtended() reaches filters 3 to 5 too, and leaves the pin registers between them alone");
+  IS_TRUE(startController());
+  mcp2515.reg(0x0CU) = 0x3FU;                              // BFPCTRL
+  const uint32_t id = 0x15A5C3E7U;
+  IS_EQUAL(CAN.filterExtended(id, id), 1U);
+  const uint8_t firsts[] = { 0x00U, 0x04U, 0x08U, 0x10U, 0x14U, 0x18U, 0x20U, 0x24U };
+  for(const uint8_t first : firsts) {
+    const uint32_t sidl = mcp2515.reg(static_cast<uint8_t>(first + 1U));
+    const uint32_t held = (static_cast<uint32_t>(mcp2515.reg(first)) << 21U) | ((sidl >> 5U) << 18U) | ((sidl & 0x03U) << 16U) |
+                          (static_cast<uint32_t>(mcp2515.reg(static_cast<uint8_t>(first + 2U))) << 8U) | mcp2515.reg(static_cast<uint8_t>(first + 3U));
+    IS_EQUAL(held, id);
+  }
+  IS_EQUAL(mcp2515.reg(0x0CU), 0x3FU);
+  END_IT
+}
+
 bool test_parse_packet_reports_nothing_when_no_frame_arrived() {
   IT("parsePacket() returns 0 and an invalid id when no receive flag is set");
   IS_TRUE(startController());
@@ -374,6 +391,7 @@ int main() {
   test_the_first_receive_buffer_rolls_over_into_the_second();
   test_setting_an_extended_filter_keeps_the_rollover();
   test_an_extended_filter_holds_all_29_bits();
+  test_all_six_filters_and_both_masks_are_written();
   test_parse_packet_reports_nothing_when_no_frame_arrived();
   test_parse_packet_reads_an_extended_frame();
   test_parse_packet_drains_one_buffer_per_call();

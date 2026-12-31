@@ -27,10 +27,12 @@ namespace {
   constexpr uint8_t flagRxnIf(uint8_t n) { return static_cast<uint8_t>(0x01U << n); }
   constexpr uint8_t flagTxnIf(uint8_t n) { return static_cast<uint8_t>(0x04U << n); }
 
-  constexpr uint8_t regRxFnSidh(uint8_t n) { return static_cast<uint8_t>(0x00U + n * 4U); }
-  constexpr uint8_t regRxFnSidl(uint8_t n) { return static_cast<uint8_t>(0x01U + n * 4U); }
-  constexpr uint8_t regRxFnEid8(uint8_t n) { return static_cast<uint8_t>(0x02U + n * 4U); }
-  constexpr uint8_t regRxFnEid0(uint8_t n) { return static_cast<uint8_t>(0x03U + n * 4U); }
+  // Filters 0..2 start at 0x00 and 3..5 at 0x10: the pin and control registers sit between them.
+  constexpr uint8_t rxFilterBase(uint8_t n) { return static_cast<uint8_t>(n * 4U + ((n >= 3U) ? 4U : 0U)); }
+  constexpr uint8_t regRxFnSidh(uint8_t n) { return static_cast<uint8_t>(rxFilterBase(n) + 0U); }
+  constexpr uint8_t regRxFnSidl(uint8_t n) { return static_cast<uint8_t>(rxFilterBase(n) + 1U); }
+  constexpr uint8_t regRxFnEid8(uint8_t n) { return static_cast<uint8_t>(rxFilterBase(n) + 2U); }
+  constexpr uint8_t regRxFnEid0(uint8_t n) { return static_cast<uint8_t>(rxFilterBase(n) + 3U); }
 
   constexpr uint8_t regRxMnSidh(uint8_t n) { return static_cast<uint8_t>(0x20U + n * 0x04U); }
   constexpr uint8_t regRxMnSidl(uint8_t n) { return static_cast<uint8_t>(0x21U + n * 0x04U); }
