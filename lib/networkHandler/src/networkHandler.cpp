@@ -298,6 +298,7 @@ void NetworkHandler::WiFiEvent(WiFiEvent_t event) {
       ethConnected = true;
     } break;
     case ARDUINO_EVENT_ETH_DISCONNECTED:
+    case ARDUINO_EVENT_ETH_LOST_IP:                    // The router may take the address back with the link still up.
     case ARDUINO_EVENT_ETH_STOP: {
       ethConnected = false;
     } break;

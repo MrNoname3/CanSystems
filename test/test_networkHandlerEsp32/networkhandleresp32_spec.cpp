@@ -62,13 +62,13 @@ bool test_ethernet_comes_up() {
 }
 
 bool test_ethernet_goes_and_comes_back() {
-  IT("is without a network once the cable or the driver is gone, until there is an address again");
+  IT("is without a network once the cable, the driver or the address is gone, until there is an address again");
   resetRig();
   whileWaiting = getAddress;
   NetworkHandler network(Interface::LAN8720);
   IS_EQUAL(network.connect(), 0U);
   whileWaiting = nullptr;
-  for(const WiFiEvent_t event : { ARDUINO_EVENT_ETH_DISCONNECTED, ARDUINO_EVENT_ETH_STOP }) {
+  for(const WiFiEvent_t event : { ARDUINO_EVENT_ETH_DISCONNECTED, ARDUINO_EVENT_ETH_LOST_IP, ARDUINO_EVENT_ETH_STOP }) {
     IS_TRUE(network.isNetworkAvailable());
     tell(event);
     IS_FALSE(network.isNetworkAvailable());
