@@ -1238,9 +1238,9 @@ class Provisioner:
 
     Provisioning materializes every /config/* file entry of the device into
     <repo>/data (the PlatformIO filesystem source directory, git-ignored),
-    runs `pio run -e <env> -t uploadfs`, then clears data/ again. This puts
-    the device's own credentials on it from the very first flash — no shared
-    bootstrap config is involved."""
+    runs `pio run -e <env> -t uploadfs`, then clears data/ again and deletes
+    the image built from it. This puts the device's own credentials on it from
+    the very first flash — no shared bootstrap config is involved."""
 
     CONFIG_PREFIX = '/config/'
 
@@ -1254,7 +1254,8 @@ class Provisioner:
                   config_manager: "ConfigManager") -> bool:
         """Materialize the device's /config/* files into data/ and flash the
         filesystem image over serial. data/ is cleared before (so nothing
-        stale ends up on the device) and after (so no credentials linger)."""
+        stale ends up on the device) and after, along with the image (so no
+        credentials linger)."""
         entries = [f for f in device.files if f.device_path.startswith(self.CONFIG_PREFIX)]
         if not entries:
             raise ValueError(f"Device {device.mac} has no {self.CONFIG_PREFIX}* file entries to provision")
@@ -1270,6 +1271,8 @@ class Provisioner:
             return self._run_pio_target(project.pio_project, 'uploadfs')
         finally:
             self._clear_data_dir()
+            image = self.repo_root / '.pio' / 'build' / project.pio_project / 'littlefs.bin'
+            image.unlink(missing_ok=True)
 
     def flash_firmware(self, project: ProjectEntry) -> bool:
         """Build the project's firmware and flash it over serial (initial USB flash)."""
