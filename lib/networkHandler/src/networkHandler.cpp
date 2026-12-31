@@ -2,6 +2,9 @@
 #include "common.hpp"                                               /// Common definitions and functions.
 #include "configHandler.hpp"
 #include "bootProgress.hpp"                                        /// Records how far startup got.
+#ifdef ESP32
+#include <esp_mac.h>                                               /// The chip's own addresses.
+#endif
 
 namespace {
   // clang-format off
@@ -76,7 +79,11 @@ NetworkHandler::NetworkErrorType NetworkHandler::connectWifi(void (*resetWdt)())
   ErrorState<NetworkError, NetworkErrorType> networkErrState;
   Logger::get()->printf_P(PSTR("[Wi-Fi]\r\n"));
   WiFi.disconnect(true);                           // Wipe cached BSSID/FT state from SDK flash before each connect attempt.
+#ifdef ESP8266
   WiFi.macAddress(mac);
+#elif defined ESP32
+  (void)esp_read_mac(mac, ESP_MAC_WIFI_STA);        // From the chip: the interface has it only some time after its start.
+#endif
   buildHostname();
   WiFi.persistent(false);                           // Credentials stay in LittleFS only. Before mode(), where the ESP32 reads it.
   const bool wifiInit = WiFi.mode(WIFI_STA);
