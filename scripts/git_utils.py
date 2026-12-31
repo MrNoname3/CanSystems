@@ -36,6 +36,14 @@ def get_git_commit_count():
         git_commit_count = 0
     return git_commit_count
 
+def get_git_commit_time():
+    # Retrieve when the commit was made, in seconds since 1970
+    try:
+        git_commit_time = int(subprocess.check_output(['git', 'log', '-1', '--format=%ct']).strip().decode('utf-8'))
+    except GIT_UNAVAILABLE:
+        git_commit_time = 0
+    return git_commit_time
+
 def get_git_uncommitted_changes():
     # Check for uncommitted changes, staged ones included. A bare `git diff` compares the index
     # with the working tree, so it goes quiet again the moment a change is staged - which is

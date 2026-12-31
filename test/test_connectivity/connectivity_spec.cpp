@@ -134,6 +134,39 @@ bool test_no_password_in_the_log() {
   END_IT
 }
 
+bool test_start_waits_for_a_plausible_clock() {
+  IT("does not start with a clock from before the firmware");
+  resetRig();
+  fakeNow = buildTime - (2 * oneDay);
+  NetworkHandler network;
+  Connectivity early(network, nullptr, feedWatchdog);
+  IS_FALSE(early.init());
+  IS_TRUE(BootProgress::getCurrent() == BootStage::ClockSync);
+  IS_EQUAL(ScriptedBroker::connects, 0U);
+  // A commit made with a clock that runs a little ahead still starts.
+  fakeNow = buildTime - (oneDay / 2);
+  Connectivity ahead(network, nullptr, feedWatchdog);
+  IS_TRUE(ahead.init());
+  END_IT
+}
+
+bool test_reconnect_needs_a_plausible_clock() {
+  IT("does not reconnect while the clock is set back, and does once it is right again");
+  resetRig();
+  NetworkHandler network;
+  Connectivity connectivity(network, nullptr, feedWatchdog);
+  IS_TRUE(connectivity.init());
+  fakeNow = buildTime - (400 * oneDay);
+  ScriptedBroker::up = false;
+  runFor(connectivity, 600U);
+  IS_EQUAL(ScriptedBroker::connects, 1U);
+  fakeNow = buildTime + oneDay;
+  runFor(connectivity, 600U);
+  IS_EQUAL(ScriptedBroker::connects, 2U);
+  IS_TRUE(ScriptedBroker::up);
+  END_IT
+}
+
 int main() {
   SUITE("Connectivity (ESP8266)");
   test_connects_with_a_checked_certificate();
@@ -143,5 +176,7 @@ int main() {
   test_failed_start_climbs_the_ladder();
   test_commands_reach_their_handler_unless_retained();
   test_no_password_in_the_log();
+  test_start_waits_for_a_plausible_clock();
+  test_reconnect_needs_a_plausible_clock();
   FINISH
 }

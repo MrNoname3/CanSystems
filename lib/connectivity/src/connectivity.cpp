@@ -283,6 +283,12 @@ bool Connectivity::publishStartupInfo() {
 bool Connectivity::connectToMqttServer() {
   LockGuard guard(mqttMutex);                                       // Exclusive PubSubClient access.
   BootProgress::set(BootStage::BrokerConnect);
+  // NTP is not authenticated and goes on setting the clock after startup, while the certificate's
+  // validity is judged by that clock.
+  if(!isClockPlausible()) {
+    Logger::get()->printf_P(PSTR("[NTP] The clock is earlier than the firmware, not connecting\r\n"));
+    return false;
+  }
   // Printed before connect(): an unreachable broker hangs it into the watchdog, which leaves nothing printed after it.
   Logger::get()->printf_P(PSTR("[MQTT] Connecting to: %s:%hu\r\n"), mqttCredentials.serverName, mqttCredentials.serverPort);
   const bool mqttConResult = mqttClient.connect(
@@ -432,6 +438,10 @@ bool Connectivity::sendMqttMessage(const char* subTopic, const char* payload) {
   return mqttClient.publish(actualTopic, payload);
 }
 
+bool Connectivity::isClockPlausible() {
+  return time(nullptr) >= static_cast<time_t>(Build::getEarliestTime());
+}
+
 bool Connectivity::syncNtpTime() {
   constexpr uint32_t timeoutMs = Time::secToMs(15U);
 
@@ -441,10 +451,9 @@ bool Connectivity::syncNtpTime() {
 
   const uint32_t startMs = millis();
 #ifdef ESP32
-  while(sntp_get_sync_status() == SNTP_SYNC_STATUS_RESET) {
+  while((sntp_get_sync_status() == SNTP_SYNC_STATUS_RESET) || !isClockPlausible()) {
 #else
-  constexpr time_t minValidTime = time_t{ 8 } * 3600 * 2;
-  while(time(nullptr) < minValidTime) {
+  while(!isClockPlausible()) {
 #endif
     if(Time::hasElapsed(millis(), startMs, timeoutMs)) { return false; }
     resetWatchdogTimer();

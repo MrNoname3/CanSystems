@@ -8,7 +8,7 @@
 #include "BDDTest.h"
 
 namespace {
-  constexpr time_t buildTime = 1767225600;                          // 2026-01-01 00:00 UTC.
+  constexpr time_t buildTime = GIT_COMMIT_TIME;
   constexpr time_t oneDay = 86400;
   const char* const userName = "test-user";
   const char* const mqttPassword = "mqtt-test-password";

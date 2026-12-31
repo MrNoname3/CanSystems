@@ -61,12 +61,17 @@ bool test_expired_certificate_gets_no_credentials() {
 }
 
 bool test_start_waits_for_the_clock() {
-  IT("does not start before NTP has answered");
+  IT("does not start before NTP has answered, nor with a clock from before the firmware");
   resetEsp32();
   fakeSntpStatus = SNTP_SYNC_STATUS_RESET;
   NetworkHandler network;
   Connectivity unanswered(network, nullptr, feedWatchdog);
   IS_FALSE(unanswered.init());
+  fakeSntpStatus = SNTP_SYNC_STATUS_COMPLETED;
+  fakeNow = buildTime - (2 * oneDay);
+  Connectivity early(network, nullptr, feedWatchdog);
+  IS_FALSE(early.init());
+  IS_TRUE(BootProgress::getCurrent() == BootStage::ClockSync);
   IS_EQUAL(ScriptedBroker::connects, 0U);
   END_IT
 }
