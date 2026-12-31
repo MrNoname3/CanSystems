@@ -362,6 +362,7 @@ bool Connectivity::run() {
   if(mqttClient.loop()) {
     backoff.startWait(actualTime);
   } else {
+    updateOnlineState(false);                                       // Before the attempt, which may bring the link back in this same pass.
     if(networkState && backoff.isDue(actualTime)) {
       if(!connectToMqttServer()) {
         backoff.onFailure();
@@ -372,18 +373,7 @@ bool Connectivity::run() {
     }
   }
 
-  const bool actualOnlineState = networkState && mqttClient.connected();
-  if(actualOnlineState != onlineState) {
-    onlineState = actualOnlineState;
-    if(debugLed != nullptr) { debugLed(onlineState); }
-    Logger::get()->printf_P(PSTR("[RUN] Device is: %s\r\n"), Str::getOnlineStateStr(onlineState));
-    if(onlineState) {
-      onlineSinceTimer = millis();                                  // The attempt is no part of the time the link has held.
-      publishDisconnectDiag();
-    } else {
-      recordDisconnect(actualTime);
-    }
-  }
+  updateOnlineState(networkState && mqttClient.connected());
   if(onlineState) {
     deviceResetTimer = actualTime;
     // The ladder only resets once the link has proven itself: a connection that comes up and dies
@@ -399,6 +389,20 @@ bool Connectivity::run() {
     ResetHandler::restartMCU();
   }
   return true;
+}
+
+void Connectivity::updateOnlineState(bool actualOnlineState) {
+  if(actualOnlineState == onlineState) { return; }
+  onlineState = actualOnlineState;
+  if(debugLed != nullptr) { debugLed(onlineState); }
+  Logger::get()->printf_P(PSTR("[RUN] Device is: %s\r\n"), Str::getOnlineStateStr(onlineState));
+  const uint32_t nowMs = millis();                                  // The attempt is no part of the time the link has held.
+  if(onlineState) {
+    onlineSinceTimer = nowMs;
+    publishDisconnectDiag();
+  } else {
+    recordDisconnect(nowMs);
+  }
 }
 
 void Connectivity::recordDisconnect(uint32_t actualTime) {

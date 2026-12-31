@@ -263,6 +263,23 @@ bool test_an_outage_is_reported_once() {
   END_IT
 }
 
+bool test_an_outage_within_one_pass_is_reported() {
+  IT("a link lost and replaced within one pass is an outage like any other");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  IS_TRUE(connectivity.init());
+  runFor(connectivity, 10U);
+  dropLink();
+  setUptime(fakeUptime + 6000U);                                    // Another task kept this one waiting.
+  (void)connectivity.run();
+  runFor(connectivity, 10U);
+  IS_EQUAL(ScriptedBroker::connects, 2U);
+  IS_EQUAL(countSent(diagnostics), 1U);
+  IS_TRUE((ledStates == std::vector<bool>{ false, true }));
+  END_IT
+}
+
 bool test_no_attempt_without_a_network() {
   IT("says goodbye when the network goes, tries nothing without it, and owes the wait when it is back");
   resetSession();
@@ -413,6 +430,7 @@ int main() {
   test_the_link_before_does_not_count_as_holding();
   test_connecting_does_not_count_as_holding();
   test_an_outage_is_reported_once();
+  test_an_outage_within_one_pass_is_reported();
   test_no_attempt_without_a_network();
   test_restarts_after_hours_offline();
   test_an_entity_that_cannot_be_sent_stops_no_other();

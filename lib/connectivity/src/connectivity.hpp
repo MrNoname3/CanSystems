@@ -284,6 +284,10 @@ private:
   /// @return A human-readable string describing the state
   [[nodiscard]] static const char* getMqttStatusStr(PubSubClient::State status);
 
+  /// @brief Shows, logs and accounts for the device going online or offline; nothing when it did neither.
+  /// @param actualOnlineState Whether it is online now.
+  void updateOnlineState(bool actualOnlineState);
+
   /// @brief Records a disconnect for later diagnostics publishing.
   /// Stamps the current UTC time and hands the outage to `disconnectDiag`; called once per
   /// outage on the online -> offline transition, so the first (root) cause is kept.
