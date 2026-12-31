@@ -5,7 +5,7 @@
 #include <avr/wdt.h>                                                /// Watchdog timer library for AVR.
 #elif defined(ESP8266)
 #include <Esp.h>                                                    /// ESP8266 watchdog timer functions.
-extern "C" void system_hw_wdt_set_timeout(uint32_t ms);             /// Sets the hardware watchdog's time (esp8266Pp), 0: as at boot.
+#include "esp8266PpWdt.hpp"                                         /// Sets the hardware watchdog's time.
 #elif defined(ESP32)
 #include <esp_task_wdt.h>                                           /// ESP32 task watchdog timer functions.
 #include <esp_err.h>                                                /// ESP32 error codes.

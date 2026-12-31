@@ -20,6 +20,7 @@
 #include "esp8266PhyApi.hpp"
 #include "esp8266PpApi.hpp"
 #include "esp8266PpFrameRules.hpp"
+#include "esp8266PpWdt.hpp"
 #include "esp8266PpWdtRules.hpp"
 #include "esp8266WpaApi.hpp"
 #include "esp8266PpTypes.hpp"
