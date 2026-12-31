@@ -78,6 +78,7 @@ NetworkHandler::NetworkErrorType NetworkHandler::connectWifi(void (*resetWdt)())
   WiFi.disconnect(true);                           // Wipe cached BSSID/FT state from SDK flash before each connect attempt.
   WiFi.macAddress(mac);
   buildHostname();
+  WiFi.persistent(false);                           // Credentials stay in LittleFS only. Before mode(), where the ESP32 reads it.
   const bool wifiInit = WiFi.mode(WIFI_STA);
   Logger::get()->printf_P(PSTR("[NETWORK] Initialising Wi-Fi: %s\r\n"), Str::getStateStr(wifiInit));
   if(!wifiInit) {
@@ -85,7 +86,6 @@ NetworkHandler::NetworkErrorType NetworkHandler::connectWifi(void (*resetWdt)())
     return networkErrState.getRawErrorState();
   }
   WiFi.setAutoReconnect(true);
-  WiFi.persistent(false);                           // Credentials stored in LittleFS; prevent redundant flash writes.
   char ssid[ConfigHandler::getMaxWifiSsidSize()] = { '\0' };
   char password[ConfigHandler::getMaxWifiPasswordSize()] = { '\0' };
   const uint8_t wifiConfigResult = ConfigHandler::getWifiConfig(ssid, password);
