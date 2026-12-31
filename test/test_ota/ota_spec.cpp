@@ -464,6 +464,23 @@ bool test_an_image_of_one_byte_ends_where_it_says() {
   END_IT
 }
 
+bool test_no_piece_is_taken_during_the_check() {
+  IT("a piece that arrives while the image is checked is refused and changes nothing");
+  SPIFlash flash(0U);
+  OTA ota(flash);
+  const uint8_t fw[OTA::fwPieceSize] = { 0x0CU, 0x94U, 0x03U, 0x04U };
+  const uint8_t other[OTA::fwPieceSize] = { 0U };
+  IS_TRUE(ota.start(0U, static_cast<uint32_t>(OTA::fwPieceSize), Crc16::calculate(fw, static_cast<uint32_t>(OTA::fwPieceSize))));
+  IS_EQUAL(ota.run(), OtaState::STORE);
+  IS_TRUE(ota.storeNextData(0U, fw));
+  IS_EQUAL(ota.run(), OtaState::CHECK);
+  IS_FALSE(ota.storeNextData(0U, other));               // The check starts over at 0, the sequence of the first piece.
+  IS_EQUAL(runToVerdict(ota), OtaState::VALID);
+  IS_EQUAL(flash.readByte(0U), 0x0CU);
+  IS_EQUAL(flash.readByte(2U), 0x03U);
+  END_IT
+}
+
 int main() {
   SUITE("OTA");
   test_start_rejects_zero_size();
@@ -501,5 +518,6 @@ int main() {
   test_is_own_fw_other_block();
   test_a_first_byte_that_reads_back_otherwise_is_invalid();
   test_an_image_of_one_byte_ends_where_it_says();
+  test_no_piece_is_taken_during_the_check();
   FINISH
 }
