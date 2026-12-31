@@ -464,7 +464,8 @@ bool PubSubClient::dispatchPublish(uint16_t len, uint8_t llen) {
   if((msgIdLen != 0U) && (msgId == 0U)) {
     return false;
   }
-  if(callback != nullptr) {
+  const bool retained = (this->buffer[0] & 0x01U) != 0U;
+  if((callback != nullptr) && (deliverRetained || !retained)) {
     memmove(this->buffer + llen + 2U, this->buffer + llen + 3U, tl);                                      /* move topic inside buffer 1 byte to front */
     this->buffer[llen + 2U + tl] = 0U;                                                                    /* end the topic as a 'C' string with \x00 */
     char* const topic = reinterpret_cast<char*>(this->buffer + llen + 2U);
@@ -888,6 +889,11 @@ PubSubClient& PubSubClient::setServer(const char* serverDomain, uint16_t serverP
 
 PubSubClient& PubSubClient::setCallback(MqttCallback messageCallback) {
   this->callback = std::move(messageCallback);
+  return *this;
+}
+
+PubSubClient& PubSubClient::setDeliverRetained(bool deliver) {
+  this->deliverRetained = deliver;
   return *this;
 }
 
