@@ -168,7 +168,7 @@ bool Connectivity::buildMqttTopics() {
 bool Connectivity::loadServerCertificate() {
   BootProgress::set(BootStage::Certificate);
   tcpClient.setHandshakeTimeout(tlsHandshakeTimeout);
-  const uint8_t certResult = ConfigHandler::getServerCert([this](Stream& certFile, size_t certFileSize) -> bool {
+  const uint8_t certResult = ConfigHandler::getServerCert([this](File& certFile, size_t certFileSize) -> bool {
 #ifdef ESP8266
     serverCert.emplace(certFile, certFileSize);
     if(serverCert.has_value()) {

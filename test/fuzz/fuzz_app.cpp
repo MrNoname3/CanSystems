@@ -80,8 +80,8 @@ namespace {
     Bytes late;                                     // comes in while the client waits for it
     bool up = false, cut = false;                   // cut: a write was taken in part, so the stream ends there
     uint8_t refuse = 0U;
-    bool connect(IPAddress, uint16_t) override { return open(); }
-    bool connect(const char*, uint16_t) override { return open(); }
+    int connect(IPAddress, uint16_t) override { return open() ? 1 : 0; }
+    int connect(const char*, uint16_t) override { return open() ? 1 : 0; }
     bool open() {
       up = true;
       cut = false;

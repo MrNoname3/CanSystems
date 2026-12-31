@@ -1,0 +1,147 @@
+// The real Connectivity as the ESP8266 builds it, on a scripted broker: what it takes to connect at
+// all, what it connects with, and what reaches a handler. The libraries' headers come first, so that
+// only the TLS side is the ESP8266's.
+#include "bootProgress.hpp"
+#include "common.hpp"
+#include "configHandler.hpp"
+#include "haDiscovery.hpp"
+#include "messageRoute.hpp"
+#include "mqttTopics.hpp"
+#include "networkHandler.hpp"
+#include "resetHandler.hpp"
+#include "rtcStore.hpp"
+#include "taskHandler.hpp"
+#include <Arduino.h>
+#include <PubSubClient.h>
+
+inline void configTzTime(const char* /*zone*/, const char* /*first*/, const char* /*second*/, const char* /*third*/) {}
+
+#define ESP8266
+#define f_str c_str      // ArduinoJson has the flash strings on the parts only.
+#include "../../lib/connectivity/src/connectivity.cpp"
+#include "connectivityRig.hpp"
+
+bool test_connects_with_a_checked_certificate() {
+  IT("connects to the configured broker, judged by the stored certificate");
+  resetRig();
+  NetworkHandler network;
+  Connectivity connectivity(network, nullptr, feedWatchdog);
+  IS_TRUE(connectivity.init());
+  IS_EQUAL(ScriptedBroker::connects, 1U);
+  IS_TRUE(ScriptedBroker::wasSent(mqttPassword));
+  IS_TRUE(ScriptedBroker::lastHost == "broker.test");
+  IS_EQUAL(ScriptedBroker::lastPort, 8883U);
+  IS_TRUE(WiFiClientSecure::atConnect.anchors == caText);
+  IS_FALSE(WiFiClientSecure::atConnect.insecure);
+  END_IT
+}
+
+bool test_offers_only_the_strong_suites() {
+  IT("offers TLS 1.3 and 1.2 with forward-secret AEAD suites and nothing else");
+  resetRig();
+  NetworkHandler network;
+  Connectivity connectivity(network, nullptr, feedWatchdog);
+  IS_TRUE(connectivity.init());
+  const TlsSetup& client = WiFiClientSecure::atConnect;
+  IS_TRUE(client.tls13);
+  IS_EQUAL(client.lowest, static_cast<uint32_t>(BR_TLS12));
+  IS_EQUAL(client.highest, static_cast<uint32_t>(BR_TLS12));
+  const std::vector<uint16_t> allowed = {
+    BR_TLS13_CHACHA20_POLY1305_SHA256,
+    BR_TLS13_AES_128_GCM_SHA256,
+    BR_TLS13_AES_256_GCM_SHA384,
+    BR_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+    BR_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+    BR_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+  };
+  IS_TRUE(client.suites == allowed);
+  END_IT
+}
+
+bool test_no_connection_without_a_certificate() {
+  IT("does not connect without a certificate to judge the broker by");
+  resetRig();
+  LittleFS.remove(FileName::getMqttServerCertLocation());
+  NetworkHandler network;
+  Connectivity missing(network, nullptr, feedWatchdog);
+  IS_FALSE(missing.init());
+  LittleFS.setFile(FileName::getMqttServerCertLocation(), "");
+  Connectivity empty(network, nullptr, feedWatchdog);
+  IS_FALSE(empty.init());
+  IS_EQUAL(ScriptedBroker::connects, 0U);
+  END_IT
+}
+
+bool test_no_connection_without_the_suite_list() {
+  IT("does not connect when the list of suites could not be set");
+  resetRig();
+  WiFiClientSecure::ciphersFail = true;
+  NetworkHandler network;
+  Connectivity connectivity(network, nullptr, feedWatchdog);
+  IS_FALSE(connectivity.init());
+  IS_EQUAL(ScriptedBroker::connects, 0U);
+  END_IT
+}
+
+bool test_failed_start_climbs_the_ladder() {
+  IT("a failed start stores a longer wait for the next one");
+  resetRig();
+  ScriptedBroker::reachable = false;
+  NetworkHandler network;
+  Connectivity connectivity(network, nullptr, feedWatchdog);
+  IS_FALSE(connectivity.init());
+  uint8_t step = 0U;
+  IS_TRUE(RtcStore::read(RtcStore::Slot::BackoffStep, step));
+  IS_EQUAL(step, 1U);
+  IS_TRUE(ScriptedBroker::sent.empty());
+  END_IT
+}
+
+bool test_commands_reach_their_handler_unless_retained() {
+  IT("a command reaches its handler, a retained one does not");
+  resetRig();
+  NetworkHandler network;
+  Connectivity connectivity(network, nullptr, feedWatchdog);
+  Recorder probe(connectivity);
+  IS_TRUE(connectivity.init());
+  ScriptedBroker broker;
+  broker.publish("iot/stod/aabbccddeeff/probe", R"({"cmd":"old"})", true);
+  broker.publish("iot/stod/aabbccddeeff/probe", R"({"cmd":"new"})", false);
+  runFor(connectivity, 5U);
+  IS_EQUAL(probe.commands.size(), 1U);
+  IS_TRUE(probe.commands[0] == "new");
+  END_IT
+}
+
+bool test_no_password_in_the_log() {
+  IT("prints no password, on a start that works or on one that fails");
+  resetRig();
+  std::string log;
+  HardwareSerial::printed = &log;
+  NetworkHandler network;
+  Connectivity works(network, nullptr, feedWatchdog);
+  const bool started = works.init();
+  runFor(works, 5U);
+  ScriptedBroker::reachable = false;
+  Connectivity fails(network, nullptr, feedWatchdog);
+  const bool startedAgain = fails.init();
+  HardwareSerial::printed = nullptr;
+  IS_TRUE(started);
+  IS_FALSE(startedAgain);
+  IS_TRUE(log.find("broker.test") != std::string::npos);
+  IS_TRUE(log.find(mqttPassword) == std::string::npos);
+  IS_TRUE(log.find(wifiPassword) == std::string::npos);
+  END_IT
+}
+
+int main() {
+  SUITE("Connectivity (ESP8266)");
+  test_connects_with_a_checked_certificate();
+  test_offers_only_the_strong_suites();
+  test_no_connection_without_a_certificate();
+  test_no_connection_without_the_suite_list();
+  test_failed_start_climbs_the_ladder();
+  test_commands_reach_their_handler_unless_retained();
+  test_no_password_in_the_log();
+  FINISH
+}
