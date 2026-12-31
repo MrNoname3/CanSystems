@@ -183,6 +183,13 @@ private:
     MqttCredentials() = default;
   };
 
+  /// @brief How the announcing of the entities to Home Assistant goes.
+  enum class Announcement : uint8_t {
+    None = 0U,        // Not going on.
+    Running = 1U,
+    Stalled = 2U,     // The link took nothing for so long that the rest is left out.
+  };
+
   /// @brief Brings up the file system, network, clock, credentials and MQTT connection.
   /// @details The body of init(), kept separate so its many failure exits all funnel through the
   /// one place that steps the backoff ladder and stores it.
@@ -314,6 +321,7 @@ private:
   MqttCredentials mqttCredentials;                                  // MQTT connection credentials.
   bool networkState = true;                                         // Indicates the network connection state.
   PubSubClient::State mqttState = PubSubClient::State::CONNECTED;   // MQTT connection state.
+  Announcement announcement = Announcement::None;                   // Whether publishRaw() serves the announcing.
   bool onlineState = true;                                          // Indicates whether the device is online.
   uint32_t deviceResetTimer = 0U;                                   // Timer for detecting prolonged offline states.
   void (*debugLed)(bool state);                                     // Function pointer for controlling the debug LED.

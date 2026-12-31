@@ -335,12 +335,14 @@ bool Connectivity::openMqttSession() {
     mqttClient.disconnect();
     return false;
   }
+  announcement = Announcement::Running;
   (void)haDiscovery.publishConnectivity();
   for(MqttBase* h = handlerList.first(); h != nullptr; h = h->getNext()) {
     if(!h->publishDiscovery()) {
       Logger::get()->printf_P(PSTR("[MQTT] Discovery failed: %s\r\n"), h->getSubtopic());
     }
   }
+  announcement = Announcement::None;
   return true;
 }
 
@@ -478,7 +480,15 @@ bool Connectivity::publishEntityDiscovery(const char* subtopic, const HADiscover
 bool Connectivity::publishRaw(const char* topic, const char* payload, bool retained) {
   if(topic == nullptr || payload == nullptr) { return false; }
   LockGuard guard(mqttMutex);                                       // Sole PubSubClient owner serializes every publish.
-  return mqttClient.publish(topic, payload, retained);
+  if(announcement == Announcement::Stalled) { return false; }
+  const uint32_t startMs = millis();
+  const bool published = mqttClient.publish(topic, payload, retained);
+  // A send that waited for a link that takes nothing: each of the entities left would wait as long.
+  // The session stays, for the keep-alive to judge.
+  if(!published && (announcement == Announcement::Running) && ((millis() - startMs) >= (ConnectionLimits::sendMs / 2U))) {
+    announcement = Announcement::Stalled;
+  }
+  return published;
 }
 
 bool Connectivity::publishRetained(const char* subSubTopic, const char* payload) {

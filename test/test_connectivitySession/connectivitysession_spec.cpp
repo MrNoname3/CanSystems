@@ -29,7 +29,7 @@ namespace {
   const char* const availability = "iot/dtos/aabbccddeeff/availability";
   const char* const diagnostics = "iot/dtos/aabbccddeeff/diag";
   constexpr uint32_t secondsOffline = 3U * 60U * 60U;               // How long until the restart.
-  constexpr uint32_t firstWaitMs = 5000U;                           // What a start owes that finds a stored rung.
+  constexpr uint32_t firstWaitMs = 6000U;                           // What a start owes that finds a stored rung, in whole seconds.
 
   std::vector<bool> ledStates;
   void showState(bool online) { ledStates.push_back(online); }
@@ -50,6 +50,8 @@ namespace {
     return step;
   }
 
+  void setNetwork(NetworkHandler& network, bool available) { network.available = available; }
+
   void dropLink() { ScriptedBroker::up = false; }
 
   /// @brief Runs the connection until the next attempt, a second at a time.
@@ -57,6 +59,7 @@ namespace {
   uint32_t secondsToNextAttempt(Connectivity& connectivity) {
     const uint32_t before = ScriptedBroker::connects;
     uint32_t seconds = 0U;
+    // cppcheck-suppress knownConditionTrueFalse ; the broker counts them
     while((ScriptedBroker::connects == before) && (seconds < 1000U)) {
       runFor(connectivity, 1U);
       seconds++;
@@ -287,18 +290,18 @@ bool test_no_attempt_without_a_network() {
   Connectivity connectivity(network, showState, armWatchdog);
   IS_TRUE(connectivity.init());
   runFor(connectivity, 10U);
-  network.available = false;
+  setNetwork(network, false);
   runFor(connectivity, 1U);
   IS_FALSE(ScriptedBroker::up);
   IS_EQUAL(countSent(MqttTopics::getAvailOfflinePayload()), 2U);    // The will and the goodbye.
   runFor(connectivity, 3U);
-  network.available = true;
+  setNetwork(network, true);
   runFor(connectivity, 1U);
   IS_EQUAL(ScriptedBroker::connects, 1U);
   runFor(connectivity, 1U);
   IS_EQUAL(ScriptedBroker::connects, 2U);
   IS_TRUE(ScriptedBroker::wasSent(R"("cause":"NETWORK_LOST")"));
-  network.available = false;
+  setNetwork(network, false);
   runFor(connectivity, 3600U);
   IS_EQUAL(ScriptedBroker::connects, 2U);
   IS_EQUAL(ResetHandler::restartCount, 0);
@@ -329,6 +332,22 @@ bool test_restarts_after_hours_offline() {
   END_IT
 }
 
+bool test_a_stalled_link_does_not_hold_up_the_rest() {
+  IT("a link that stalls while the entities are announced costs one wait, not one for each");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  Answerer first(connectivity, "first", 8U);
+  Answerer second(connectivity, "second", 8U);
+  ScriptedBroker::stallsAfter = 4U;                                 // CONNECT, SUBSCRIBE, online and one entity.
+  ScriptedBroker::duringStall = []() -> void { passTime(ConnectionLimits::sendMs); };
+  const uint32_t startMs = fakeUptime;
+  (void)connectivity.init();
+  IS_FALSE(watchdogBit);
+  IS_TRUE((fakeUptime - startMs) < (firstWaitMs + (3U * ConnectionLimits::sendMs)));  // An entity and the info.
+  END_IT
+}
+
 bool test_an_entity_that_cannot_be_sent_stops_no_other() {
   IT("an entity that fails at once does not keep the others from being announced");
   resetSession();
@@ -336,8 +355,8 @@ bool test_an_entity_that_cannot_be_sent_stops_no_other() {
   Connectivity connectivity(network, showState, armWatchdog);
   class Failing final : public MqttBase {
   public:
-    explicit Failing(Connectivity& connectivity) :
-      MqttBase(connectivity, "failing") {}
+    explicit Failing(Connectivity& owner) :
+      MqttBase(owner, "failing") {}
     [[nodiscard]] bool init() override { return true; }
     [[nodiscard]] bool run() override { return true; }
     void messageArrivedCallback(JsonVariant /*message*/) override {}
@@ -433,6 +452,7 @@ int main() {
   test_an_outage_within_one_pass_is_reported();
   test_no_attempt_without_a_network();
   test_restarts_after_hours_offline();
+  test_a_stalled_link_does_not_hold_up_the_rest();
   test_an_entity_that_cannot_be_sent_stops_no_other();
   test_an_envelope_reaches_its_handler();
   test_what_reaches_no_handler();

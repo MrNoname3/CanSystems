@@ -134,6 +134,7 @@ private:
   }
 
   static void reply(const std::vector<uint8_t>& answer) {
+    // cppcheck-suppress knownConditionTrueFalse ; a test clears it
     if(!answers) { return; }
     toClient.insert(toClient.end(), answer.begin(), answer.end());
   }
