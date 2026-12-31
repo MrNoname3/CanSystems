@@ -26,6 +26,7 @@ public:
   size_t write(uint8_t value) override { return write(&value, 1U); }
   size_t write(const uint8_t* buffer, size_t size) override {
     if(!up) { return 0U; }
+    if((takesWrite != nullptr) && !takesWrite()) { return 0U; }
     if(sent.size() >= stallsAfter) {
       if(duringStall != nullptr) { duringStall(); }
       return 0U;
@@ -85,6 +86,7 @@ public:
     subAck = 1U;
     answers = true;
     stallsAfter = SIZE_MAX;
+    takesWrite = nullptr;
     duringConnect = nullptr;
     duringStall = nullptr;
     whileSilent = nullptr;
@@ -95,6 +97,7 @@ public:
   static inline bool up = false;
   static inline void (*duringConnect)() = nullptr;                  // Called in every connect().
   static inline void (*duringStall)() = nullptr;                    // Called in every write() that takes nothing.
+  static inline bool (*takesWrite)() = nullptr;                     // Called in every write(); whether it takes anything.
   static inline void (*whileSilent)() = nullptr;                    // Called when the client looks for bytes and there are none.
   static inline uint8_t connAck = 0U;                               // The return code of CONNACK
   static inline uint8_t subAck = 1U;                                // and of SUBACK.

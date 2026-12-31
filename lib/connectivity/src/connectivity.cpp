@@ -165,11 +165,9 @@ bool Connectivity::loadServerCertificate() {
   const uint8_t certResult = ConfigHandler::getServerCert([this](File& certFile, size_t certFileSize) -> bool {
 #ifdef ESP8266
     serverCert.emplace(certFile, certFileSize);
-    if(serverCert.has_value()) {
-      tcpClient.setTrustAnchors(&serverCert.value());
-      Logger::get()->printf_P(PSTR("[TCP] Trust anchor count: %u\r\n"), serverCert.value().getCount());
-    }
-    return serverCert.has_value();
+    tcpClient.setTrustAnchors(&serverCert.value());
+    Logger::get()->printf_P(PSTR("[TCP] Trust anchor count: %u\r\n"), serverCert.value().getCount());
+    return true;
 #elif defined ESP32
     tcpClient.setConnectionTimeout(ConnectionLimits::tcpConnectMs);  // setTimeout() would set only what Stream's readers wait.
     const bool loaded = tcpClient.loadCACert(certFile, certFileSize);
@@ -225,7 +223,7 @@ void Connectivity::setupMqttClient() {
   // a retained reboot would never let the device go.
   mqttClient.setDeliverRetained(false);
   mqttClient.setCallback([this](const char* topic, const uint8_t* payload, uint32_t length) -> void {
-    if((topic == nullptr) || (payload == nullptr) || (length == 0U)) { return; }
+    if(length == 0U) { return; }
     const char* subtopic = MqttTopics::getSubtopicOf(topic);
     if(!MqttBase::isSubtopicValid(subtopic)) { return; }
     JsonDocument payloadJson;

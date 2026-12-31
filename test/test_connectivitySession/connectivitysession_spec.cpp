@@ -34,8 +34,11 @@ namespace {
   std::vector<bool> ledStates;
   void showState(bool online) { ledStates.push_back(online); }
 
+  uint32_t writes = 0U;                                             // Counted by the hooks that need it.
+
   void resetSession() {
     resetRig();
+    writes = 0U;
     ledStates.clear();
   }
 
@@ -94,6 +97,82 @@ namespace {
   };
 }  // namespace
 
+// Has to be the first test of the suite: what is stored stays until the program ends.
+bool test_a_power_up_waits_for_nothing() {
+  IT("a power-up connects at once, a restart waits first");
+  resetRig(false);
+  NetworkHandler network;
+  Connectivity poweredUp(network, showState, armWatchdog);
+  uint32_t startMs = fakeUptime;
+  IS_TRUE(poweredUp.init());
+  IS_TRUE((fakeUptime - startMs) < 1000U);
+  resetSession();
+  Connectivity restarted(network, showState, armWatchdog);
+  startMs = fakeUptime;
+  IS_TRUE(restarted.init());
+  IS_TRUE((fakeUptime - startMs) >= firstWaitMs);
+  END_IT
+}
+
+bool test_a_start_without_a_file_system() {
+  IT("a start without a file system goes no further");
+  resetSession();
+  LittleFS.setBeginResult(false);
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  IS_FALSE(connectivity.init());
+  IS_TRUE(BootProgress::getCurrent() == BootStage::FileSystem);
+  IS_EQUAL(ScriptedBroker::connects, 0U);
+  END_IT
+}
+
+bool test_a_clock_that_comes_late() {
+  IT("a clock set only after a while is waited for");
+  resetSession();
+  const time_t rightTime = fakeNow;
+  fakeNow = 0;
+  static time_t comes;
+  comes = rightTime;
+  whileWaiting = []() -> void {
+    if(fakeUptime >= (1000U + firstWaitMs + (ConnectionLimits::clockSyncMs / 2U))) { fakeNow = comes; }
+  };
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  IS_TRUE(connectivity.init());
+  IS_EQUAL(ScriptedBroker::connects, 1U);
+  END_IT
+}
+
+bool test_the_log_says_why() {
+  IT("the log says which step of a start failed and with what code, and a good start has no code");
+  struct Failure {
+    void (*cause)(NetworkHandler& network);
+    BootStage reached;
+    const char* text;
+    bool hasCode;
+  };
+  static constexpr Failure failures[] = {
+    { [](NetworkHandler& network) -> void { network.available = false; }, BootStage::BackoffWait, "[NETWORK] Connection: [ERR]", true },
+    { [](NetworkHandler&) -> void { LittleFS.remove(FileName::getMqttServerCredentialsLocation()); }, BootStage::Credentials, "[MQTT] Server credentials: [ERR]", true },
+    { [](NetworkHandler&) -> void { LittleFS.remove(FileName::getMqttServerCertLocation()); }, BootStage::Certificate, "[TCP] Server certificate setup: [ERR]", true },
+    { [](NetworkHandler&) -> void { ScriptedBroker::connAck = 5U; }, BootStage::BrokerConnect, "SSL error", false },
+    { [](NetworkHandler&) -> void {}, BootStage::Announce, "TLS: 1.3", false },
+  };
+  // cppcheck-suppress useStlAlgorithm ; each step checks several things
+  for(const Failure& failure : failures) {
+    resetSession();
+    const LogReader log;
+    NetworkHandler network;
+    failure.cause(network);
+    Connectivity connectivity(network, showState, armWatchdog);
+    IS_EQUAL(connectivity.init(), failure.reached == BootStage::Announce);
+    IS_TRUE(BootProgress::getCurrent() == failure.reached);
+    IS_TRUE(log.has(failure.text));
+    IS_EQUAL(log.has("  Code: "), failure.hasCode);
+  }
+  END_IT
+}
+
 bool test_a_session_is_announced() {
   IT("subscribes before it says it is online, and leaves the broker a last will");
   resetSession();
@@ -128,6 +207,12 @@ bool test_a_broker_that_refuses_gets_no_announcement() {
   Connectivity unsubscribed(network, showState, armWatchdog);
   IS_FALSE(unsubscribed.init());
   IS_FALSE(ScriptedBroker::wasSent(MqttTopics::getAvailOnlinePayload()));
+  IS_FALSE(ScriptedBroker::up);
+
+  resetSession();
+  ScriptedBroker::stallsAfter = 2U;                                 // CONNECT and SUBSCRIBE.
+  Connectivity unannounced(network, showState, armWatchdog);
+  IS_FALSE(unannounced.init());
   IS_FALSE(ScriptedBroker::up);
 
   resetSession();
@@ -256,6 +341,7 @@ bool test_an_outage_is_reported_once() {
   runFor(connectivity, 60U);
   IS_EQUAL(countSent(diagnostics), 1U);
   IS_TRUE(ScriptedBroker::wasSent(R"("cause":"MQTT_CONNECTION_LOST")"));
+  IS_TRUE(ScriptedBroker::wasSent(R"("at":"2026-01-31T00:00:00Z")"));
   IS_TRUE(ScriptedBroker::wasSent(R"("downSec":5,)"));
   IS_TRUE((ledStates == std::vector<bool>{ false, true }));
   IS_EQUAL(countSent("iot/dtos/aabbccddeeff/info"), 1U);
@@ -263,6 +349,27 @@ bool test_an_outage_is_reported_once() {
   runFor(connectivity, 60U);
   IS_EQUAL(countSent(diagnostics), 2U);
   IS_TRUE(ScriptedBroker::wasSent(R"("n":2,)"));
+  END_IT
+}
+
+bool test_an_outage_without_a_clock() {
+  IT("an outage that began without a clock is reported without its time");
+  resetSession();
+  const time_t rightTime = fakeNow;
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  IS_TRUE(connectivity.init());
+  fakeNow = -1;
+  dropLink();
+  runFor(connectivity, 1U);
+  fakeNow = rightTime;
+  LogReader log;
+  runFor(connectivity, 60U);
+  IS_TRUE(ScriptedBroker::wasSent(R"("at":"",)"));
+  IS_TRUE(log.has("MQTT_CONNECTION_LOST -> MQTT_CONNECTED"));
+  log.clear();
+  runFor(connectivity, 60U);
+  IS_FALSE(log.has("Status changed"));
   END_IT
 }
 
@@ -348,6 +455,51 @@ bool test_a_stalled_link_does_not_hold_up_the_rest() {
   END_IT
 }
 
+bool test_a_slow_link_gets_everything_announced() {
+  IT("a link that takes its time over every entity, or drops one at once, still gets the others");
+  resetSession();
+  NetworkHandler network;
+  Connectivity slow(network, showState, armWatchdog);
+  const Answerer slowOne(slow, "slow", 1U);
+  const Answerer slowTwo(slow, "slower", 1U);
+  ScriptedBroker::takesWrite = []() -> bool {
+    passTime(ConnectionLimits::sendMs / 2U);
+    return true;
+  };
+  IS_TRUE(slow.init());
+  IS_EQUAL(countSent("_slow/config"), 1U);
+  IS_EQUAL(countSent("_slower/config"), 1U);
+
+  resetSession();
+  Connectivity dropping(network, showState, armWatchdog);
+  const Answerer dropped(dropping, "dropped", 1U);
+  const Answerer taken(dropping, "taken", 1U);
+  ScriptedBroker::takesWrite = []() -> bool {
+    writes++;
+    return writes != 5U;                                            // After CONNECT, SUBSCRIBE, online and the device's own entity.
+  };
+  IS_TRUE(dropping.init());
+  IS_EQUAL(countSent("_dropped/config"), 0U);
+  IS_EQUAL(countSent("_taken/config"), 1U);
+  END_IT
+}
+
+bool test_a_stall_later_on_is_over_when_it_is_over() {
+  IT("a publish that stalled outside the announcing does not stop the ones after it");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  IS_TRUE(connectivity.init());
+  ScriptedBroker::takesWrite = []() -> bool {
+    passTime(ConnectionLimits::sendMs);
+    return false;
+  };
+  IS_FALSE(connectivity.publishRaw("topic", "{}", false));
+  ScriptedBroker::takesWrite = nullptr;
+  IS_TRUE(connectivity.publishRaw("topic", "{}", false));
+  END_IT
+}
+
 bool test_an_entity_that_cannot_be_sent_stops_no_other() {
   IT("an entity that fails at once does not keep the others from being announced");
   resetSession();
@@ -408,7 +560,13 @@ bool test_what_reaches_no_handler() {
   broker.publish(in + "probe", R"({"cmd":)", false);
   broker.publish(in + "probe", "", false);
   broker.publish(in, R"({"cmd":"a"})", false);
-  runFor(connectivity, 4U);
+  broker.publish(in.substr(0U, in.size() - 1U), R"({"cmd":"a"})", false);
+  broker.publish(in + std::string(MqttTopics::getSubtopicSize(), 'x'), R"({"to":"probe","msg":{"cmd":"a"}})", false);
+  const LogReader log;
+  for(uint8_t i = 0U; i < 6U; i++) { (void)connectivity.run(); }    // In no time: a ping would be in the way.
+  IS_TRUE(ScriptedBroker::toClient.empty());
+  IS_TRUE(log.has("Parsing failed for: \"probe\" -> IncompleteInput"));
+  IS_FALSE(log.has("EmptyInput"));
   IS_TRUE(probe.commands.empty());
   IS_EQUAL(ScriptedBroker::sent.size(), before);
   broker.publish(in + shared, R"({"to":"nobody","msg":{"cmd":"a"}})", false);
@@ -416,6 +574,24 @@ bool test_what_reaches_no_handler() {
   runFor(connectivity, 3U);
   IS_TRUE(probe.commands.empty());
   IS_EQUAL(countSent(R"({"type":0,"cmd":0,"err":0})"), 2U);
+  END_IT
+}
+
+bool test_a_handler_without_a_valid_subtopic_is_named() {
+  IT("a handler whose subtopic is no good is counted in the log, and nothing is when all are");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  const Answerer good(connectivity, "good");
+  LogReader log;
+  IS_TRUE(connectivity.init());
+  IS_TRUE(log.has("  0. good"));
+  IS_FALSE(log.has("never registered"));
+  const Answerer bad(connectivity, "");
+  resetSession();
+  log.clear();
+  IS_TRUE(connectivity.init());
+  IS_TRUE(log.has("  1 handler(s) never registered"));
   END_IT
 }
 
@@ -441,6 +617,10 @@ bool test_refuses_a_topic_that_does_not_fit() {
 
 int main() {
   SUITE("Connectivity: sessions");
+  test_a_power_up_waits_for_nothing();
+  test_a_start_without_a_file_system();
+  test_a_clock_that_comes_late();
+  test_the_log_says_why();
   test_a_session_is_announced();
   test_a_broker_that_refuses_gets_no_announcement();
   test_the_waits_grow_and_stay();
@@ -449,13 +629,17 @@ int main() {
   test_the_link_before_does_not_count_as_holding();
   test_connecting_does_not_count_as_holding();
   test_an_outage_is_reported_once();
+  test_an_outage_without_a_clock();
   test_an_outage_within_one_pass_is_reported();
   test_no_attempt_without_a_network();
   test_restarts_after_hours_offline();
   test_a_stalled_link_does_not_hold_up_the_rest();
+  test_a_slow_link_gets_everything_announced();
+  test_a_stall_later_on_is_over_when_it_is_over();
   test_an_entity_that_cannot_be_sent_stops_no_other();
   test_an_envelope_reaches_its_handler();
   test_what_reaches_no_handler();
+  test_a_handler_without_a_valid_subtopic_is_named();
   test_refuses_a_topic_that_does_not_fit();
   FINISH
 }
