@@ -10,12 +10,12 @@
 
 uint8_t MqttBase::unregisteredHandlers = 0U;
 
-Connectivity::Connectivity(NetworkHandler& networkHandler, void (*debugLedFunc)(bool state), void (*resetWdtFunc)()) :
+Connectivity::Connectivity(NetworkHandler& networkHandler, void (*debugLedFunc)(bool state), void (*armWdtFunc)(uint32_t timeMs)) :
   networkHandler(networkHandler),
   mqttClient(tcpClient),
 
   debugLed(debugLedFunc),
-  resetWdt(resetWdtFunc),
+  armWdt(armWdtFunc),
 
   haDiscovery([](void* ctx, const char* topic, const char* payload, bool retained) -> bool {
     return static_cast<Connectivity*>(ctx)->publishRaw(topic, payload, retained);
@@ -56,7 +56,6 @@ bool Connectivity::initOnce() {
   if(!restrictTlsOffer()) { return false; }
   setupMqttClient();
   applyHaDiscoveryToggle();
-  resetWatchdogTimer();
   if(!connectToMqttServer()) { return false; }
   if(!publishStartupInfo()) { return false; }
   return true;
@@ -93,7 +92,7 @@ void Connectivity::waitOutBackoff() {
     const uint32_t startMs = millis();
     while(!Time::hasElapsed(millis(), startMs, backoff.getDelayMs())) {
       delay(1000U);
-      resetWatchdogTimer();
+      armWatchdog(ConnectionLimits::runWatchdogMs);                 // The longest wait is minutes long.
       Logger::get()->printf_P(PSTR("."));
     }
     Logger::get()->printf_P(PSTR("\r\n[MQTT] Backoff elapsed, reconnecting\r\n"));
@@ -101,7 +100,8 @@ void Connectivity::waitOutBackoff() {
 }
 
 bool Connectivity::startNetwork() {
-  const uint16_t connResult = networkHandler.connect(resetWdt);
+  armWatchdog(ConnectionLimits::connectWatchdogMs);                 // Covers the clock's synchronisation too.
+  const uint16_t connResult = networkHandler.connect();
   const bool connResultOk = (connResult == 0U);
   Logger::get()->printf_P(PSTR("[NETWORK] Connection: %s\r\n"), Str::getStateStr(connResultOk));
   if(!connResultOk) { Logger::get()->printf_P(Str::getErrCodeFmt(), connResult); }
@@ -167,7 +167,7 @@ bool Connectivity::buildMqttTopics() {
 
 bool Connectivity::loadServerCertificate() {
   BootProgress::set(BootStage::Certificate);
-  tcpClient.setHandshakeTimeout(tlsHandshakeTimeout);
+  tcpClient.setHandshakeTimeout(ConnectionLimits::tlsHandshakeMs / 1000U);
   const uint8_t certResult = ConfigHandler::getServerCert([this](File& certFile, size_t certFileSize) -> bool {
 #ifdef ESP8266
     serverCert.emplace(certFile, certFileSize);
@@ -177,7 +177,7 @@ bool Connectivity::loadServerCertificate() {
     }
     return serverCert.has_value();
 #elif defined ESP32
-    tcpClient.setTimeout(5U);  // Seconds here, and it does bound the socket connect; the handshake has its own budget.
+    tcpClient.setConnectionTimeout(ConnectionLimits::tcpConnectMs);  // setTimeout() would set only what Stream's readers wait.
     const bool loaded = tcpClient.loadCACert(certFile, certFileSize);
     if(loaded) {
       Logger::get()->printf_P(PSTR("[TCP] CA cert loaded: %u bytes\r\n"), certFileSize);
@@ -281,6 +281,13 @@ bool Connectivity::publishStartupInfo() {
 }
 
 bool Connectivity::connectToMqttServer() {
+  armWatchdog(ConnectionLimits::connectWatchdogMs);
+  const bool connected = openMqttSession();
+  armWatchdog(ConnectionLimits::runWatchdogMs);
+  return connected;
+}
+
+bool Connectivity::openMqttSession() {
   LockGuard guard(mqttMutex);                                       // Exclusive PubSubClient access.
   BootProgress::set(BootStage::BrokerConnect);
   // NTP is not authenticated and goes on setting the clock after startup, while the certificate's
@@ -289,7 +296,7 @@ bool Connectivity::connectToMqttServer() {
     Logger::get()->printf_P(PSTR("[NTP] The clock is earlier than the firmware, not connecting\r\n"));
     return false;
   }
-  // Printed before connect(): an unreachable broker hangs it into the watchdog, which leaves nothing printed after it.
+  // Printed before connect(), which can take over a minute with a broker that does not answer.
   Logger::get()->printf_P(PSTR("[MQTT] Connecting to: %s:%hu\r\n"), mqttCredentials.serverName, mqttCredentials.serverPort);
   const bool mqttConResult = mqttClient.connect(
       mqttCredentials.clientName, mqttCredentials.userName, mqttCredentials.password,
@@ -355,7 +362,6 @@ bool Connectivity::run() {
     backoff.startWait(actualTime);
   } else {
     if(networkState && backoff.isDue(actualTime)) {
-      resetWatchdogTimer();
       if(!connectToMqttServer()) {
         backoff.onFailure();
         RtcStore::write(RtcStore::Slot::BackoffStep, backoff.getStepIndex());
@@ -443,8 +449,6 @@ bool Connectivity::isClockPlausible() {
 }
 
 bool Connectivity::syncNtpTime() {
-  constexpr uint32_t timeoutMs = Time::secToMs(15U);
-
   Logger::get()->printf_P(PSTR("[NTP] Synchronising...\r\n"));
   // System time tracks UTC; the TZ rule only feeds localtime() (Time::getLocalTm/getLocalString). DST is automatic.
   configTzTime(tzEuropeBudapest, ntpServers[0], ntpServers[1], ntpServers[2]);
@@ -455,9 +459,8 @@ bool Connectivity::syncNtpTime() {
 #else
   while(!isClockPlausible()) {
 #endif
-    if(Time::hasElapsed(millis(), startMs, timeoutMs)) { return false; }
-    resetWatchdogTimer();
-    yield();
+    if(Time::hasElapsed(millis(), startMs, ConnectionLimits::clockSyncMs)) { return false; }
+    delay(10U);
   }
   return true;
 }

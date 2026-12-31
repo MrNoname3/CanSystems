@@ -10,6 +10,7 @@
 static_assert(MQTT_MAX_PACKET_SIZE >= 1024U, "MQTT buffer size is too short (minimum: 1024 bytes)!");
 
 #include "networkHandler.hpp"                                       /// Manages the network connection.
+#include "connectionLimits.hpp"                                     /// How long each step of connecting may take.
 #include <pgmspace.h>                                               /// Provides PROGMEM support for storing data in flash memory.
 #ifdef ESP8266
 #include <optional>                                                 /// Optional type for conditional storage.
@@ -48,7 +49,6 @@ private:
   // Well under the keep-alive, so a ping that goes missing can be asked about again before the
   // broker stops waiting.
   static constexpr uint16_t mqttPingInterval = 5U;                  // Quiet seconds before the client proves the link with a ping.
-  static constexpr uint16_t tlsHandshakeTimeout = 15U;              // Seconds; the broker drops an unfinished handshake after as long.
   static constexpr const char* const ntpServers[] = { "0.hu.pool.ntp.org", "1.hu.pool.ntp.org", "2.hu.pool.ntp.org" };  // Hungarian NTP pool servers.
   static constexpr const char* tzEuropeBudapest = "CET-1CEST,M3.5.0/2,M10.5.0/3";  // POSIX TZ (CET/CEST, EU DST rules); system time stays UTC, only localtime() applies it.
   // clang-format off
@@ -71,8 +71,8 @@ public:
   /// @brief Constructs a Connectivity instance.
   /// @param networkHandler Reference to the network handler handling WiFi/Ethernet connections.
   /// @param debugLedFunc Function pointer for controlling the debug LED state.
-  /// @param resetWdtFunc Function pointer for resetting the watchdog timer.
-  Connectivity(NetworkHandler& networkHandler, void (*debugLedFunc)(bool state), void (*resetWdtFunc)());
+  /// @param armWdtFunc Function pointer for giving the watchdog timer a timeout, which also resets it.
+  Connectivity(NetworkHandler& networkHandler, void (*debugLedFunc)(bool state), void (*armWdtFunc)(uint32_t timeMs));
 
   /// @brief Destructor of the object.
   ~Connectivity() override = default;
@@ -231,9 +231,13 @@ private:
   /// @return `true` if the payload fit its buffer; otherwise, `false`.
   [[nodiscard]] bool publishStartupInfo();
 
-  /// @brief Establishes a connection to the MQTT broker.
+  /// @brief Establishes a connection to the MQTT broker, with the watchdog's time set for it meanwhile.
   /// @return `true` if the connection was successfully established; otherwise, `false`.
   bool connectToMqttServer();
+
+  /// @brief Connects to the MQTT broker, subscribes and announces the device.
+  /// @return `true` if the broker took all of it; otherwise, `false`.
+  bool openMqttSession();
 
   /// @brief Answers a message that reached no handler, on the subtopic it arrived on.
   /// @param subTopic Where to publish the refusal.
@@ -247,10 +251,11 @@ private:
   /// @return `true` if synchronisation completed within the timeout; `false` if it timed out.
   [[nodiscard]] bool syncNtpTime();
 
-  /// @brief Resets the watchdog timer.
-  void resetWatchdogTimer() const {
-    if(resetWdt != nullptr) {
-      resetWdt();
+  /// @brief Gives the watchdog timer a timeout and resets it.
+  /// @param timeMs Timeout in milliseconds.
+  void armWatchdog(uint32_t timeMs) const {
+    if(armWdt != nullptr) {
+      armWdt(timeMs);
     }
   }
 
@@ -288,7 +293,7 @@ private:
   bool onlineState = true;                                          // Indicates whether the device is online.
   uint32_t deviceResetTimer = 0U;                                   // Timer for detecting prolonged offline states.
   void (*debugLed)(bool state);                                     // Function pointer for controlling the debug LED.
-  void (*resetWdt)();                                               // Function pointer for resetting the watchdog timer.
+  void (*armWdt)(uint32_t timeMs);                                  // Function pointer for giving the watchdog timer a timeout.
   uint32_t onlineSinceTimer = 0U;                                   // When the current connection came up, for the settle check.
   ReconnectBackoff backoff;                                         // Wait before the next reconnect attempt; climbs on failure.
   DisconnectDiag disconnectDiag;                                    // Outage cause, duration and reconnect count for the [DIAG] message.

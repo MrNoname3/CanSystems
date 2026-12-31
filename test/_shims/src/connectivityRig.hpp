@@ -23,8 +23,15 @@ namespace {
     setFakeMillis(ms);
   }
 
-  /// @brief Lets a wait on the clock run out: the watchdog is fed on every turn of one.
-  void feedWatchdog() { setUptime(fakeUptime + 1000U); }
+  // The watchdog as Connectivity arms it, on the fake clock.
+  uint32_t watchdogMs = 0U;                                         // 0 until it is armed.
+  uint32_t watchdogArmedAt = 0U;
+  bool watchdogBit = false;
+
+  void armWatchdog(uint32_t timeMs) {
+    watchdogMs = timeMs;
+    watchdogArmedAt = fakeUptime;
+  }
 
   void writeConfig() {
     const std::string config = std::string(R"({"ssid":"net","password":")") + wifiPassword + R"(","mqttUserName":")" + userName +
@@ -41,6 +48,9 @@ namespace {
     RtcStore::write(RtcStore::Slot::BackoffStep, 0U);
     fakeNow = buildTime + (30 * oneDay);
     setUptime(1000U);
+    watchdogMs = 0U;
+    watchdogBit = false;
+    ScriptedBroker::duringConnect = nullptr;
   }
 
   /// @brief Remembers what reaches it.
@@ -55,6 +65,12 @@ namespace {
     std::vector<std::string> commands;
   };
 
+  /// @brief What every step of an attempt takes at most, together.
+  [[maybe_unused]] void takeEveryLimit() {
+    passTime(ConnectionLimits::nameLookupMs + ConnectionLimits::tcpConnectMs + ConnectionLimits::tlsHandshakeMs +
+             ConnectionLimits::sendMs + ConnectionLimits::brokerAnswersMs);
+  }
+
   /// @brief Runs the connection for a while, a second at a time.
   [[maybe_unused]] void runFor(Connectivity& connectivity, uint32_t seconds) {
     for(uint32_t i = 0U; i < seconds; i++) {
@@ -63,6 +79,12 @@ namespace {
     }
   }
 }  // namespace
+
+// What delay() does in connectivity.cpp: time passes, and a watchdog that is not fed bites.
+static void passTime(uint32_t ms) {
+  setUptime(fakeUptime + ms);
+  if((watchdogMs != 0U) && ((fakeUptime - watchdogArmedAt) >= watchdogMs)) { watchdogBit = true; }
+}
 
 // The definitions below take the place of the C library's and the core's.
 extern "C" time_t time(time_t* out) {

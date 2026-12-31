@@ -103,7 +103,8 @@ struct TlsSetup {
   std::string anchors;                                              // The certificates a server is judged by.
   bool insecure = false;
   std::vector<int32_t> suites;
-  uint32_t handshakeTimeout = 0U;
+  uint32_t handshakeTimeout = 0U;                                   // In seconds.
+  uint32_t connectionTimeout = 0U;                                  // In milliseconds.
 };
 
 class WiFiClientSecure : public ScriptedBroker {
@@ -126,7 +127,7 @@ public:
     current.suites.clear();
     for(; *list != 0; list++) { current.suites.push_back(*list); }
   }
-  void setTimeout(uint32_t /*seconds*/) {}
+  void setConnectionTimeout(uint32_t milliseconds) { current.connectionTimeout = milliseconds; }
   void setHandshakeTimeout(uint32_t seconds) { current.handshakeTimeout = seconds; }
   int lastError(char* text, size_t size) const {
     if(size > 0U) { text[0] = '\0'; }

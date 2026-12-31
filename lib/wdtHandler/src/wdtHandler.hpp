@@ -15,6 +15,10 @@
 /// @brief A platform-agnostic utility class for managing Watchdog Timers (WDT).
 class WdtHandler final {
 public:
+#ifndef __AVR_ATmega328P__
+  static constexpr uint32_t defaultTimeMs = 20000U;
+
+#endif
 #ifdef __AVR_ATmega328P__
   /// @brief Enumeration for Watchdog Timer (WDT) timeout intervals on AVR platforms.
   enum class WDT : uint8_t {
@@ -58,8 +62,6 @@ public:
     wdt_reset();
   }
 #elif defined(ESP8266) || defined(ESP32)
-  static constexpr uint32_t defaultTimeMs = 10000U;                 // Longer than a TLS handshake takes.
-
   /// @brief Deleted: the functions are static, as they report whether they took.
   WdtHandler() = delete;
   ~WdtHandler() = delete;
@@ -67,7 +69,7 @@ public:
   /// @brief Starts the watchdog, or gives the running one another timeout.
   /// @details ESP8266: this sets the hardware watchdog and turns the short (~3.2 s) software one off.
   /// The time is met to 7 ms and kept between 100 ms and an hour. With the interrupts locked the
-  /// reset comes sooner, after a quarter of the time or more (3.4 s of 10 s).
+  /// reset comes sooner, after a quarter of the time or more.
   /// ESP32: this sets the task watchdog and has it watch the calling task.
   /// @param wdtTimeMs Timeout in milliseconds.
   /// @return `true` if the watchdog runs with that timeout; on the ESP8266 it always does.

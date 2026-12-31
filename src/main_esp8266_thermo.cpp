@@ -32,8 +32,8 @@ Connectivity iotConn(
     [](bool state) -> void {
       state ? debugLed.stopTicker() : debugLed.startTicker(250U);
     },
-    []() -> void {
-      (void)WdtHandler::resetWatchdog();
+    [](uint32_t timeMs) -> void {
+      (void)WdtHandler::enableWatchdog(timeMs);
     });
 
 //--- MQTT handler objects ---//
