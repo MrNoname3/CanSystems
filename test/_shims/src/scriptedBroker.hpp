@@ -26,11 +26,18 @@ public:
   size_t write(uint8_t value) override { return write(&value, 1U); }
   size_t write(const uint8_t* buffer, size_t size) override {
     if(!up) { return 0U; }
+    if(sent.size() >= stallsAfter) {
+      if(duringStall != nullptr) { duringStall(); }
+      return 0U;
+    }
     packet.insert(packet.end(), buffer, buffer + size);
     while(takePacket()) {}
     return size;
   }
-  int available() override { return static_cast<int32_t>(toClient.size()); }
+  int available() override {
+    if(toClient.empty() && (whileSilent != nullptr)) { whileSilent(); }
+    return static_cast<int32_t>(toClient.size());
+  }
   int read() override {
     if(toClient.empty()) { return -1; }
     const uint8_t value = toClient.front();
@@ -74,12 +81,25 @@ public:
     sent.clear();
     toClient.clear();
     packet.clear();
+    connAck = 0U;
+    subAck = 1U;
+    answers = true;
+    stallsAfter = SIZE_MAX;
+    duringConnect = nullptr;
+    duringStall = nullptr;
+    whileSilent = nullptr;
   }
 
   // Static, so that a test reaches the client its subject keeps to itself.
   static inline bool reachable = true;                              // Whether a connect() goes through.
   static inline bool up = false;
   static inline void (*duringConnect)() = nullptr;                  // Called in every connect().
+  static inline void (*duringStall)() = nullptr;                    // Called in every write() that takes nothing.
+  static inline void (*whileSilent)() = nullptr;                    // Called when the client looks for bytes and there are none.
+  static inline uint8_t connAck = 0U;                               // The return code of CONNACK
+  static inline uint8_t subAck = 1U;                                // and of SUBACK.
+  static inline bool answers = true;                                // Whether packets are answered at all.
+  static inline size_t stallsAfter = SIZE_MAX;                      // From this many packets on the link takes nothing, but stays open.
   static inline uint32_t connects = 0U;
   static inline std::string lastHost;
   static inline uint16_t lastPort = 0U;
@@ -104,8 +124,8 @@ private:
     if(packet.size() < (header + length)) { return false; }
     sent.emplace_back(packet.begin(), packet.begin() + static_cast<std::ptrdiff_t>(header + length));
     switch(packet[0] & 0xF0U) {
-      case 0x10U: reply({ 0x20U, 0x02U, 0x00U, 0x00U }); break;
-      case 0x80U: reply({ 0x90U, 0x03U, packet[header], packet[header + 1U], 0x01U }); break;
+      case 0x10U: reply({ 0x20U, 0x02U, 0x00U, connAck }); break;
+      case 0x80U: reply({ 0x90U, 0x03U, packet[header], packet[header + 1U], subAck }); break;
       case 0xC0U: reply({ 0xD0U, 0x00U }); break;
       default: break;
     }
@@ -113,7 +133,10 @@ private:
     return true;
   }
 
-  static void reply(const std::vector<uint8_t>& answer) { toClient.insert(toClient.end(), answer.begin(), answer.end()); }
+  static void reply(const std::vector<uint8_t>& answer) {
+    if(!answers) { return; }
+    toClient.insert(toClient.end(), answer.begin(), answer.end());
+  }
 
   static inline std::vector<uint8_t> packet;                        // What was written and is not a whole packet yet.
 };

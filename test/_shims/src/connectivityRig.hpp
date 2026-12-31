@@ -50,7 +50,6 @@ namespace {
     setUptime(1000U);
     watchdogMs = 0U;
     watchdogBit = false;
-    ScriptedBroker::duringConnect = nullptr;
   }
 
   /// @brief Remembers what reaches it.
