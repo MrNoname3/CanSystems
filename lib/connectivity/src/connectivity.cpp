@@ -47,8 +47,7 @@ bool Connectivity::initOnce() {
   }
   if(!initFileSystem()) { return false; }
   waitOutBackoff();
-  if(!startNetwork()) { return false; }
-  if(!syncClock()) { return false; }
+  if(!startNetworkAndClock()) { return false; }
   if(!loadCredentials()) { return false; }
   if(!buildMqttTopics()) { return false; }
   if(!loadServerCertificate()) { return false; }
@@ -99,8 +98,12 @@ void Connectivity::waitOutBackoff() {
   }
 }
 
+bool Connectivity::startNetworkAndClock() {
+  const ConnectWatchdog longer(*this);
+  return startNetwork() && syncClock();
+}
+
 bool Connectivity::startNetwork() {
-  armWatchdog(ConnectionLimits::connectWatchdogMs);                 // Covers the clock's synchronisation too.
   const uint16_t connResult = networkHandler.connect();
   const bool connResultOk = (connResult == 0U);
   Logger::get()->printf_P(PSTR("[NETWORK] Connection: %s\r\n"), Str::getStateStr(connResultOk));
@@ -281,10 +284,8 @@ bool Connectivity::publishStartupInfo() {
 }
 
 bool Connectivity::connectToMqttServer() {
-  armWatchdog(ConnectionLimits::connectWatchdogMs);
-  const bool connected = openMqttSession();
-  armWatchdog(ConnectionLimits::runWatchdogMs);
-  return connected;
+  const ConnectWatchdog longer(*this);
+  return openMqttSession();
 }
 
 bool Connectivity::openMqttSession() {

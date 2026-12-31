@@ -203,6 +203,27 @@ bool test_the_limits_come_before_the_watchdog() {
   END_IT
 }
 
+static bool failsWithTheUsualWatchdog(void (*breakStep)(NetworkHandler& network)) {
+  resetRig();
+  NetworkHandler network;
+  breakStep(network);
+  Connectivity connectivity(network, nullptr, armWatchdog);
+  return !connectivity.init() && (watchdogMs == WdtHandler::defaultTimeMs);
+}
+
+// The tasks after this one still start before the restart that follows.
+bool test_a_failed_start_leaves_no_long_watchdog() {
+  IT("a start that fails at any step leaves the watchdog at its usual time");
+  IS_TRUE(failsWithTheUsualWatchdog([](NetworkHandler& network) -> void { network.available = false; }));
+  IS_TRUE(failsWithTheUsualWatchdog([](NetworkHandler&) -> void { fakeNow = buildTime - (2 * oneDay); }));
+  IS_TRUE(failsWithTheUsualWatchdog([](NetworkHandler&) -> void { LittleFS.remove(FileName::getMqttServerCredentialsLocation()); }));
+  IS_TRUE(failsWithTheUsualWatchdog([](NetworkHandler& network) -> void { network.hasMac = false; }));
+  IS_TRUE(failsWithTheUsualWatchdog([](NetworkHandler&) -> void { LittleFS.remove(FileName::getMqttServerCertLocation()); }));
+  IS_TRUE(failsWithTheUsualWatchdog([](NetworkHandler&) -> void { WiFiClientSecure::ciphersFail = true; }));
+  IS_TRUE(failsWithTheUsualWatchdog([](NetworkHandler&) -> void { ScriptedBroker::reachable = false; }));
+  END_IT
+}
+
 bool test_waits_before_connecting_outlast_no_watchdog() {
   IT("neither the longest wait after failures nor a clock that never comes reaches the watchdog");
   resetRig();
@@ -234,6 +255,7 @@ int main() {
   test_start_waits_for_a_plausible_clock();
   test_reconnect_needs_a_plausible_clock();
   test_the_limits_come_before_the_watchdog();
+  test_a_failed_start_leaves_no_long_watchdog();
   test_waits_before_connecting_outlast_no_watchdog();
   FINISH
 }

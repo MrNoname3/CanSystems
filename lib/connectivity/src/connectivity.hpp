@@ -196,6 +196,10 @@ private:
   /// @brief Waits out the backoff rung a previous failed run left in RTC memory.
   void waitOutBackoff();
 
+  /// @brief Brings up the network and sets the clock, with the watchdog's time set for it meanwhile.
+  /// @return `true` if both succeeded; otherwise, `false`.
+  [[nodiscard]] bool startNetworkAndClock();
+
   /// @brief Brings up the network interface.
   /// @return `true` if the interface connected; otherwise, `false`.
   [[nodiscard]] bool startNetwork();
@@ -258,6 +262,22 @@ private:
       armWdt(timeMs);
     }
   }
+
+  /// @brief Gives the watchdog the longer time of connecting for as long as it lives.
+  class ConnectWatchdog final {
+  public:
+    explicit ConnectWatchdog(const Connectivity& connectivity) :
+      connectivity(connectivity) { connectivity.armWatchdog(ConnectionLimits::connectWatchdogMs); }
+    ~ConnectWatchdog() { connectivity.armWatchdog(ConnectionLimits::runWatchdogMs); }
+
+    ConnectWatchdog(const ConnectWatchdog&) = delete;               // Define copy constructor.
+    ConnectWatchdog& operator=(const ConnectWatchdog&) = delete;    // Define copy assignment operator.
+    ConnectWatchdog(ConnectWatchdog&&) = delete;                    // Define move constructor.
+    ConnectWatchdog& operator=(ConnectWatchdog&&) = delete;         // Define move assignment operator.
+
+  private:
+    const Connectivity& connectivity;                               // Whose watchdog it is.
+  };
 
   /// @brief Converts MQTT connection state codes to human-readable strings.
   /// @param status The MQTT connection state code.
