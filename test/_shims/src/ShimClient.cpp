@@ -109,7 +109,7 @@ ShimClient::~ShimClient() {
   delete this->expectBuffer;
 }
 
-bool ShimClient::connect(IPAddress /*ip*/, uint16_t port) {
+int ShimClient::connect(IPAddress /*ip*/, uint16_t port) {
   if(this->_allowConnect) {
     this->_connected = true;
   }
@@ -121,9 +121,9 @@ bool ShimClient::connect(IPAddress /*ip*/, uint16_t port) {
     TRACE("port mismatch\n");
     this->_error = true;
   }
-  return this->_connected;
+  return this->_connected ? 1 : 0;
 }
-bool ShimClient::connect(const char* host, uint16_t port) {
+int ShimClient::connect(const char* host, uint16_t port) {
   if(this->_allowConnect) {
     this->_connected = true;
   }
@@ -137,7 +137,7 @@ bool ShimClient::connect(const char* host, uint16_t port) {
       this->_error = true;
     }
   }
-  return this->_connected;
+  return this->_connected ? 1 : 0;
 }
 size_t ShimClient::write(uint8_t b) {
   this->_received += 1;

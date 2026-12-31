@@ -58,8 +58,9 @@ broker:
   username: ota
   password: change-me
 
-  # TLS (recommended). When tls_enabled is true, point cafile at the broker's CA cert,
-  # or leave it null to use the system CA store. A relative path resolves against ota/.
+  # TLS, on unless tls_enabled is false: without it the password travels in the clear. Point
+  # cafile at the broker's CA cert, or leave it null to use the system CA store. A relative path
+  # resolves against ota/.
   tls_enabled: true
   cafile: mosq-ca.crt
 
@@ -202,6 +203,7 @@ Two menu actions cover the full bench setup — running both leaves a ready devi
   over serial (`pio run -e <env> -t upload`).
 - **Initial provisioning** — flashes the first LittleFS image over serial: it clears `data/`,
   materializes the device's `/config/*` files there (rendered `server.json`, the CA cert,
-  `tube.json`, ...), runs `pio run -e <env> -t uploadfs`, then clears `data/` again. The
-  device gets **its own** credentials from the very first flash. `data/` is transient and
-  git-ignored — don't keep anything there.
+  `tube.json`, ...), runs `pio run -e <env> -t uploadfs`, then clears `data/` again and
+  deletes the image it built, which holds the same credentials. The device gets **its own**
+  credentials from the very first flash. `data/` is transient and git-ignored — don't keep
+  anything there.

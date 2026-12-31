@@ -25,11 +25,11 @@ private:
   bool _connected = false;
 
 public:
-  bool connect(IPAddress /*ip*/, uint16_t /*port*/) override {
+  int connect(IPAddress /*ip*/, uint16_t /*port*/) override {
     _connected = true;
     return true;
   }
-  bool connect(const char* /*host*/, uint16_t /*port*/) override {
+  int connect(const char* /*host*/, uint16_t /*port*/) override {
     _connected = true;
     return true;
   }

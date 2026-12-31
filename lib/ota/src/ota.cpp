@@ -28,6 +28,7 @@ bool OTA::start(uint16_t flashBlockNumber, uint32_t imageSize, uint16_t imageCrc
 }
 
 bool OTA::storeNextData(uint8_t sequence, const uint8_t (&fwData)[fwPieceSize]) {
+  if(otaState == OtaState::CHECK) { return false; }          // The pointer counts the bytes read back now.
   if(flashPointer >= fwSize) { return false; }               // Check for overwrites.
   // Modulo 256: the low byte is all the sender puts on the wire.
   if(static_cast<uint8_t>(flashPointer & 0xFFU) != sequence) { return false; }

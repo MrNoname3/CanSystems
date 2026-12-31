@@ -230,6 +230,10 @@ public:
   /// @return `1` if dirty, `0` if clean (`GIT_DIRTY`).
   static constexpr uint8_t getGitDirty() { return gitDirty; }
 
+  /// @brief Gets the earliest time a correct clock can show while this firmware runs.
+  /// @return Seconds since 1970: a day before the commit (`GIT_COMMIT_TIME`), or 0 when that is unknown.
+  static constexpr uint32_t getEarliestTime() { return (commitTime > clockTolerance) ? (commitTime - clockTolerance) : 0U; }
+
   /// @brief Gets the C++ standard version used for compilation.
   /// @return Value of the `__cplusplus` macro.
   static constexpr uint32_t getCppVersion() { return cppVersion; }
@@ -271,6 +275,8 @@ public:
 private:
   static constexpr uint16_t fwVersion = static_cast<uint16_t>(GIT_COMMIT_COUNT);      // Firmware version derived from commit count.
   static constexpr uint32_t gitHash = static_cast<uint32_t>(GIT_COMMIT_HASH);         // Git commit hash of the build.
+  static constexpr uint32_t commitTime = static_cast<uint32_t>(GIT_COMMIT_TIME);      // When the build's commit was made.
+  static constexpr uint32_t clockTolerance = 86400U;                                  // How far the committing machine's clock may run ahead.
   static constexpr uint8_t gitDirty = static_cast<uint8_t>(GIT_DIRTY);                // Repository state indicating uncommitted changes.
   static constexpr uint32_t cppVersion = static_cast<uint32_t>(__cplusplus);          // C++ standard version used for compilation.
   static constexpr const char pioEnv[] = BUILD_ENV_NAME;                              // Name of the PlatformIO environment used for the build.

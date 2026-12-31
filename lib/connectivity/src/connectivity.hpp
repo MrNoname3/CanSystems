@@ -239,6 +239,10 @@ private:
   /// @param subTopic Where to publish the refusal.
   void sendRoutingNack(const char* subTopic);
 
+  /// @brief Whether the clock shows a time this firmware can be running at.
+  /// @return `false` when it is set to before the firmware was made; otherwise, `true`.
+  [[nodiscard]] static bool isClockPlausible();
+
   /// @brief Synchronizes the system time using NTP.
   /// @return `true` if synchronisation completed within the timeout; `false` if it timed out.
   [[nodiscard]] bool syncNtpTime();

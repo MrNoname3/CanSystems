@@ -29,8 +29,8 @@ public:
   ~ShimClient() override;                             // Frees responseBuffer/expectBuffer allocated in the constructor.
   ShimClient(const ShimClient&) = delete;
   ShimClient& operator=(const ShimClient&) = delete;
-  bool connect(IPAddress ip, uint16_t port) override;
-  bool connect(const char* host, uint16_t port) override;
+  int connect(IPAddress ip, uint16_t port) override;
+  int connect(const char* host, uint16_t port) override;
   size_t write(uint8_t b) override;
   size_t write(const uint8_t* buf, size_t size) override;
   int available() override;

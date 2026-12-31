@@ -3,7 +3,7 @@
 #include <Arduino.h>    /// Arduino core functions and types.
 #include "IPAddress.h"  /// IP address representation.
 #include "Client.h"     /// Abstract TCP client interface.
-#if defined(ESP8266) || defined(ESP32)
+#if defined(ESP8266) || defined(ESP32) || defined(NATIVE_TEST)
 #include <functional>   /// std::function for the message callback.
 #endif
 
@@ -86,7 +86,7 @@ private:
   static constexpr uint8_t highestNamedConnAckCode = 5U;                                        // Largest CONNACK return code the State enum has a name for.
   static constexpr uint8_t connAckSessionPresent = 0x01U;                                       // Bit 0 of the CONNACK acknowledge flags: the broker holds a session for this client id.
 
-#if defined(ESP8266) || defined(ESP32)
+#if defined(ESP8266) || defined(ESP32) || defined(NATIVE_TEST)
   using MqttCallback = std::function<void(char*, uint8_t*, uint32_t)>;  // Callback type for received MQTT messages (ESP).
 #else
   using MqttCallback = void (*)(char*, uint8_t*, uint32_t);  // Callback type for received MQTT messages.

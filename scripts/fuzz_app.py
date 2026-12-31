@@ -31,7 +31,7 @@ TARGETS = (1, 2, 3, 4, 5, 6)
 
 BUILD = """
 export F="-g -O1 -w -std=gnu++17 -fno-omit-frame-pointer -fsanitize=address,undefined,fuzzer-no-link -fno-sanitize-recover=all \\
-  -DNATIVE_TEST -DMQTT_MAX_PACKET_SIZE=1024 -DGIT_COMMIT_COUNT=0 -DGIT_COMMIT_HASH=0 -DGIT_DIRTY=0 -DPROGRAM_MEMORY_SIZE=32256 \\
+  -DNATIVE_TEST -DMQTT_MAX_PACKET_SIZE=1024 -DGIT_COMMIT_COUNT=0 -DGIT_COMMIT_HASH=0 -DGIT_COMMIT_TIME=0 -DGIT_DIRTY=0 -DPROGRAM_MEMORY_SIZE=32256 \\
   -DMASTER_CAN_ADDRESS=10U -DBUILD_ENV_NAME=\\"native_test\\" -I$S/test/_shims/src -I../arduinojson/src"
 skip='connectivity|networkHandler|resetHandler|wdtHandler|appBootstrap|RCSwitch|SPIFlash|ds18b20Reader|esp8266'
 for d in $S/lib/*/src; do echo $d | grep -qE "/($skip)" || F="$F -I$d"; done

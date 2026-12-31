@@ -112,6 +112,18 @@ broker:
     assert config.tls_enabled is True
 
 
+def test_a_broker_section_that_says_nothing_of_tls_uses_it(tmp_path: Path) -> None:
+    manager = _write_secrets(tmp_path, """
+broker:
+  host: broker
+  username: user
+  password: pass
+""")
+    config = manager.load_mqtt_config()
+    assert config.tls_enabled is True
+    assert config.port == 8883
+
+
 def test_relative_cafile_resolves_against_ota_dir(tmp_path: Path) -> None:
     (tmp_path / "ca.crt").write_bytes(b"cert")
     manager = _write_secrets(tmp_path, """
@@ -892,6 +904,20 @@ def test_provision_failed_upload_returns_false_and_cleans_up(
 
     assert ota.Provisioner(repo_root, "pio").provision(project, device, manager) is False
     assert list((repo_root / "data").iterdir()) == []
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_provision_leaves_no_filesystem_image_behind(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returncode: int) -> None:
+    project, device, manager, repo_root = _provision_setup(tmp_path)
+    build_dir = repo_root / ".pio" / "build" / project.pio_project
+    build_dir.mkdir(parents=True)
+    (build_dir / "littlefs.bin").write_bytes(b"holds the credentials")
+    (build_dir / "firmware.bin").write_bytes(b"holds none")
+    monkeypatch.setattr(ota.subprocess, "run", _FakePioRun(repo_root, returncode=returncode))
+
+    ota.Provisioner(repo_root, "pio").provision(project, device, manager)
+    assert [path.name for path in build_dir.iterdir()] == ["firmware.bin"]
 
 
 def test_provision_without_config_entries_raises(tmp_path: Path) -> None:
