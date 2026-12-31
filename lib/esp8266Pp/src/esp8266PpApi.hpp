@@ -127,6 +127,9 @@ void pp_soft_wdt_init();
 void pp_soft_wdt_feed();
 void pp_soft_wdt_stop();
 void pp_soft_wdt_restart();
+// system_hw_wdt_set_timeout() for a caller that holds the interrupts.
+void pp_hw_wdt_set_timeout(uint32_t ms);
+bool pp_hw_wdt_extend();
 void pp_disable_noise_timer();
 void reset_noise_timer(uint16_t interval);
 void pp_disable_idle_timer();

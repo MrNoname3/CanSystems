@@ -719,9 +719,10 @@ void user_uart_wait_tx_fifo_empty(uint32_t ch, uint32_t arg2) {
   while((reg(status) & uartTxCount) != 0U && system_get_time() - start <= arg2) {}
 }
 
-// The hardware watchdog's interrupt: it records the reset for the next boot and lets the
-// watchdog reset the chip.
+// The hardware watchdog's interrupt: unless a longer time is set and not over, it records the reset
+// for the next boot and lets the watchdog reset the chip.
 void IRAM_ATTR wdt_feed(void* /*argument*/, void* /*frame*/) {
+  if(pp_hw_wdt_extend()) { return; }
   ResetRecord record = readFault(reasonWatchdog);
   ResetRecord previous;  // NOLINT(cppcoreguidelines-pro-type-member-init): read and dropped, as in the SDK
   system_rtc_mem_read(0U, &previous, sizeof(previous));
