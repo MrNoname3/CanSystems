@@ -118,6 +118,15 @@ bool test_subtopicOf_accepts_an_empty_subtopic() {
   END_IT
 }
 
+bool test_isWhole() {
+  IT("a text is whole when it and its terminator fit, and not when formatting failed");
+  IS_TRUE(MqttTopics::isWhole(0, 1U));
+  IS_TRUE(MqttTopics::isWhole(63, 64U));
+  IS_FALSE(MqttTopics::isWhole(64, 64U));
+  IS_FALSE(MqttTopics::isWhole(-1, 64U));
+  END_IT
+}
+
 int main() {
   SUITE("MqttTopics");
   test_macHexLen();
@@ -133,5 +142,6 @@ int main() {
   test_subtopicOf_splits_a_normal_topic();
   test_subtopicOf_rejects_the_parent_topic();
   test_subtopicOf_accepts_an_empty_subtopic();
+  test_isWhole();
   FINISH
 }

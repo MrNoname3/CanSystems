@@ -65,6 +65,14 @@ public:
   static constexpr const char* getAvailOnlinePayload() { return availOnlinePayload; }
   static constexpr const char* getAvailOfflinePayload() { return availOfflinePayload; }
 
+  /// @brief Whether a formatted text is whole.
+  /// @param length What snprintf() returned for it.
+  /// @param size Size of the buffer it was written to.
+  /// @return `false` when it was cut short or could not be formatted; otherwise, `true`.
+  [[nodiscard]] static constexpr bool isWhole(int32_t length, size_t size) {
+    return (length >= 0) && (static_cast<size_t>(length) < size);
+  }
+
   /// @brief Splits the subtopic off a received topic.
   /// @details The subscription is `iot/stod/<mac>/#`, and MQTT's `#` matches the parent level as
   /// well, so `iot/stod/<mac>` - one character shorter than the offset - is delivered here too.

@@ -29,6 +29,7 @@ static_assert(MQTT_MAX_PACKET_SIZE >= 1024U, "MQTT buffer size is too short (min
 #include "configHandler.hpp"                                        /// Retrieves configurations from file system.
 #include "taskHandler.hpp"                                          /// Class for task scheduling.
 #include <ArduinoJson.h>                                            /// Handle JSON files.
+#include "mqttNames.hpp"                                            /// The client name and the topics of the device.
 #include "mqttTopics.hpp"                                           /// MQTT topic format strings and derived buffer sizes.
 #include "messageRoute.hpp"                                       /// Envelope reading for messages routed between subtopics.
 #include "haDiscovery.hpp"                                          /// Home Assistant MQTT auto-discovery handler.
@@ -146,10 +147,10 @@ public:
                                                      const HADiscovery::SubDeviceConfig& subDevConfig);
 
   /// @brief Returns the MQTT sender topic base (e.g. "iot/dtos/aabbccddeeff/"). Valid after init().
-  [[nodiscard]] const char* getSenderTopic() const { return mqttCredentials.senderTopic; }
+  [[nodiscard]] const char* getSenderTopic() const { return names.sender; }
 
   /// @brief Returns the MQTT client name (e.g. "esp32_can_aabbccddeeff"). Valid after init().
-  [[nodiscard]] const char* getClientName() const { return mqttCredentials.clientName; }
+  [[nodiscard]] const char* getClientName() const { return names.client; }
 
   /// @brief Takes the lock that serialises everything this object shares between tasks.
   /// @details That is the PubSubClient, HADiscovery's single payload buffer, and the handler
@@ -174,10 +175,6 @@ private:
     char password[ConfigHandler::getMaxMqttPasswordSize()]{};       // MQTT password.
     char serverName[ConfigHandler::getMaxMqttServerUrlSize()]{};    // MQTT server URL.
     uint16_t serverPort = 0U;                                       // MQTT server port.
-    char clientName[32]{};                                          // MQTT client identifier.
-    char senderTopic[MqttTopics::getSenderTopicBufSize()]{};        // MQTT base topic for outgoing messages.
-    char receiverTopic[MqttTopics::getReceiverTopicBufSize()]{};    // MQTT topic for incoming messages.
-    char availabilityTopic[MqttTopics::getAvailTopicBufSize()]{};   // MQTT availability topic for online/offline signalling.
 
     /// @brief Initializes all members to default values.
     MqttCredentials() = default;
@@ -220,7 +217,7 @@ private:
   [[nodiscard]] bool loadCredentials();
 
   /// @brief Builds the client name and the sender, receiver and availability topics from the MAC.
-  /// @return `true` if every name fit its buffer; otherwise, `false`.
+  /// @return `false` when there is no MAC address or a name does not fit; otherwise, `true`.
   [[nodiscard]] bool buildMqttTopics();
 
   /// @brief Loads the CA certificate into the TLS client.
@@ -239,8 +236,7 @@ private:
   void applyHaDiscoveryToggle();
 
   /// @brief Publishes the retained device info topic.
-  /// @return `true` if the payload fit its buffer; otherwise, `false`.
-  [[nodiscard]] bool publishStartupInfo();
+  void publishStartupInfo();
 
   /// @brief Establishes a connection to the MQTT broker, with the watchdog's time set for it meanwhile.
   /// @return `true` if the connection was successfully established; otherwise, `false`.
@@ -319,6 +315,7 @@ private:
   PubSubClient mqttClient;                                          // MQTT client instance.
   RecursiveMutex mqttMutex;                                         // Serializes all PubSubClient access across tasks (no-op off-ESP32).
   MqttCredentials mqttCredentials;                                  // MQTT connection credentials.
+  MqttNames names;                                                  // The client name and the topics.
   bool networkState = true;                                         // Indicates the network connection state.
   PubSubClient::State mqttState = PubSubClient::State::CONNECTED;   // MQTT connection state.
   Announcement announcement = Announcement::None;                   // Whether publishRaw() serves the announcing.
