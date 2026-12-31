@@ -20,7 +20,11 @@ static_assert(MQTT_MAX_PACKET_SIZE >= 1024U, "MQTT buffer size is too short (min
 #include "intrusiveList.hpp"                                        /// Intrusive list of the registered MQTT handlers.
 #include "disconnectDiag.hpp"                                       /// Outage bookkeeping behind the [DIAG] message.
 #include "reconnectBackoff.hpp"                                     /// Growing wait between reconnect attempts.
-#include "smallBufferTlsClient.hpp"                                 /// Small TLS receive buffer on the ESP8266.
+#ifdef ESP8266
+#include "smallBufferTlsClient.hpp"                                 /// Small TLS receive buffer.
+#else
+#include "dateCheckingTlsClient.hpp"                                /// Validity period of the broker's certificate.
+#endif
 #include "configHandler.hpp"                                        /// Retrieves configurations from file system.
 #include "taskHandler.hpp"                                          /// Class for task scheduling.
 #include <ArduinoJson.h>                                            /// Handle JSON files.
@@ -270,7 +274,7 @@ private:
 #ifdef ESP8266
   SmallBufferTlsClient<WiFiClientSecure> tcpClient;                 // Secure TCP client for MQTT connections.
 #else
-  WiFiClientSecure tcpClient;                                       // Secure TCP client for MQTT connections.
+  DateCheckingTlsClient<WiFiClientSecure> tcpClient;                // Secure TCP client for MQTT connections.
 #endif
   PubSubClient mqttClient;                                          // MQTT client instance.
   RecursiveMutex mqttMutex;                                         // Serializes all PubSubClient access across tasks (no-op off-ESP32).

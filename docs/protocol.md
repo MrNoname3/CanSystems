@@ -6,6 +6,8 @@ What travels between the nodes, the gateway and the server. The overview is in t
 ## MQTT scheme
 
 - Device → server: `iot/dtos/<mac>/<subtopic>`; server → device: `iot/stod/<mac>/<subtopic>`.
+- A device takes no retained message: the broker would hand a command over again on every
+  reconnect. Commands are published without the retain flag.
 - Every node publishes a retained `availability` topic (LWT) and a retained `info` topic
   (fw version = git commit count, git hash, dirty flag, reset reason, and `boot`: how far the
   previous run's startup got as a `BootStage` ordinal — `0` when nothing was recorded, `12` once

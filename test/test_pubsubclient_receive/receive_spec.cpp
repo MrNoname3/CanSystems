@@ -59,6 +59,44 @@ bool test_receive_callback() {
   END_IT
 }
 
+bool test_receive_retained_message() {
+  IT("keeps retained messages from the callback only when told to, and acknowledges them");
+
+  // cppcheck-suppress useStlAlgorithm ; each value is its own assertion
+  for(const bool deliver : { true, false }) {
+    reset_callback();
+    ShimClient shimClient;
+    shimClient.setAllowConnect(true);
+
+    const uint8_t connack[] = { 0x20U, 0x02U, 0x00U, 0x00U };
+    shimClient.respond(connack, 4U);
+
+    PubSubClient client(server, 1883U, callback, shimClient);
+    if(!deliver) { client.setDeliverRetained(false); }
+    IS_TRUE(client.connect("client_test1"));
+
+    // QoS 1 with the retain flag, message id 0x1234.
+    const uint8_t retained[] = { 0x33U, 0x0bU, 0x0U, 0x5U, 0x74U, 0x6fU, 0x70U, 0x69U, 0x63U, 0x12U, 0x34U, 0x6fU, 0x6eU };
+    shimClient.respond(retained, sizeof(retained));
+    const uint8_t puback[] = { 0x40U, 0x2U, 0x12U, 0x34U };
+    shimClient.expect(puback, sizeof(puback));
+    IS_TRUE(client.loop());
+    IS_TRUE(callback_called == deliver);
+
+    // The same message without the flag is a live one.
+    reset_callback();
+    const uint8_t live[] = { 0x30U, 0x09U, 0x0U, 0x5U, 0x74U, 0x6fU, 0x70U, 0x69U, 0x63U, 0x6fU, 0x6eU };
+    shimClient.respond(live, sizeof(live));
+    IS_TRUE(client.loop());
+    IS_TRUE(callback_called);
+    IS_TRUE(lastLength == 2U);
+
+    IS_FALSE(shimClient.error());
+  }
+
+  END_IT
+}
+
 bool test_receive_max_sized_message() {
   IT("receives an max-sized message");
   reset_callback();
@@ -850,6 +888,7 @@ bool test_a_packet_type_that_names_nothing_ends_the_session() {
 int main() {
   SUITE("Receive");
   test_receive_callback();
+  test_receive_retained_message();
   test_receive_max_sized_message();
   test_drop_invalid_remaining_length_message();
   test_a_message_still_arriving_is_waited_for();

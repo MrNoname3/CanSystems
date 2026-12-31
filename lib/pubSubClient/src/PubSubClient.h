@@ -170,6 +170,13 @@ public:
   /// @return Reference to this instance for method chaining.
   PubSubClient& setCallback(MqttCallback messageCallback);
 
+  /// @brief Sets whether retained messages reach the callback; they do by default.
+  /// @details A broker sends one on every subscribe, long after it was published. One that arrives
+  /// while the subscription stands is not marked retained, whatever its publisher asked for.
+  /// @param deliver `false` to acknowledge them without calling the callback.
+  /// @return Reference to this instance for method chaining.
+  PubSubClient& setDeliverRetained(bool deliver);
+
   /// @brief Sets the MQTT keep-alive interval - what the broker is told to wait for.
   /// @details The ping interval is capped by the new value, and released back up to what it was
   /// asked for when the cap allows it again.
@@ -545,6 +552,7 @@ private:
   uint16_t latePings = 0U;                        // Keep-alive answers that arrived after the client asked again; saturates at its maximum.
   uint16_t maxPingRoundTripMs = 0U;               // Slowest keep-alive round trip seen; saturates at its maximum.
   MqttCallback callback = nullptr;                // User callback invoked on message receipt.
+  bool deliverRetained = true;                    // `false` keeps retained messages from the callback.
   IPAddress ip;                                   // Server IP address (used when domain is nullptr).
   const char* domain = nullptr;                   // Server domain name; takes priority over ip when set.
   uint16_t port = 0U;                             // Server port number.
