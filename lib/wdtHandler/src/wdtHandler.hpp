@@ -57,43 +57,81 @@ public:
   static void resetWatchdog() {
     wdt_reset();
   }
-#elif defined(ESP8266)
-  static constexpr uint32_t defaultTimeMs = 10000U;                 // The ESP32's default.
+#elif defined(ESP8266) || defined(ESP32)
+  static constexpr uint32_t defaultTimeMs = 10000U;                 // Longer than a TLS handshake takes.
 
-  /// @brief Constructs a `WdtHandler` object and enables the watchdog timer.
-  /// @param wdtTimeMs Timeout of the hardware watchdog in milliseconds.
-  explicit WdtHandler(uint32_t wdtTimeMs = defaultTimeMs) {
-    enableWatchdog(wdtTimeMs);
-  }
+  /// @brief Deleted: the functions are static, as they report whether they took.
+  WdtHandler() = delete;
+  ~WdtHandler() = delete;
 
-  /// @brief Destructor that disables the watchdog timer.
-  ~WdtHandler() {
-    disableWatchdog();
-  }
-
-  /// @brief Sets the hardware watchdog's timeout and makes it the only one.
-  /// @details Counter-intuitively calls wdt_disable(): it turns OFF the short (~3.2 s) software
-  /// WDT, which long operations like the TLS handshake would run into.
-  /// @param wdtTimeMs Timeout in milliseconds, met to 7 ms; at least 100, at most an hour. With
-  /// the interrupts locked the reset comes sooner, after a quarter of it or more (3.4 s of 10 s).
-  static void enableWatchdog(uint32_t wdtTimeMs = defaultTimeMs) {
-    wdt_disable();
+  /// @brief Starts the watchdog, or gives the running one another timeout.
+  /// @details ESP8266: this sets the hardware watchdog and turns the short (~3.2 s) software one off.
+  /// The time is met to 7 ms and kept between 100 ms and an hour. With the interrupts locked the
+  /// reset comes sooner, after a quarter of the time or more (3.4 s of 10 s).
+  /// ESP32: this sets the task watchdog and has it watch the calling task.
+  /// @param wdtTimeMs Timeout in milliseconds.
+  /// @return `true` if the watchdog runs with that timeout; on the ESP8266 it always does.
+  [[nodiscard]] static bool enableWatchdog(uint32_t wdtTimeMs = defaultTimeMs) {
+#ifdef ESP8266
+    wdt_disable();                                                  // Only the software watchdog.
     system_hw_wdt_set_timeout(wdtTimeMs);
+    return true;
+#else
+    esp_task_wdt_config_t wdtConfig{};
+    wdtConfig.timeout_ms = wdtTimeMs;
+    wdtConfig.idle_core_mask = idleCoreMask;
+    wdtConfig.trigger_panic = true;                                 // Enable panic too, so ESP32 restarts.
+    // The core starts the watchdog before setup(), so this normally retunes the running one.
+    esp_err_t wdtInit = esp_task_wdt_reconfigure(&wdtConfig);
+    if(wdtInit == ESP_ERR_INVALID_STATE) { wdtInit = esp_task_wdt_init(&wdtConfig); }
+    const bool watched = (esp_task_wdt_status(nullptr) == ESP_OK) || watchTask();
+    return ((wdtInit == ESP_OK) && watched);
+#endif
   }
 
-  /// @brief Restores the watchdogs the chip starts with: the short (~3.2 s) software WDT and the
-  /// hardware WDT, which cannot be turned off.
-  static void disableWatchdog() {
+  /// @brief Takes back what enableWatchdog() set.
+  /// @details ESP8266: the software watchdog and the hardware one's boot timeout come back; the
+  /// hardware one cannot be turned off. ESP32: the calling task is no longer watched and the task
+  /// watchdog stops.
+  /// @return `true` if that succeeded; on the ESP8266 it always does.
+  [[nodiscard]] static bool disableWatchdog() {
+#ifdef ESP8266
     system_hw_wdt_set_timeout(0U);
     wdt_enable(0U);
+    return true;
+#else
+    const bool unwatched = unwatchTask();
+    return ((esp_task_wdt_deinit() == ESP_OK) && unwatched);
+#endif
   }
 
   /// @brief Resets the watchdog timer to prevent a system reset.
   /// @note This function must be called periodically within the configured timeout interval.
-  static void resetWatchdog() {
+  /// @return `true` if the watchdog timer is successfully reset; on the ESP8266 it always is.
+  [[nodiscard]] static bool resetWatchdog() {
+#ifdef ESP8266
     wdt_reset();
+    return true;
+#else
+    return (esp_task_wdt_reset() == ESP_OK);
+#endif
   }
-#elif defined(ESP32)
+
+#ifdef ESP32
+  /// @brief Has the task watchdog watch a task, which then has to call resetWatchdog() itself.
+  /// @param handle The task (default is `nullptr`, the calling task).
+  /// @return `true` if the task was added, otherwise `false`.
+  [[nodiscard]] static bool watchTask(TaskHandle_t handle = nullptr) {
+    return (esp_task_wdt_add(handle) == ESP_OK);
+  }
+
+  /// @brief Ends the watching of a task.
+  /// @param handle The task (default is `nullptr`, the calling task).
+  /// @return `true` if the task was removed, otherwise `false`.
+  [[nodiscard]] static bool unwatchTask(TaskHandle_t handle = nullptr) {
+    return (esp_task_wdt_delete(handle) == ESP_OK);
+  }
+
   // The idle tasks the core's own configuration has the watchdog watch; enabling keeps them watched.
   static constexpr uint32_t idleCoreMask = 0U
 #ifdef CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0
@@ -103,43 +141,7 @@ public:
                                            | (static_cast<uint32_t>(1) << 1U)
 #endif
       ;
-
-  /// @brief Deleted constructor to prevent instantiation of `WdtHandler` on ESP32.
-  WdtHandler() = delete;
-
-  /// @brief Deleted destructor to prevent instantiation of `WdtHandler` on ESP32.
-  ~WdtHandler() = delete;
-
-  /// @brief Enables the watchdog timer on ESP32.
-  /// @param wdtTimeSec Timeout interval in seconds for the watchdog timer (default is `10s`).
-  /// @param handle The task handle to be monitored by the watchdog (default is `nullptr`, which monitors the current task).
-  /// @return `true` if the watchdog timer is successfully enabled, otherwise `false`.
-  [[nodiscard]] static bool enableWatchdog(uint32_t wdtTimeSec = 10U, TaskHandle_t handle = nullptr) {
-    esp_task_wdt_config_t wdtConfig{};
-    wdtConfig.timeout_ms = wdtTimeSec * 1000U;
-    wdtConfig.idle_core_mask = idleCoreMask;
-    wdtConfig.trigger_panic = true;                                 // Enable panic too, so ESP32 restarts.
-    // The core starts the watchdog before setup(), so this normally retunes the running one.
-    esp_err_t wdtInit = esp_task_wdt_reconfigure(&wdtConfig);
-    if(wdtInit == ESP_ERR_INVALID_STATE) { wdtInit = esp_task_wdt_init(&wdtConfig); }
-    const esp_err_t wdtAdded = esp_task_wdt_add(handle);
-    return ((wdtInit == ESP_OK) && (wdtAdded == ESP_OK));
-  }
-
-  /// @brief Disables the watchdog timer on ESP32.
-  /// @param handle The task handle to be removed from watchdog monitoring (default is `nullptr`, which removes the current task).
-  /// @return `true` if the watchdog timer is successfully disabled, otherwise `false`.
-  [[nodiscard]] static bool disableWatchdog(TaskHandle_t handle = nullptr) {
-    const esp_err_t wdtDeleted = esp_task_wdt_delete(handle);
-    const esp_err_t wdtDeinit = esp_task_wdt_deinit();
-    return ((wdtDeinit == ESP_OK) && (wdtDeleted == ESP_OK));
-  }
-
-  /// @brief Resets the watchdog timer to prevent a system reset.
-  /// @return `true` if the watchdog timer is successfully reset, otherwise `false`.
-  [[nodiscard]] static bool resetWatchdog() {
-    return (esp_task_wdt_reset() == ESP_OK);
-  }
+#endif
 #endif
 
   WdtHandler(const WdtHandler&) = delete;                       // Define copy constructor.
