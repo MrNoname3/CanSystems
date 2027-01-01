@@ -382,6 +382,29 @@ bool test_a_queued_track_plays_its_own_number() {
   END_IT
 }
 
+bool test_a_color_ends_with_the_track_it_came_with() {
+  IT("a sound-only track after a colored one plays with the color the LEDs had before");
+  resetEnv();
+  RgbLedWrapper rgbLed(19U, 7U);
+  DFPlayer player(rgbLed, RX_PIN, TX_PIN, EN_PIN, BUSY_PIN);
+  Task& task = player;
+  rgbLed.setColor(9U, 8U, 7U, true);
+  player.play(4U, 10U, 200U, 0U, 0U);
+  player.play(9U, 10U, 0U, 0U, 0U);
+  uint32_t now = walkToPlaying(task);
+  IS_EQUAL(LedStrip::lastColor.R, 200U);
+  setBusy(false);
+  triggerInterrupt(BUSY_PIN);
+  step(task, now, 0U);                              // WAIT_FOR_PLAY -> CHECK_QUEUE
+  step(task, now, 0U);                              // CHECK_QUEUE (not empty) -> PLAYING_DELAY
+  step(task, now, 401U);                            // delay elapsed -> SET_VOLUME
+  step(task, now, 0U);                              // volume for the second track
+  IS_EQUAL(LedStrip::lastColor.R, 9U);
+  IS_EQUAL(LedStrip::lastColor.G, 8U);
+  IS_EQUAL(LedStrip::lastColor.B, 7U);
+  END_IT
+}
+
 bool test_an_abandoned_track_is_reported_once() {
   IT("a track the module never plays is reported once, by its number");
   resetEnv();
@@ -432,6 +455,7 @@ int main() {
   test_a_deaf_module_is_power_cycled();
   test_a_module_that_never_answers_gives_the_track_up();
   test_a_queued_track_plays_its_own_number();
+  test_a_color_ends_with_the_track_it_came_with();
   test_an_abandoned_track_is_reported_once();
   test_a_track_that_plays_is_not_reported();
   FINISH
