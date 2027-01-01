@@ -393,11 +393,12 @@ namespace Esp8266Wpa {
   }
 
   // Once no station is left to confirm, transmission moves to the new keys. Should one not go in,
-  // the old ones stay, which every station still holds.
+  // the old ones stay, which every station still holds. One that has been sent message 3 has the
+  // old keys too, and its message 4 starts its own group handshake.
   void Authenticator::finishRekey() {
     if(!rekeying) { return; }
     for(const Station* station = stations; station != nullptr; station = station->next) {
-      if(station->state == Station::State::GroupMessage1) { return; }
+      if((station->state == Station::State::GroupMessage1) || (station->state == Station::State::Message3)) { return; }
     }
     rekeying = false;
     const uint8_t newGtkId = static_cast<uint8_t>(3U - gtkId);
