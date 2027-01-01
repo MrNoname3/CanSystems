@@ -121,6 +121,28 @@ namespace Esp8266Net80211::InputRules {
   /// @param length the body's length, a CCMP header counted
   bool dropAction(const uint8_t* wh, uint32_t length, const uint8_t* bss);
 
+  /// @brief The last vendor action frame of each of the senders heard most recently, by the nonce in
+  /// it: a sender that misses the acknowledgment sends the same frame again, and the frames of other
+  /// senders may come in between.
+  class VendorRepeats final {
+  public:
+    static constexpr size_t senders = 8U;
+
+    /// @brief Whether the frame with the header wh repeats the last one remembered of its sender.
+    [[nodiscard]] bool isRepeat(const uint8_t* wh, const uint8_t* nonce) const;
+
+    /// @brief Remembers a frame that was taken, in place of its sender's last one, or of the sender
+    /// not heard for the longest when there are more than `senders`.
+    void remember(const uint8_t* wh, const uint8_t* nonce);
+
+  private:
+    struct Entry {
+      uint8_t sender[6];
+      uint8_t nonce[4];
+    };
+    Entry entries[senders] = {};                  // the sender heard last comes first
+  };
+
   /// @brief Whether a data frame carries one whole MSDU, which is all decap() can take: not a
   /// fragment, not an A-MSDU, and with room for an LLC header.
   /// @param length the frame's as received, header and FCS included.

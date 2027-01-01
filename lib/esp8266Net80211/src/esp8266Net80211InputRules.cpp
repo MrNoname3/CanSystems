@@ -263,6 +263,23 @@ namespace Esp8266Net80211::InputRules {
     return action[0] == categoryHt && action[1] <= 1U && length < cipherHeader + 3U;
   }
 
+  bool VendorRepeats::isRepeat(const uint8_t* wh, const uint8_t* nonce) const {
+    if((wh[1] & 0x08U) == 0U) { return false; }   // not sent before
+    for(const Entry& entry : entries) {
+      // cppcheck-suppress useStlAlgorithm
+      if(memcmp(entry.sender, wh + 10, sizeof(entry.sender)) == 0) { return memcmp(entry.nonce, nonce, sizeof(entry.nonce)) == 0; }
+    }
+    return false;
+  }
+
+  void VendorRepeats::remember(const uint8_t* wh, const uint8_t* nonce) {
+    size_t place = 0U;
+    while(place < senders - 1U && memcmp(entries[place].sender, wh + 10, sizeof(Entry::sender)) != 0) { place++; }
+    memmove(&entries[1], &entries[0], place * sizeof(Entry));
+    memcpy(entries[0].sender, wh + 10, sizeof(Entry::sender));
+    memcpy(entries[0].nonce, nonce, sizeof(Entry::nonce));
+  }
+
   bool holdsWholeFrame(const uint8_t* wh, uint32_t length, uint32_t headerLength, uint16_t bodyLength) {
     constexpr uint32_t llcLength = 8U;
     constexpr uint32_t shortest = 14U;
