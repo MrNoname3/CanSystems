@@ -539,6 +539,27 @@ bool test_a_link_lost_while_announcing_is_a_failure() {
   END_IT
 }
 
+bool test_the_info_missed_at_the_start_follows() {
+  IT("the device info that could not go out at the start goes out with the next session, once");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  ScriptedBroker::takesWrite = []() -> bool {
+    writes++;
+    if(writes == 4U) { dropLink(); }                                // After CONNECT, SUBSCRIBE and online.
+    return true;
+  };
+  (void)connectivity.init();
+  const char* const info = "iot/dtos/aabbccddeeff/info";
+  IS_EQUAL(countSent(info), 0U);
+  runFor(connectivity, 60U);
+  IS_EQUAL(countSent(info), 1U);
+  dropLink();
+  runFor(connectivity, 60U);
+  IS_EQUAL(countSent(info), 1U);
+  END_IT
+}
+
 bool test_an_entity_that_cannot_be_sent_stops_no_other() {
   IT("an entity that fails at once does not keep the others from being announced");
   resetSession();
@@ -749,6 +770,7 @@ int main() {
   test_a_slow_link_gets_everything_announced();
   test_a_stall_later_on_is_over_when_it_is_over();
   test_a_link_lost_while_announcing_is_a_failure();
+  test_the_info_missed_at_the_start_follows();
   test_an_entity_that_cannot_be_sent_stops_no_other();
   test_an_envelope_reaches_its_handler();
   test_every_answer_goes_where_the_command_came_from();

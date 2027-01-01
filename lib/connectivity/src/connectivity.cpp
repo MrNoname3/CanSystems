@@ -274,10 +274,10 @@ void Connectivity::publishStartupInfo() {
   char infoPayload[MqttTopics::getInfoPayloadBufSize()] = { '\0' };
   const int32_t infoPayloadLength = snprintf_P(infoPayload, sizeof(infoPayload), MqttTopics::getMqttInfoPayload(), Build::getFwVersion(), Build::getGitHash(), Build::getGitDirty(), ResetHandler::getResetReason(),
                                                static_cast<uint8_t>(BootProgress::getPrevious()));
-  // Only informative: one that is not whole is left out, and the start goes on.
-  const bool infoResult = MqttTopics::isWhole(infoTopicLength, sizeof(infoTopic)) && MqttTopics::isWhole(infoPayloadLength, sizeof(infoPayload)) &&
-                          mqttClient.publish(infoTopic, infoPayload, true);
-  Logger::get()->printf_P(PSTR("[MQTT] Device info: %s\r\n"), Str::getStateStr(infoResult));
+  // Only informative: one that is not whole or does not go out holds nothing up.
+  infoPublished = MqttTopics::isWhole(infoTopicLength, sizeof(infoTopic)) && MqttTopics::isWhole(infoPayloadLength, sizeof(infoPayload)) &&
+                  mqttClient.publish(infoTopic, infoPayload, true);
+  Logger::get()->printf_P(PSTR("[MQTT] Device info: %s\r\n"), Str::getStateStr(infoPublished));
 }
 
 bool Connectivity::connectToMqttServer() {
@@ -374,6 +374,8 @@ bool Connectivity::run() {
       if(!connectToMqttServer() || !mqttClient.connected()) {       // It may have gone again while announcing.
         backoff.onFailure();
         RtcStore::write(RtcStore::Slot::BackoffStep, backoff.getStepIndex());
+      } else if(!infoPublished) {
+        publishStartupInfo();
       }
       // Read again: a handshake the server lets hang lasts longer than the lower rungs.
       backoff.startWait(millis());

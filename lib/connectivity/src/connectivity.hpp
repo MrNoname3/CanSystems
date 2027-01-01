@@ -327,6 +327,7 @@ private:
   MqttNames names;                                                  // The client name and the topics.
   bool networkState = true;                                         // Indicates the network connection state.
   PubSubClient::State mqttState = PubSubClient::State::CONNECTED;   // MQTT connection state.
+  bool infoPublished = false;                                       // Whether the device info has gone out since the start.
   bool onlineState = true;                                          // Indicates whether the device is online.
   uint32_t deviceResetTimer = 0U;                                   // Timer for detecting prolonged offline states.
   void (*debugLed)(bool state);                                     // Function pointer for controlling the debug LED.
