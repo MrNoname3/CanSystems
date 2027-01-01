@@ -19,6 +19,9 @@ bool MqttCommon::publishDiscovery() {
 }
 
 bool MqttCommon::run() {
+  // The result is dealt with in the pass that finds it: a message arriving in between could begin
+  // the next transfer, and the file name and the error code are that one's from then on.
+  dataTransfer.runValidityCheck();
   if(isFileCheckDone) {
     isFileCheckDone = false;
     const uint32_t errCode = dataTransfer.getErrorCode();
@@ -33,7 +36,6 @@ bool MqttCommon::run() {
       }
     }
   }
-  dataTransfer.runValidityCheck();
   return true;
 }
 
