@@ -503,6 +503,24 @@ bool test_a_stall_later_on_is_over_when_it_is_over() {
   END_IT
 }
 
+bool test_a_link_lost_while_announcing_is_a_failure() {
+  IT("a link that goes while the entities are announced costs a longer wait, at a start and later");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  ScriptedBroker::takesWrite = []() -> bool {
+    writes++;
+    if(writes == 4U) { dropLink(); }                                // After CONNECT, SUBSCRIBE and online.
+    return true;
+  };
+  (void)connectivity.init();
+  IS_EQUAL(storedStep(), 1U);
+  writes = 0U;
+  (void)secondsToNextAttempt(connectivity);
+  IS_EQUAL(storedStep(), 2U);
+  END_IT
+}
+
 bool test_an_entity_that_cannot_be_sent_stops_no_other() {
   IT("an entity that fails at once does not keep the others from being announced");
   resetSession();
@@ -711,6 +729,7 @@ int main() {
   test_a_stalled_link_does_not_hold_up_the_rest();
   test_a_slow_link_gets_everything_announced();
   test_a_stall_later_on_is_over_when_it_is_over();
+  test_a_link_lost_while_announcing_is_a_failure();
   test_an_entity_that_cannot_be_sent_stops_no_other();
   test_an_envelope_reaches_its_handler();
   test_every_answer_goes_where_the_command_came_from();

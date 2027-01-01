@@ -31,7 +31,8 @@ bool Connectivity::init() {
   // start that succeeded deliberately does not clear the ladder - run() does that once the link has
   // held - so a device that connects and dies again keeps climbing rather than dropping back to the
   // shortest wait on every boot.
-  if(!initialised) { backoff.onFailure(); }
+  // The link can also go again while the entities are announced, which fails no step.
+  if(!initialised || !mqttClient.connected()) { backoff.onFailure(); }
   RtcStore::write(RtcStore::Slot::BackoffStep, backoff.getStepIndex());
   // The link came up inside initOnce(), and run() sees no online transition to stamp because the
   // device starts out marked online, so everything measured from the link's start begins here; from
@@ -369,7 +370,7 @@ bool Connectivity::run() {
   } else {
     updateOnlineState(false);                                       // Before the attempt, which may bring the link back in this same pass.
     if(networkState && backoff.isDue(actualTime)) {
-      if(!connectToMqttServer()) {
+      if(!connectToMqttServer() || !mqttClient.connected()) {       // It may have gone again while announcing.
         backoff.onFailure();
         RtcStore::write(RtcStore::Slot::BackoffStep, backoff.getStepIndex());
       }
