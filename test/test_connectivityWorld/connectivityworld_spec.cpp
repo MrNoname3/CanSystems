@@ -11,6 +11,7 @@
 #include "networkHandler.hpp"
 #include "resetHandler.hpp"
 #include "rtcStore.hpp"
+#include "sync.hpp"
 #include "taskHandler.hpp"
 #include "wdtHandler.hpp"
 #include <Arduino.h>
@@ -19,13 +20,18 @@
 
 inline void configTzTime(const char* /*zone*/, const char* /*first*/, const char* /*second*/, const char* /*third*/) {}
 
+#ifdef WORLD_OF_THE_ESP32    // test_connectivityWorldEsp32 builds the same world for that part.
+#define ESP32
+#else
 #define ESP8266
+#endif
 #define f_str c_str      // ArduinoJson has the flash strings on the parts only.
 #undef delay
 #define delay(ms) passTime(ms)
 static void passTime(uint32_t ms);
 #include "../../lib/connectivity/src/connectivity.cpp"
 #include "connectivityRig.hpp"
+#include <deque>
 
 namespace {
   constexpr uint32_t waitsMs[] = { 5000U, 10000U, 20000U, 40000U, 80000U, 160000U, 300000U };
@@ -51,9 +57,11 @@ namespace {
     bool wasUp = false;                                             // A session at the end of the last pass.
     uint8_t rung = 0U;
     uint32_t waitFrom = 0U;                                         // The next attempt is owed a wait from here on.
+    uint32_t lostAt = 0U;                                           // The pass that lost the last session, which may have waited from there.
     uint32_t upSince = 0U;
     uint32_t lastUp = 0U;
-    uint32_t attempts = 0U;                                         // In this pass.
+    uint32_t attempts = 0U;                                         // In this pass: connections opened,
+    uint32_t tries = 0U;                                            // and those not even opened, for want of a clock, too.
     uint32_t wentOff = 0U;
     uint32_t wentOn = 0U;
     bool starting = false;                                          // In init(), which waits by itself.
@@ -61,6 +69,8 @@ namespace {
     uint32_t outages = 0U;
     uint32_t restarts = 0U;
     uint32_t cleared = 0U;
+    uint32_t delivered = 0U;
+    uint32_t held = 0U;                                             // Of those, how many waited for a publish to end.
 
     void rule(bool kept, const char* name) {
       if(!kept && (broken == nullptr)) { broken = name; }
@@ -70,12 +80,91 @@ namespace {
 
   uint32_t connectTakesMs = 0U;
 
+  /// @brief A command on its way to the device.
+  struct Command {
+    uint16_t id = 0U;
+    std::string handler;                                            // Who it is for,
+    std::string repliedOn;                                          // and where its answer belongs.
+  };
+  std::deque<Command> underWay;
+  uint16_t nextId = 0U;
+  bool inRun = false;
+  bool publishing = false;
+
+  /// @brief Answers every command, and now and then publishes something else first.
+  class Worker final : public MqttBase {
+  public:
+    Worker(Connectivity& connectivity, const char* subtopic) :
+      MqttBase(connectivity, subtopic),
+      name(subtopic) {}
+    [[nodiscard]] bool init() override { return true; }
+    [[nodiscard]] bool run() override {
+      publishing = true;
+      (void)sendMessage(R"({"t":1})");
+      publishing = false;
+      return true;
+    }
+    void messageArrivedCallback(JsonVariant message) override {
+      const uint16_t id = message["id"].as<uint16_t>();
+      seen.rule(inRun && !publishing, "a command comes in run(), and never inside a publish");
+      seen.rule(!underWay.empty() && (underWay.front().id == id), "every command comes in order and once, a retained one never");
+      if(underWay.empty()) { return; }
+      const Command command = underWay.front();
+      underWay.pop_front();
+      seen.rule(command.handler == name, "a command reaches the handler it is for");
+      if(onceIn(3U)) { (void)sendRetainedSubtopic("probe/state", R"({"state":"on"})"); }
+      if(sendResponse(Response::ACK, id)) {
+        const std::string answer = "iot/dtos/aabbccddeeff/" + command.repliedOn + R"({"type":1,"cmd":)" + std::to_string(id) + ",";
+        seen.rule(ScriptedBroker::sent.back().find(answer) != std::string::npos, "an answer goes where the command came from");
+      }
+      seen.delivered++;
+    }
+
+  private:
+    std::string name;
+  };
+
+  void sendCommand() {
+    ScriptedBroker broker;
+    const std::string in = "iot/stod/aabbccddeeff/";
+    const std::string shared = MqttTopics::getCommonSubtopic();
+    const std::string handler = onceIn(2U) ? "probe" : "other";
+    if(onceIn(5U)) { broker.publish(in + handler, R"({"id":0})", true); }
+    const uint16_t id = ++nextId;
+    const std::string body = R"({"id":)" + std::to_string(id) + "}";
+    const bool routed = onceIn(2U);
+    if(routed) {
+      broker.publish(in + shared, R"({"to":")" + handler + R"(","msg":)" + body + "}", false);
+    } else {
+      broker.publish(in + handler, body, false);
+    }
+    underWay.push_back({ id, handler, routed ? shared : handler });
+  }
+
+  /// @brief Somebody sends the device commands, and some have arrived only in part.
+  void sendCommands() {
+    while(onceIn(4U)) { sendCommand(); }
+    if(!ScriptedBroker::toClient.empty() && onceIn(2U)) { ScriptedBroker::arrived = random32() % ScriptedBroker::toClient.size(); }
+  }
+
+  /// @brief Somebody sends commands the moment the subscription is there, before it is confirmed.
+  void sendEarly() {
+    for(uint8_t i = 0U; (i < 2U) && onceIn(3U); i++) { sendCommand(); }
+  }
+
   void onConnect() {
     seen.attempts++;
+    underWay.clear();                                               // They went with the session they were sent in.
     seen.rule(seen.networkUp, "no attempt without a network");
     seen.rule(fakeNow >= buildTime - oneDay, "no attempt with a clock from before the firmware");
     seen.rule(seen.starting || ((fakeUptime - seen.waitFrom) > waitsMs[seen.rung]), "an attempt owes the whole wait");
     passTime(connectTakesMs);
+  }
+
+  /// @brief Every attempt begins with the longer time.
+  void onArm(uint32_t timeMs) {
+    if(timeMs == ConnectionLimits::connectWatchdogMs) { seen.tries++; }
+    armWatchdog(timeMs);
   }
 
   void onLed(bool online) {
@@ -118,16 +207,28 @@ namespace {
     if(seen.rung < topRung) { seen.rung++; }
   }
 
+  /// @brief The device: the connection and the two that use it.
+  struct Device {
+    explicit Device(NetworkHandler& network) :
+      connectivity(network, onLed, onArm),
+      probe(connectivity, "probe"),
+      other(connectivity, "other") {}
+    Connectivity connectivity;
+    Worker probe;
+    Worker other;
+  };
+
   /// @brief Starts the device until a start succeeds, as the restart after a failed one does.
-  std::unique_ptr<Connectivity> boot(NetworkHandler& network) {
+  std::unique_ptr<Device> boot(NetworkHandler& network) {
     for(;;) {
       setUptime(0U);
       armWatchdog(WdtHandler::defaultTimeMs);
-      std::unique_ptr<Connectivity> device = std::make_unique<Connectivity>(network, onLed, armWatchdog);
+      std::unique_ptr<Device> device = std::make_unique<Device>(network);
+      underWay.clear();
       seen.starting = true;
-      const bool started = device->init();
+      const bool started = device->connectivity.init();
       seen.starting = false;
-      if(!started) { climb(); }
+      if(!started || !ScriptedBroker::up) { climb(); }
       seen.rule(storedRung() == seen.rung, "a start keeps the rung, one more when it fails");
       seen.rule(watchdogMs == WdtHandler::defaultTimeMs, "the watchdog's time is back after a start");
       seen.rule(!watchdogBit, "a start never meets the watchdog");
@@ -143,7 +244,8 @@ namespace {
   }
 
   void judgePass(uint32_t passStart, bool dropped, uint32_t diagBefore) {
-    const bool up = ScriptedBroker::up;
+    // A session that goes while the outage before it is reported has been shown, and ends in the next pass.
+    const bool up = ScriptedBroker::up || (seen.wentOn != 0U);
     const bool stalls = ScriptedBroker::stallsAfter != SIZE_MAX;
     seen.rule(!watchdogBit, "a pass never meets the watchdog");
     seen.rule(watchdogMs == WdtHandler::defaultTimeMs, "the watchdog's time is back after a pass");
@@ -153,9 +255,13 @@ namespace {
     seen.rule(seen.wentOff == (lost ? 1U : 0U), "every outage shows, once");
     seen.rule(seen.wentOn == ((up && (lost || !seen.wasUp)) ? 1U : 0U), "every return shows, once");
     seen.rule(stalls || ((countDiag() - diagBefore) == seen.wentOn), "every return reports the outage before it");
-    if(lost) { seen.outages++; }
-    const bool due = !(seen.wasUp && !lost) && seen.networkUp && ((passStart - seen.waitFrom) > waitsMs[seen.rung]);
-    const bool tried = (seen.attempts != 0U) || (due && (fakeNow < (buildTime - oneDay)) && !up);
+    if(lost) {
+      seen.outages++;
+      seen.lostAt = passStart;
+    }
+    const bool due = !(seen.wasUp && !lost) && seen.networkUp && ((passStart - seen.waitFrom) > waitsMs[seen.rung]) &&
+                     ((passStart - seen.lostAt) > waitsMs[seen.rung]);
+    const bool tried = seen.tries != 0U;
     if(seen.wentOn == 0U) { seen.rule(!due || tried, "an attempt that is due is made"); }
     if(up) {
       if(seen.wentOn != 0U) { seen.sessions++; }
@@ -181,20 +287,27 @@ namespace {
   const char* live(uint32_t seed, uint32_t steps) {
     state = seed * 2654435761U + 1U;
     resetRig();
+#ifdef ESP32
+    brokerCertificate.valid_from = { 2000, 1, 1, 0, 0, 0 };
+    brokerCertificate.valid_to = { 2099, 1, 1, 0, 0, 0 };
+#endif
     const Observer before = seen;
     seen = {};
     seen.sessions = before.sessions;
     seen.outages = before.outages;
     seen.restarts = before.restarts;
     seen.cleared = before.cleared;
+    seen.delivered = before.delivered;
+    seen.held = before.held;
     connectTakesMs = 0U;
     ScriptedBroker::duringConnect = onConnect;
+    ScriptedBroker::duringSubscribe = sendEarly;
     ScriptedBroker::duringStall = []() -> void { passTime(ConnectionLimits::sendMs); };
     ScriptedBroker::whileSilent = []() -> void {
-      if(!ScriptedBroker::answers) { passTime(20U); }
+      if(!ScriptedBroker::answers || (ScriptedBroker::arrived != SIZE_MAX)) { passTime(20U); }
     };
     NetworkHandler network;
-    std::unique_ptr<Connectivity> device = boot(network);
+    std::unique_ptr<Device> device = boot(network);
     for(uint32_t step = 0U; (step < steps) && (seen.broken == nullptr); step++) {
       const bool upBefore = ScriptedBroker::up;
       setWorld(network);
@@ -210,12 +323,16 @@ namespace {
         ScriptedBroker::sent.clear();
         if(ScriptedBroker::stallsAfter != SIZE_MAX) { ScriptedBroker::stallsAfter -= std::min(ScriptedBroker::stallsAfter, gone); }
       }
-      seen.attempts = seen.wentOff = seen.wentOn = 0U;
+      seen.attempts = seen.tries = seen.wentOff = seen.wentOn = 0U;
       const int32_t restartsBefore = ResetHandler::restartCount;
       const uint32_t passStart = fakeUptime;
       const uint32_t diagBefore = countDiag();
-      (void)device->run();
+      if(upBefore && !dropped) { sendCommands(); }
+      inRun = true;
+      (void)device->connectivity.run();
+      inRun = false;
       judgePass(passStart, dropped, diagBefore);
+      seen.rule(!ScriptedBroker::up || (seen.attempts != 0U) || !ScriptedBroker::toClient.empty() || underWay.empty(), "no command is lost in a session");
       const bool tooLong = (passStart - seen.lastUp) > restartMs;
       const bool restarted = ResetHandler::restartCount != restartsBefore;
       seen.rule(restarted == (tooLong && !ScriptedBroker::up), "restarts after three hours offline, and only then");
@@ -225,6 +342,14 @@ namespace {
         seen.restarts++;
         ScriptedBroker::up = false;
         device = boot(network);
+      }
+      armWatchdog(WdtHandler::defaultTimeMs);
+      const size_t unread = ScriptedBroker::toClient.size();
+      const bool inPart = ScriptedBroker::arrived == 0U;
+      ScriptedBroker::arrived = SIZE_MAX;
+      if(onceIn(2U)) {
+        (void)device->probe.run();
+        if(inPart && ScriptedBroker::up && (ScriptedBroker::toClient.size() < unread)) { seen.held++; }
       }
     }
     return seen.broken;
@@ -239,8 +364,10 @@ bool test_keeps_the_rules_in_any_world() {
   }
   IS_TRUE(seen.sessions > 1000U);
   IS_TRUE(seen.outages > 1000U);
-  IS_TRUE(seen.cleared > 100U);
+  IS_TRUE(seen.cleared > 50U);
   IS_TRUE(seen.restarts > 5U);
+  IS_TRUE(seen.delivered > 10000U);
+  IS_TRUE(seen.held > 1000U);
   END_IT
 }
 

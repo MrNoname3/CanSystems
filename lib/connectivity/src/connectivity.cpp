@@ -3,6 +3,7 @@
 #include "bootProgress.hpp"                                         /// Records how far startup got.
 #include "rtcStore.hpp"                                             /// Storage that survives a reset.
 #include <time.h>
+#include <utility>                                                  /// std::move for the documents kept.
 
 #ifdef ESP32
 #include <esp_sntp.h>
@@ -30,7 +31,8 @@ bool Connectivity::init() {
   // start that succeeded deliberately does not clear the ladder - run() does that once the link has
   // held - so a device that connects and dies again keeps climbing rather than dropping back to the
   // shortest wait on every boot.
-  if(!initialised) { backoff.onFailure(); }
+  // The link can also go again while the entities are announced, which fails no step.
+  if(!initialised || !mqttClient.connected()) { backoff.onFailure(); }
   RtcStore::write(RtcStore::Slot::BackoffStep, backoff.getStepIndex());
   // The link came up inside initOnce(), and run() sees no online transition to stamp because the
   // device starts out marked online, so everything measured from the link's start begins here; from
@@ -224,15 +226,23 @@ void Connectivity::setupMqttClient() {
   mqttClient.setDeliverRetained(false);
   mqttClient.setCallback([this](const char* topic, const uint8_t* payload, uint32_t length) -> void {
     if(length == 0U) { return; }
-    const char* subtopic = MqttTopics::getSubtopicOf(topic);
-    if(!MqttBase::isSubtopicValid(subtopic)) { return; }
+    const char* const receivedOn = MqttTopics::getSubtopicOf(topic);
+    if(!MqttBase::isSubtopicValid(receivedOn)) { return; }
+    // A copy: the topic is in the client's packet buffer, where the handler's first publish is built.
+    char subtopic[MqttBase::getSubtopicSize()] = { '\0' };
+    strlcpy(subtopic, receivedOn, sizeof(subtopic));
     JsonDocument payloadJson;
     DeserializationError parsingError = deserializeJson(payloadJson, payload, length);
     if(parsingError != DeserializationError::Code::Ok) {
       Logger::get()->printf_P(PSTR("[MQTT] Parsing failed for: \"%s\" -> %s\r\n"), subtopic, reinterpret_cast<const char*>(parsingError.f_str()));
       return;
     }
-    deliverMessage(subtopic, payloadJson);
+    // The client reads on while it publishes or subscribes too, and whoever called that is not done.
+    if(deliveringNow) {
+      deliverMessage(subtopic, payloadJson);
+    } else {
+      holdMessage(subtopic, std::move(payloadJson));
+    }
   });
   // List message handlers.
   Logger::get()->printf_P(PSTR("[MQTT] Message handlers:\r\n"));
@@ -264,10 +274,10 @@ void Connectivity::publishStartupInfo() {
   char infoPayload[MqttTopics::getInfoPayloadBufSize()] = { '\0' };
   const int32_t infoPayloadLength = snprintf_P(infoPayload, sizeof(infoPayload), MqttTopics::getMqttInfoPayload(), Build::getFwVersion(), Build::getGitHash(), Build::getGitDirty(), ResetHandler::getResetReason(),
                                                static_cast<uint8_t>(BootProgress::getPrevious()));
-  // Only informative: one that is not whole is left out, and the start goes on.
-  const bool infoResult = MqttTopics::isWhole(infoTopicLength, sizeof(infoTopic)) && MqttTopics::isWhole(infoPayloadLength, sizeof(infoPayload)) &&
-                          mqttClient.publish(infoTopic, infoPayload, true);
-  Logger::get()->printf_P(PSTR("[MQTT] Device info: %s\r\n"), Str::getStateStr(infoResult));
+  // Only informative: one that is not whole or does not go out holds nothing up.
+  infoPublished = MqttTopics::isWhole(infoTopicLength, sizeof(infoTopic)) && MqttTopics::isWhole(infoPayloadLength, sizeof(infoPayload)) &&
+                  mqttClient.publish(infoTopic, infoPayload, true);
+  Logger::get()->printf_P(PSTR("[MQTT] Device info: %s\r\n"), Str::getStateStr(infoPublished));
 }
 
 bool Connectivity::connectToMqttServer() {
@@ -322,19 +332,23 @@ bool Connectivity::openMqttSession() {
     mqttClient.disconnect();
     return false;
   }
-  announcement = Announcement::Running;
   (void)haDiscovery.publishConnectivity();
   for(MqttBase* h = handlerList.first(); h != nullptr; h = h->getNext()) {
+    h->sessionStarted();
     if(!h->publishDiscovery()) {
       Logger::get()->printf_P(PSTR("[MQTT] Discovery failed: %s\r\n"), h->getSubtopic());
     }
   }
-  announcement = Announcement::None;
   return true;
 }
 
 bool Connectivity::run() {
   LockGuard guard(mqttMutex);                                       // Serializes loop()/reconnect against publishes from other tasks.
+#ifdef ESP8266
+  // One send a round may wait for a link that takes nothing: the watchdog is fed once a round. The
+  // session stays, for the keep-alive to judge; the ESP32's client ends it by itself.
+  tcpClient.retryStalled();
+#endif
   const uint32_t actualTime = millis();
   const bool actualNetworkState = networkHandler.isNetworkAvailable();
   if(actualNetworkState != networkState) {
@@ -348,14 +362,20 @@ bool Connectivity::run() {
     mqttState = actualMqttState;
   }
 
-  if(mqttClient.loop()) {
+  deliverHeldMessages();
+  deliveringNow = true;
+  const bool sessionAlive = mqttClient.loop();
+  deliveringNow = false;
+  if(sessionAlive) {
     backoff.startWait(actualTime);
   } else {
     updateOnlineState(false);                                       // Before the attempt, which may bring the link back in this same pass.
     if(networkState && backoff.isDue(actualTime)) {
-      if(!connectToMqttServer()) {
+      if(!connectToMqttServer() || !mqttClient.connected()) {       // It may have gone again while announcing.
         backoff.onFailure();
         RtcStore::write(RtcStore::Slot::BackoffStep, backoff.getStepIndex());
+      } else if(!infoPublished) {
+        publishStartupInfo();
       }
       // Read again: a handshake the server lets hang lasts longer than the lower rungs.
       backoff.startWait(millis());
@@ -467,15 +487,7 @@ bool Connectivity::publishEntityDiscovery(const char* subtopic, const HADiscover
 bool Connectivity::publishRaw(const char* topic, const char* payload, bool retained) {
   if(topic == nullptr || payload == nullptr) { return false; }
   LockGuard guard(mqttMutex);                                       // Sole PubSubClient owner serializes every publish.
-  if(announcement == Announcement::Stalled) { return false; }
-  const uint32_t startMs = millis();
-  const bool published = mqttClient.publish(topic, payload, retained);
-  // A send that waited for a link that takes nothing: each of the entities left would wait as long.
-  // The session stays, for the keep-alive to judge.
-  if(!published && (announcement == Announcement::Running) && ((millis() - startMs) >= (ConnectionLimits::sendMs / 2U))) {
-    announcement = Announcement::Stalled;
-  }
-  return published;
+  return mqttClient.publish(topic, payload, retained);
 }
 
 bool Connectivity::publishRetained(const char* subSubTopic, const char* payload) {
@@ -491,6 +503,24 @@ bool Connectivity::publishRetained(const char* subSubTopic, const char* payload)
 bool Connectivity::publishSubDeviceEntityDiscovery(const char* subtopic, const HADiscovery::EntityConfig& config, const HADiscovery::SubDeviceConfig& subDevConfig) {
   LockGuard guard(mqttMutex);                                       // HADiscovery builds into one shared buffer.
   return haDiscovery.publishSubDeviceEntity(subtopic, config, subDevConfig);
+}
+
+void Connectivity::holdMessage(const char* arrivedOn, JsonDocument&& message) {
+  if(heldCount >= maxHeldMessages) {
+    Logger::get()->printf_P(PSTR("[MQTT] Dropped, too many at once: \"%s\"\r\n"), arrivedOn);
+    return;
+  }
+  HeldMessage& held = heldMessages[heldCount++];
+  strlcpy(held.subtopic, arrivedOn, sizeof(held.subtopic));
+  held.body = std::move(message);
+}
+
+void Connectivity::deliverHeldMessages() {
+  for(uint8_t i = 0U; i < heldCount; i++) {
+    JsonDocument message(std::move(heldMessages[i].body));          // Its memory goes with the delivery.
+    deliverMessage(heldMessages[i].subtopic, message);
+  }
+  heldCount = 0U;
 }
 
 void Connectivity::deliverMessage(const char* arrivedOn, JsonVariant message) {
@@ -511,8 +541,8 @@ void Connectivity::deliverMessage(const char* arrivedOn, JsonVariant message) {
     return;
   }
 
-  // A plain member is enough: deliveries all come out of mqttClient.loop(), under the same lock
-  // as every publish, so they never overlap.
+  // A plain member is enough: deliveries all come out of run(), under the same lock as every
+  // publish, so they never overlap.
   replySubtopic = arrivedOn;
   messageHandler->messageArrivedCallback(route.body);
   replySubtopic = nullptr;

@@ -100,10 +100,11 @@ public:
 
   /// @brief The subtopic a handler should answer on right now, or `nullptr` outside a delivery.
   /// @details Valid only during one delivery, and only to a caller holding the connectivity
-  /// lock: the string lives in the receive buffer for no longer than the delivery does.
+  /// lock: the string lives for no longer than the delivery does.
   [[nodiscard]] const char* getReplySubtopic() const { return replySubtopic; }
 
-  /// @brief Hands one parsed message to the handler it belongs to.
+  /// @brief Hands one parsed message to the handler it belongs to. Called from `run()` only, so that
+  /// a handler never gets a message while it, or any other, is in the middle of publishing.
   /// @details A message naming a `to` subtopic is delivered to that handler instead of the one
   /// the subscription matched. The envelope is opened once and never re-routed.
   /// @param arrivedOn Subtopic the message was published to.
@@ -180,13 +181,6 @@ private:
     MqttCredentials() = default;
   };
 
-  /// @brief How the announcing of the entities to Home Assistant goes.
-  enum class Announcement : uint8_t {
-    None = 0U,        // Not going on.
-    Running = 1U,
-    Stalled = 2U,     // The link took nothing for so long that the rest is left out.
-  };
-
   /// @brief Brings up the file system, network, clock, credentials and MQTT connection.
   /// @details The body of init(), kept separate so its many failure exits all funnel through the
   /// one place that steps the backoff ladder and stores it.
@@ -231,6 +225,14 @@ private:
 
   /// @brief Points the MQTT client at the broker and installs the receive callback.
   void setupMqttClient();
+
+  /// @brief Keeps a message for the next `run()`; one more than there is room for is dropped.
+  /// @param arrivedOn Subtopic the message was published to.
+  /// @param message The parsed payload, taken over.
+  void holdMessage(const char* arrivedOn, JsonDocument&& message);
+
+  /// @brief Delivers the messages kept since the last `run()`, in the order they came.
+  void deliverHeldMessages();
 
   /// @brief Applies the "haDiscovery" config key to the discovery publisher.
   void applyHaDiscoveryToggle();
@@ -306,9 +308,16 @@ private:
   /// under-reports the outage by the whole handshake.
   void publishDisconnectDiag();
 
+  /// @brief A message that came while it could not be delivered.
+  struct HeldMessage {
+    char subtopic[MqttTopics::getSubtopicSize()] = { '\0' };        // Subtopic it was published to.
+    JsonDocument body;                                              // The parsed payload.
+  };
+  static constexpr uint8_t maxHeldMessages = 2U;                    // A publish can bring one; only a subscribe could bring more.
+
   NetworkHandler& networkHandler;                                   // Reference to the network handler.
 #ifdef ESP8266
-  SmallBufferTlsClient<WiFiClientSecure> tcpClient;                 // Secure TCP client for MQTT connections.
+  SmallBufferTlsClient<WiFiClientSecure, ConnectionLimits::sendMs / 2U> tcpClient;  // Secure TCP client for MQTT connections.
 #else
   DateCheckingTlsClient<WiFiClientSecure> tcpClient;                // Secure TCP client for MQTT connections.
 #endif
@@ -318,7 +327,7 @@ private:
   MqttNames names;                                                  // The client name and the topics.
   bool networkState = true;                                         // Indicates the network connection state.
   PubSubClient::State mqttState = PubSubClient::State::CONNECTED;   // MQTT connection state.
-  Announcement announcement = Announcement::None;                   // Whether publishRaw() serves the announcing.
+  bool infoPublished = false;                                       // Whether the device info has gone out since the start.
   bool onlineState = true;                                          // Indicates whether the device is online.
   uint32_t deviceResetTimer = 0U;                                   // Timer for detecting prolonged offline states.
   void (*debugLed)(bool state);                                     // Function pointer for controlling the debug LED.
@@ -331,6 +340,9 @@ private:
 #endif
   IntrusiveList<MqttBase> handlerList;                              // Registered MQTT message handlers, keyed by subtopic.
   const char* replySubtopic = nullptr;                              // Where the delivery in progress should be answered; null between deliveries.
+  HeldMessage heldMessages[maxHeldMessages];                        // Messages waiting for the next run().
+  uint8_t heldCount = 0U;                                           // How many of them there are.
+  bool deliveringNow = false;                                       // Whether what the client reads is delivered at once.
   HADiscovery haDiscovery;                                          // HA auto-discovery handler; holds device name and all HA infrastructure.
 };
 
@@ -427,12 +439,16 @@ public:
   [[nodiscard]] virtual bool sendResponse(Response response, uint16_t command = 0U, uint32_t errCode = 0U) {
     char responseBuffer[responseBufferSize] = { '\0' };
     if(!formatResponse(responseBuffer, response, command, errCode)) { return false; }
-    // Under the lock the delivery holds: another task would otherwise read a subtopic - and a
-    // pointer into the receive buffer - belonging to a delivery in progress here.
+    // Under the lock the delivery holds: another task would otherwise read the subtopic of a
+    // delivery in progress here.
     const LockGuard guard = lockShared();
     const char* replyTo = connectivity.getReplySubtopic();
     return connectivity.sendMqttMessage((replyTo != nullptr) ? replyTo : subtopic, responseBuffer);
   }
+
+  /// @brief Called on every MQTT connect, for a handler to publish its retained state again: what it
+  /// published while there was no session is lost. The first call comes before the handler's init().
+  virtual void sessionStarted() {}
 
   /// @brief Called on every MQTT connect to publish the HA discovery config for this entity.
   /// Override in derived classes that expose HA entities; the default no-op is safe for handlers

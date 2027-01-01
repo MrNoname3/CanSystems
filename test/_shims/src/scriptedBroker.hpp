@@ -20,6 +20,7 @@ public:
     lastPort = port;
     up = reachable;
     toClient.clear();
+    arrived = SIZE_MAX;
     packet.clear();
     return up ? 1 : 0;
   }
@@ -36,21 +37,22 @@ public:
     return size;
   }
   int available() override {
-    if(toClient.empty() && (whileSilent != nullptr)) { whileSilent(); }
-    return static_cast<int32_t>(toClient.size());
+    if((readable() == 0U) && (whileSilent != nullptr)) { whileSilent(); }
+    return static_cast<int32_t>(readable());
   }
   int read() override {
-    if(toClient.empty()) { return -1; }
+    if(readable() == 0U) { return -1; }
+    if(arrived != SIZE_MAX) { arrived--; }
     const uint8_t value = toClient.front();
     toClient.pop_front();
     return value;
   }
   int read(uint8_t* buffer, size_t size) override {
     size_t count = 0U;
-    while((count < size) && !toClient.empty()) { buffer[count++] = static_cast<uint8_t>(read()); }
+    while((count < size) && (readable() != 0U)) { buffer[count++] = static_cast<uint8_t>(read()); }
     return static_cast<int32_t>(count);
   }
-  int peek() override { return toClient.empty() ? -1 : toClient.front(); }
+  int peek() override { return (readable() == 0U) ? -1 : toClient.front(); }
   void flush() override {}
   void stop() override { up = false; }
   uint8_t connected() override { return up ? 1U : 0U; }
@@ -81,6 +83,7 @@ public:
     lastPort = 0U;
     sent.clear();
     toClient.clear();
+    arrived = SIZE_MAX;
     packet.clear();
     connAck = 0U;
     subAck = 1U;
@@ -88,6 +91,7 @@ public:
     stallsAfter = SIZE_MAX;
     takesWrite = nullptr;
     duringConnect = nullptr;
+    duringSubscribe = nullptr;
     duringStall = nullptr;
     whileSilent = nullptr;
   }
@@ -96,6 +100,7 @@ public:
   static inline bool reachable = true;                              // Whether a connect() goes through.
   static inline bool up = false;
   static inline void (*duringConnect)() = nullptr;                  // Called in every connect().
+  static inline void (*duringSubscribe)() = nullptr;                // Called for every SUBSCRIBE, before it is answered.
   static inline void (*duringStall)() = nullptr;                    // Called in every write() that takes nothing.
   static inline bool (*takesWrite)() = nullptr;                     // Called in every write(); whether it takes anything.
   static inline void (*whileSilent)() = nullptr;                    // Called when the client looks for bytes and there are none.
@@ -107,9 +112,12 @@ public:
   static inline std::string lastHost;
   static inline uint16_t lastPort = 0U;
   static inline std::vector<std::string> sent;                      // Every whole packet the client sent.
-  static inline std::deque<uint8_t> toClient;                       // What the client has yet to read.
+  static inline std::deque<uint8_t> toClient;                       // What the client has yet to read,
+  static inline size_t arrived = SIZE_MAX;                          // and how much of it has reached it.
 
 private:
+  [[nodiscard]] static size_t readable() { return std::min(arrived, toClient.size()); }
+
   /// @brief Takes one whole packet off what was written, and answers it.
   static bool takePacket() {
     size_t length = 0U;
@@ -128,7 +136,10 @@ private:
     sent.emplace_back(packet.begin(), packet.begin() + static_cast<std::ptrdiff_t>(header + length));
     switch(packet[0] & 0xF0U) {
       case 0x10U: reply({ 0x20U, 0x02U, 0x00U, connAck }); break;
-      case 0x80U: reply({ 0x90U, 0x03U, packet[header], packet[header + 1U], subAck }); break;
+      case 0x80U: {
+        if(duringSubscribe != nullptr) { duringSubscribe(); }
+        reply({ 0x90U, 0x03U, packet[header], packet[header + 1U], subAck });
+      } break;
       case 0xC0U: reply({ 0xD0U, 0x00U }); break;
       default: break;
     }

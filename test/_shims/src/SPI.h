@@ -13,6 +13,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <vector>
 #include "Arduino.h"
 #include "spiFlashModel.h"
 
@@ -54,6 +55,19 @@ public:
   }
 
   void setTxBehaviour(TxBehaviour behaviour) { txBehaviour = behaviour; }
+
+  /// @brief A frame as it goes over the bus.
+  struct Frame {
+    uint32_t id = 0U;                                             // All 29 bits; the frames here are extended ones.
+    uint8_t data[8] = {};
+  };
+
+  /// @brief Hands over the frames the driver has asked to be sent since the last call, in order.
+  [[nodiscard]] std::vector<Frame> takeTransmitted() {
+    std::vector<Frame> taken;
+    taken.swap(sentFrames);
+    return taken;
+  }
 
   /// @brief Advances the fake clock by this many milliseconds whenever a transmit buffer's
   /// control register is polled, standing in for the time a real poll costs. 0 leaves it alone.
@@ -130,7 +144,9 @@ public:
           result = registers[target];
         } break;
         case cmdWrite: {
-          registers[static_cast<uint8_t>(address + offset) & 0x7FU] = out;
+          const uint8_t target = static_cast<uint8_t>(address + offset) & 0x7FU;
+          registers[target] = out;
+          if(isTxCtrl(target) && ((out & flagTxReq) != 0U)) { recordTransmit(target); }
         } break;
         case cmdBitModify: {
           if(offset == 0U) {
@@ -155,9 +171,21 @@ private:
   /// @brief The receive buffer that READ RX BUFFER names.
   [[nodiscard]] uint8_t rxBufferRead() const { return (command == cmdReadRxBuffer) ? 0U : 1U; }
 
+  [[nodiscard]] static constexpr bool isTxCtrl(uint8_t target) { return (target == txCtrl(0U)) || (target == txCtrl(1U)) || (target == txCtrl(2U)); }
+
+  /// @brief Remembers the frame in the transmit buffer whose control register this is.
+  void recordTransmit(uint8_t ctrl) {
+    const uint8_t* const base = &registers[ctrl + 1U];             // SIDH, SIDL, EID8, EID0, DLC, D0..
+    Frame frame;
+    frame.id = (static_cast<uint32_t>(base[0]) << 21U) | (static_cast<uint32_t>(base[1] >> 5U) << 18U) |
+               (static_cast<uint32_t>(base[1] & 0x03U) << 16U) | (static_cast<uint32_t>(base[2]) << 8U) | base[3];
+    memcpy(frame.data, &base[5], sizeof(frame.data));
+    sentFrames.push_back(frame);
+  }
+
   /// @brief Runs the transmit behaviour when a transmit buffer's control register is polled.
   void applyTxBehaviour(uint8_t target) {
-    if((target != txCtrl(0U)) && (target != txCtrl(1U)) && (target != txCtrl(2U))) { return; }
+    if(!isTxCtrl(target)) { return; }
     if(pollDurationMs != 0U) { setFakeMillis(millis() + pollDurationMs); }
     if(txBehaviour == TxBehaviour::Completes) {
       registers[target] = static_cast<uint8_t>(registers[target] & static_cast<uint8_t>(~flagTxReq));
@@ -179,6 +207,7 @@ private:
   uint8_t bitModifyMask = 0U;
   TxBehaviour txBehaviour = TxBehaviour::Completes;
   uint32_t pollDurationMs = 0U;
+  std::vector<Frame> sentFrames;
 };
 
 extern Mcp2515Model mcp2515;

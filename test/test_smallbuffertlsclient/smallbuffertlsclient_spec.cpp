@@ -1,5 +1,6 @@
 #include "smallBufferTlsClient.hpp"
 #include "BDDTest.h"
+#include <Arduino.h>
 #include <stdio.h>
 #include <string.h>
 #include <vector>
@@ -40,6 +41,16 @@ namespace {
       return true;
     }
 
+    virtual size_t write(const uint8_t* /*data*/, size_t size) {
+      writes++;
+      setFakeMillis(millis() + writeTakesMs);
+      return takes ? size : 0U;
+    }
+    virtual size_t write(uint8_t value) { return write(&value, 1U); }
+
+    uint32_t writes = 0U;
+    uint32_t writeTakesMs = 0U;
+    bool takes = true;
     std::vector<Attempt> script;
     std::vector<int32_t> received;                                  // Receive buffer of each connect().
     int32_t receiveSize = 0;
@@ -50,7 +61,7 @@ namespace {
     Attempt current{};
   };
 
-  using Client = SmallBufferTlsClient<FakeTls>;
+  using Client = SmallBufferTlsClient<FakeTls, 2500U>;
   constexpr FakeTls::Attempt agreed = { 1, 0, 1, 1U };
   constexpr FakeTls::Attempt ignored = { 1, 0, 0, 1U };
 }  // namespace
@@ -142,6 +153,33 @@ bool test_the_error_outlives_stop() {
   END_IT
 }
 
+bool test_a_stalled_link_is_waited_for_once() {
+  IT("a send that waited in vain is the last to try, until told to or connected again");
+  Client client;
+  client.script = { agreed, agreed };
+  const uint8_t data[3] = { 1U, 2U, 3U };
+  (void)client.connect("broker", 1U);
+  client.takes = false;
+  client.writeTakesMs = 2499U;                                      // Refused, but not for want of room.
+  IS_EQUAL(client.write(data, sizeof(data)), 0U);
+  client.writeTakesMs = 2500U;
+  IS_EQUAL(client.write(data, sizeof(data)), 0U);
+  IS_EQUAL(client.writes, 2U);
+  client.takes = true;
+  IS_EQUAL(client.write(data, sizeof(data)), 0U);
+  IS_EQUAL(client.write(uint8_t{ 1U }), 0U);
+  IS_EQUAL(client.writes, 2U);
+  client.retryStalled();
+  IS_EQUAL(client.write(data, sizeof(data)), 3U);                   // Slow, but taken.
+  IS_EQUAL(client.write(uint8_t{ 1U }), 1U);
+  client.takes = false;
+  (void)client.write(data, sizeof(data));
+  client.takes = true;
+  (void)client.connect("broker", 1U);
+  IS_EQUAL(client.write(data, sizeof(data)), 3U);
+  END_IT
+}
+
 int main() {
   SUITE("SmallBufferTlsClient");
   test_an_agreeing_server_gets_the_small_buffer();
@@ -152,5 +190,6 @@ int main() {
   test_any_other_failure_is_not_retried();
   test_a_link_that_drops_at_once_is_not_retried();
   test_the_error_outlives_stop();
+  test_a_stalled_link_is_waited_for_once();
   FINISH
 }

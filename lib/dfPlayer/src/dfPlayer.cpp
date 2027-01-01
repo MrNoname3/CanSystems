@@ -95,9 +95,8 @@ bool DFPlayer::run() {
     } break;
     case PlayingStates::SET_VOLUME: {
       DFPlayerMiniFast::volume(currentItem.volume);              // Set volume trough base class.
-      // An all-zero color means a sound-only request: leave the LEDs unchanged during playback
-      // instead of forcing them dark. The unconditional loadColor() in TURN_OFF stays harmless,
-      // it just re-applies the already-active saved color.
+      // An all-zero color means a sound-only request: the LEDs keep their own color instead of
+      // going dark, and CHECK_QUEUE has already given it back after a colored track.
       if((currentItem.red != 0U) || (currentItem.green != 0U) || (currentItem.blue != 0U)) {
         rgbLed.setColor(currentItem.red, currentItem.green, currentItem.blue, false);
       }
@@ -138,6 +137,7 @@ bool DFPlayer::run() {
       if(playingQueue.isEmpty()) {                               // Check playing queue.
         playingState = PlayingStates::TURN_OFF;
       } else {
+        rgbLed.loadColor();                                       // The color ends with its track.
         eventTimer = actualTime;
         playingState = PlayingStates::PLAYING_DELAY;
       }

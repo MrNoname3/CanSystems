@@ -670,6 +670,54 @@ bool test_a_small_offset_is_calibrated_away_and_a_large_one_is_not() {
   END_IT
 }
 
+bool test_an_irrigation_after_a_stop_in_the_same_pass_runs() {
+  IT("an irrigation asked for right after skipAllIrrigations() is not dropped with the old ones");
+  Wire.reset();
+  Wire.setEndTransmissionResult(0U);
+  PCF8574 pcf(5000U, 0x27U);
+  (void)pcf.init();
+  RgbLedWrapper led(1U, 6U);
+  PumpControl pc(pcf, led, kPwmPin, kIntPin, kCurrentPin, onError);
+  driveToIdle(pc, 512U);
+  resetErr();
+  pc.createIrrigation(0U, 1U, false, false, 200U, 0U);
+  (void)pc.run();                                        // IDLE -> RUN
+  pc.skipAllIrrigations();
+  IS_EQUAL(getDigitalWriteValue(kPwmPin), 0U);           // off at once
+  pc.createIrrigation(1U, 1U, false, false, 150U, 0U);
+  (void)pc.run();
+  (void)pc.run();
+  IS_EQUAL(getDigitalWriteValue(kPwmPin), 150U);
+  clearFakeMillis();
+  END_IT
+}
+
+bool test_what_flowed_before_a_stop_is_no_finding() {
+  IT("the flow counted while the pump ran is not reported as flow past a stopped pump");
+  Wire.reset();
+  Wire.setEndTransmissionResult(0U);
+  PCF8574 pcf(5000U, 0x27U);
+  (void)pcf.init();
+  RgbLedWrapper led(1U, 6U);
+  PumpControl pc(pcf, led, kPwmPin, kIntPin, kCurrentPin, onError);
+  driveToIdle(pc, 512U);
+  resetErr();
+  pc.createIrrigation(0U, 1U, true, false, 200U, 0U);
+  (void)pc.run();                                        // IDLE -> RUN
+  triggerInterrupt(kIntPin);
+  pc.skipAllIrrigations();
+  setFakeMillis(7002U);
+  (void)pc.run();
+  (void)pc.run();
+  IS_EQUAL(g_errCount, 0U);
+  triggerInterrupt(kIntPin);                             // now nothing is to flow
+  setFakeMillis(8100U);
+  (void)pc.run();
+  IS_EQUAL(g_lastErr, static_cast<uint32_t>(kErrFlowOverrun));
+  clearFakeMillis();
+  END_IT
+}
+
 int main() {
   SUITE("PumpControl");
   test_current_positive();
@@ -688,6 +736,8 @@ int main() {
   test_skip_actual_irrigation_stops_run();
   test_skip_all_irrigations_clears_queue();
   test_skip_all_irrigations_defers_an_overdue_safety_irrigation();
+  test_an_irrigation_after_a_stop_in_the_same_pass_runs();
+  test_what_flowed_before_a_stop_is_no_finding();
   test_limit_switch_stops_run();
   test_repeat_irrigation_runs_again();
   test_a_repeat_outranks_a_safety_irrigation_for_the_last_slot();

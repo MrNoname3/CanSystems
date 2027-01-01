@@ -82,6 +82,7 @@ namespace {
       commands.emplace_back(message["cmd"] | "");
       (void)sendResponse(Response::ACK, 7U);
     }
+    void sessionStarted() override { sessions++; }
     bool publishDiscovery() override {
       bool all = true;
       for(uint8_t i = 0U; i < entities; i++) {
@@ -91,6 +92,7 @@ namespace {
     }
 
     std::vector<std::string> commands;
+    uint32_t sessions = 0U;
 
   private:
     uint8_t entities;
@@ -352,6 +354,22 @@ bool test_an_outage_is_reported_once() {
   END_IT
 }
 
+bool test_every_session_is_told_to_the_handlers() {
+  IT("every handler hears of every session, the first one included");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  const Answerer one(connectivity, "one");
+  const Answerer two(connectivity, "two");
+  IS_TRUE(connectivity.init());
+  IS_EQUAL(one.sessions, 1U);
+  dropLink();
+  runFor(connectivity, 60U);
+  IS_EQUAL(one.sessions, 2U);
+  IS_EQUAL(two.sessions, 2U);
+  END_IT
+}
+
 bool test_an_outage_without_a_clock() {
   IT("an outage that began without a clock is reported without its time");
   resetSession();
@@ -485,7 +503,7 @@ bool test_a_slow_link_gets_everything_announced() {
 }
 
 bool test_a_stall_later_on_is_over_when_it_is_over() {
-  IT("a publish that stalled outside the announcing does not stop the ones after it");
+  IT("a publish that stalled costs the round one wait, and the next round tries again");
   resetSession();
   NetworkHandler network;
   Connectivity connectivity(network, showState, armWatchdog);
@@ -494,9 +512,51 @@ bool test_a_stall_later_on_is_over_when_it_is_over() {
     passTime(ConnectionLimits::sendMs);
     return false;
   };
-  IS_FALSE(connectivity.publishRaw("topic", "{}", false));
+  const uint32_t startMs = fakeUptime;
+  for(uint8_t i = 0U; i < 5U; i++) { IS_FALSE(connectivity.publishRaw("topic", "{}", false)); }
+  IS_EQUAL(fakeUptime - startMs, ConnectionLimits::sendMs);
   ScriptedBroker::takesWrite = nullptr;
+  (void)connectivity.run();
   IS_TRUE(connectivity.publishRaw("topic", "{}", false));
+  END_IT
+}
+
+bool test_a_link_lost_while_announcing_is_a_failure() {
+  IT("a link that goes while the entities are announced costs a longer wait, at a start and later");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  ScriptedBroker::takesWrite = []() -> bool {
+    writes++;
+    if(writes == 4U) { dropLink(); }                                // After CONNECT, SUBSCRIBE and online.
+    return true;
+  };
+  (void)connectivity.init();
+  IS_EQUAL(storedStep(), 1U);
+  writes = 0U;
+  (void)secondsToNextAttempt(connectivity);
+  IS_EQUAL(storedStep(), 2U);
+  END_IT
+}
+
+bool test_the_info_missed_at_the_start_follows() {
+  IT("the device info that could not go out at the start goes out with the next session, once");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  ScriptedBroker::takesWrite = []() -> bool {
+    writes++;
+    if(writes == 4U) { dropLink(); }                                // After CONNECT, SUBSCRIBE and online.
+    return true;
+  };
+  (void)connectivity.init();
+  const char* const info = "iot/dtos/aabbccddeeff/info";
+  IS_EQUAL(countSent(info), 0U);
+  runFor(connectivity, 60U);
+  IS_EQUAL(countSent(info), 1U);
+  dropLink();
+  runFor(connectivity, 60U);
+  IS_EQUAL(countSent(info), 1U);
   END_IT
 }
 
@@ -542,6 +602,78 @@ bool test_an_envelope_reaches_its_handler() {
   broker.publish(in + "probe", R"({"cmd":"b"})", false);
   runFor(connectivity, 3U);
   IS_EQUAL(countSent(out + R"(probe{"type":1,"cmd":7,"err":0})"), 1U);
+  END_IT
+}
+
+bool test_every_answer_goes_where_the_command_came_from() {
+  IT("a handler that answers and publishes more than once in a delivery gets every answer to the sender");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  class Talker final : public MqttBase {
+  public:
+    explicit Talker(Connectivity& owner) :
+      MqttBase(owner, "probe") {}
+    [[nodiscard]] bool init() override { return true; }
+    [[nodiscard]] bool run() override { return true; }
+    void messageArrivedCallback(JsonVariant /*message*/) override {
+      (void)sendRetainedSubtopic("probe/availability", R"({"state":"online"})");
+      (void)sendReply(R"({"part":1})");
+      (void)sendResponse(Response::ACK, 7U);
+    }
+  };
+  const Talker talker(connectivity);
+  IS_TRUE(connectivity.init());
+  const std::string shared = MqttTopics::getCommonSubtopic();
+  ScriptedBroker broker;
+  broker.publish("iot/stod/aabbccddeeff/" + shared, R"({"to":"probe","msg":{"cmd":"a"}})", false);
+  runFor(connectivity, 3U);
+  IS_EQUAL(countSent("iot/dtos/aabbccddeeff/" + shared + R"({"part":1})"), 1U);
+  IS_EQUAL(countSent("iot/dtos/aabbccddeeff/" + shared + R"({"type":1,"cmd":7,"err":0})"), 1U);
+  END_IT
+}
+
+bool test_a_command_waits_for_the_publish_it_came_during() {
+  IT("a command whose end arrives while something is published is delivered after it, once");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  Answerer probe(connectivity, "probe");
+  IS_TRUE(connectivity.init());
+  ScriptedBroker broker;
+  broker.publish("iot/stod/aabbccddeeff/probe", R"({"cmd":"a"})", false);
+  const std::vector<uint8_t> rest(ScriptedBroker::toClient.end() - 5, ScriptedBroker::toClient.end());
+  ScriptedBroker::toClient.resize(ScriptedBroker::toClient.size() - rest.size());
+  runFor(connectivity, 1U);
+  IS_TRUE(probe.commands.empty());
+  ScriptedBroker::toClient.insert(ScriptedBroker::toClient.end(), rest.begin(), rest.end());
+  IS_TRUE(connectivity.sendMqttMessage("other", R"({"t":1})"));
+  IS_TRUE(probe.commands.empty());                                  // Its publisher may be in the middle of anything.
+  IS_EQUAL(countSent(R"(other{"t":1})"), 1U);
+  runFor(connectivity, 3U);
+  IS_TRUE((probe.commands == std::vector<std::string>{ "a" }));
+  IS_EQUAL(countSent(R"(iot/dtos/aabbccddeeff/probe{"type":1,"cmd":7,"err":0})"), 1U);
+  END_IT
+}
+
+bool test_commands_wait_for_the_start_to_end() {
+  IT("commands that come before the subscription is confirmed wait until every task has started");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  Answerer probe(connectivity, "probe");
+  ScriptedBroker::duringSubscribe = []() -> void {
+    ScriptedBroker broker;
+    for(const char* const command : { R"({"cmd":"a"})", R"({"cmd":"b"})", R"({"cmd":"c"})" }) {
+      broker.publish("iot/stod/aabbccddeeff/probe", command, false);
+    }
+  };
+  const LogReader log;
+  IS_TRUE(connectivity.init());
+  IS_TRUE(probe.commands.empty());
+  runFor(connectivity, 3U);
+  IS_TRUE((probe.commands == std::vector<std::string>{ "a", "b" }));
+  IS_TRUE(log.has("Dropped, too many at once: \"probe\""));
   END_IT
 }
 
@@ -629,6 +761,7 @@ int main() {
   test_the_link_before_does_not_count_as_holding();
   test_connecting_does_not_count_as_holding();
   test_an_outage_is_reported_once();
+  test_every_session_is_told_to_the_handlers();
   test_an_outage_without_a_clock();
   test_an_outage_within_one_pass_is_reported();
   test_no_attempt_without_a_network();
@@ -636,8 +769,13 @@ int main() {
   test_a_stalled_link_does_not_hold_up_the_rest();
   test_a_slow_link_gets_everything_announced();
   test_a_stall_later_on_is_over_when_it_is_over();
+  test_a_link_lost_while_announcing_is_a_failure();
+  test_the_info_missed_at_the_start_follows();
   test_an_entity_that_cannot_be_sent_stops_no_other();
   test_an_envelope_reaches_its_handler();
+  test_every_answer_goes_where_the_command_came_from();
+  test_a_command_waits_for_the_publish_it_came_during();
+  test_commands_wait_for_the_start_to_end();
   test_what_reaches_no_handler();
   test_a_handler_without_a_valid_subtopic_is_named();
   test_refuses_a_topic_that_does_not_fit();

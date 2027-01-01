@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <vector>
+#include "Arduino.h"
 
 /// @brief Serial flash stand-in: memory, command decoding, and what the driver asked of it.
 class SpiFlashModel final {
@@ -37,6 +38,8 @@ public:
     writeEnabled = false;
     busyReads = 0U;
     notResponding = false;
+    chipEraseMs = 0U;
+    erasing = false;
   }
 
   // ---- test controls ----
@@ -49,6 +52,8 @@ public:
   void setUniqueId(const uint8_t (&id)[8]) { memcpy(uniqueId, id, sizeof(uniqueId)); }
   /// @brief Report a write in progress for this many status reads, then come ready.
   void setBusyReads(uint16_t count) { busyReads = count; }
+  /// @brief Makes a chip erase take this long, a status read while it lasts taking a millisecond.
+  void setChipEraseMs(uint32_t milliseconds) { chipEraseMs = milliseconds; }
   /// @brief Drive every status read all ones, as an absent chip leaves the line.
   void setNotResponding(bool state) { notResponding = state; }
 
@@ -101,6 +106,13 @@ private:
   /// @brief Status the chip drives while the driver polls it.
   [[nodiscard]] uint8_t status() {
     if(notResponding) { return 0xFFU; }
+    if(erasing) {
+      erasing = (millis() - eraseStart) < chipEraseMs;
+      if(erasing) {
+        setFakeMillis(millis() + 1U);
+        return statusBusy;
+      }
+    }
     if(busyReads > 0U) {
       busyReads--;
       return statusBusy;
@@ -123,6 +135,8 @@ private:
     if(command == cmdEraseChip) {
       memory.assign(memorySize, erasedByte);
       writeEnabled = false;
+      erasing = chipEraseMs != 0U;
+      eraseStart = millis();
     }
   }
 
@@ -198,6 +212,9 @@ private:
   uint8_t command = 0U;                                           // Command byte of the transaction in progress.
   uint32_t address = 0U;                                          // Address it carried, once all three bytes arrived.
   uint16_t byteIndex = 0U;                                        // Position in the transaction.
+  uint32_t chipEraseMs = 0U;                                      // How long a chip erase keeps it busy.
+  uint32_t eraseStart = 0U;                                       // When the last one began.
+  bool erasing = false;                                           // Whether it may still be under way.
   uint16_t busyReads = 0U;                                        // Status reads still to answer busy.
   bool writeEnabled = false;                                      // Write-enable latch.
   bool notResponding = false;                                     // Drive every status read all ones.

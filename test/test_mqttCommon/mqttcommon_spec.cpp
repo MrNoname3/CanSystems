@@ -165,6 +165,24 @@ bool test_end_to_end_file_routes_to_ota_target() {
   END_IT
 }
 
+bool test_a_finished_file_is_dealt_with_before_the_next_begin() {
+  IT("a file found good goes to its target even when the next upload begins at once");
+  resetEnv();
+  Connectivity conn;
+  MqttCommon mc(conn, "common");
+  deliver(mc, R"({"name":"/canAlertFw.bin","fileSize":3,"md5":"900150983cd24fb0d6963f7d28e17f72"})");
+  deliver(mc, R"({"piece":0,"data":"YWJj"})");
+  (void)mc.run();                                          // CHECK: read + hash
+  (void)mc.run();                                          // CHECK: real MD5 matches
+  deliver(mc, R"({"binId":"native_test","name":"espFirmware","fileSize":3,"md5":"900150983cd24fb0d6963f7d28e17f72"})");
+  IS_TRUE(MqttBase::lastResponse == MqttBase::Response::ACK);
+  (void)mc.run();
+  IS_EQUAL(ResetHandler::restartCount, 0);                 // the firmware has not arrived yet
+  alertTarget.poll();
+  IS_TRUE(alertTarget.triggered);
+  END_IT
+}
+
 bool test_firmware_is_rebooted_into_for_the_name_it_carries() {
   IT("what the device reboots into follows the name being written");
   resetEnv();
@@ -344,6 +362,7 @@ int main() {
   test_file_piece_stored();
   test_unknown_json_no_response();
   test_end_to_end_file_routes_to_ota_target();
+  test_a_finished_file_is_dealt_with_before_the_next_begin();
   test_firmware_is_rebooted_into_for_the_name_it_carries();
   test_firmware_without_a_binid_is_refused();
   test_a_config_file_carrying_a_binid_is_not_rebooted_into();
