@@ -537,11 +537,11 @@ int32_t ieee80211_output_pbuf(void* netif, void* p) {
 void ieee80211_send_setup(uint8_t* vif, void* m, uint8_t type, int32_t tid, const uint8_t* sa, const uint8_t* da, const uint8_t* bssid) {
   uint8_t* node = field<uint8_t*>(vif, 0x90);
   const int8_t mode = field<int8_t>(vif, 0xc8);
+  if(node == nullptr) { node = field<uint8_t*>(vif, (mode == 0) ? 0x94 : 0x98); }   // no network yet: the interface's own counts
   uint8_t* const wh = field<uint8_t*>(m, 0x10);
   wh[0] = type;
   if((type & 0x0cU) == 8U) {
     if(mode == 0) {
-      if(node == nullptr) { node = field<uint8_t*>(vif, 0x94); }
       wh[1] = 1;
       memcpy(wh + 4, bssid, 6);
       memcpy(wh + 10, sa, 6);
@@ -553,7 +553,6 @@ void ieee80211_send_setup(uint8_t* vif, void* m, uint8_t type, int32_t tid, cons
       memcpy(wh + 16, sa, 6);
     }
   } else {
-    if(mode == 0 && node == nullptr) { node = field<uint8_t*>(vif, 0x94); }
     wh[1] = 0;
     memcpy(wh + 4, da, 6);
     memcpy(wh + 10, sa, 6);
@@ -561,6 +560,7 @@ void ieee80211_send_setup(uint8_t* vif, void* m, uint8_t type, int32_t tid, cons
   }
   wh[2] = 0;
   wh[3] = 0;
+  field<uint16_t>(wh, 22) = 0U;                   // a pooled buffer has its last frame's
   if(node != nullptr) {
     uint16_t& counter = field<uint16_t>(node, 0x7c + 2U * static_cast<uint32_t>(tid));
     field<uint16_t>(wh, 22) = static_cast<uint16_t>(counter << 4);
