@@ -1279,32 +1279,45 @@ extern "C" int LLVMFuzzerInitialize(int*, char***) {
   return 0;
 }
 
+namespace {
+  void runInput(const uint8_t* p, size_t n) {
+    worldRestore(0);
+    In in = { p, n };
+    const uint32_t begun = worldNow();              // a quarter of an hour: the heap gives no address out twice, and runs out
+    for(uint32_t steps = 0U; in.n != 0U && steps < 64U && worldNow() - begun < 900000000U; steps++) {
+      step(in);
+      if(unseen && in.n != 0U) { continue; }
+      worldRun();
+      if(pmc[54] != 0U || pmc[55] != 0U || pmc[56] != 0U) { broken("a null frame counted as out when none is"); }
+      const uint8_t* const vif = *reinterpret_cast<uint8_t* const*>(g_ic + 0x10);
+      if(Esp8266Wpa::status().completed && (vif == nullptr || *reinterpret_cast<uint8_t* const*>(vif + 0x90) == nullptr)) { broken("a link outlives its access point's node"); }
+      if(linkUpEarly()) { broken("a protected network's link up without a handshake"); }
+      const uint8_t* const softAp = *reinterpret_cast<uint8_t* const*>(g_ic + 0x14);
+      if(softAp != nullptr && (softAp[0xd3] & 1U) != 0U && (wifi_get_opmode() & SOFTAP_MODE) == 0U) { broken("the soft AP runs in a mode without one"); }
+      wifi_country_t country = {};
+      (void)wifi_get_country(&country);
+      if(country.schan == 0U || country.nchan == 0U || country.schan + country.nchan > 15U) { broken("a country in force without channels"); }
+    }
+    // A scan or a probe takes the radio off the home channel and brings it back: the longest, a
+    // passive scan of all channels, within 5.1 seconds.
+    for(uint32_t tenths = 0U; chm_check_same_channel() == 0; tenths++) {
+      if(tenths == 60U) { broken("the radio is left off its home channel"); }
+      worldAdvance(100000U);
+    }
+    if(g_ic[0x208] == 1U) {                         // a channel switch announced: its timer must be running
+      if(!timerRuns(cnx_csa_fn)) { broken("a channel switch is pending for ever"); }
+    }
+  }
+}   // namespace
+
+// Twice, with other bytes in the memory nobody has written: what goes on the air is the same.
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* p, size_t n) {
-  worldRestore(0);
-  In in = { p, n };
-  const uint32_t begun = worldNow();              // a quarter of an hour: the heap gives no address out twice, and runs out
-  for(uint32_t steps = 0U; in.n != 0U && steps < 64U && worldNow() - begun < 900000000U; steps++) {
-    step(in);
-    if(unseen && in.n != 0U) { continue; }
-    worldRun();
-    if(pmc[54] != 0U || pmc[55] != 0U || pmc[56] != 0U) { broken("a null frame counted as out when none is"); }
-    const uint8_t* const vif = *reinterpret_cast<uint8_t* const*>(g_ic + 0x10);
-    if(Esp8266Wpa::status().completed && (vif == nullptr || *reinterpret_cast<uint8_t* const*>(vif + 0x90) == nullptr)) { broken("a link outlives its access point's node"); }
-    if(linkUpEarly()) { broken("a protected network's link up without a handshake"); }
-    const uint8_t* const softAp = *reinterpret_cast<uint8_t* const*>(g_ic + 0x14);
-    if(softAp != nullptr && (softAp[0xd3] & 1U) != 0U && (wifi_get_opmode() & SOFTAP_MODE) == 0U) { broken("the soft AP runs in a mode without one"); }
-    wifi_country_t country = {};
-    (void)wifi_get_country(&country);
-    if(country.schan == 0U || country.nchan == 0U || country.schan + country.nchan > 15U) { broken("a country in force without channels"); }
-  }
-  // A scan or a probe takes the radio off the home channel and brings it back: the longest, a
-  // passive scan of all channels, within 5.1 seconds.
-  for(uint32_t tenths = 0U; chm_check_same_channel() == 0; tenths++) {
-    if(tenths == 60U) { broken("the radio is left off its home channel"); }
-    worldAdvance(100000U);
-  }
-  if(g_ic[0x208] == 1U) {                         // a channel switch announced: its timer must be running
-    if(!timerRuns(cnx_csa_fn)) { broken("a channel switch is pending for ever"); }
-  }
+  worldFill(0xa5U);
+  worldCompare(false);
+  runInput(p, n);
+  worldFill(0x3cU);
+  worldCompare(true);
+  runInput(p, n);
+  worldCompareEnd();
   return 0;
 }

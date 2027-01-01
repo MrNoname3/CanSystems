@@ -61,6 +61,7 @@ namespace {
   uint32_t top = arena;
   int32_t failNth;
   uint32_t liveBytes;
+  uint8_t fillByte = 0xa5U;
 
   void* take(size_t n, bool zero, const char* file = nullptr, int32_t line = 0, const void* by = nullptr) {
     if(failNth > 0 && --failNth == 0) { return nullptr; }
@@ -69,7 +70,7 @@ namespace {
     uint8_t* const p = reinterpret_cast<uint8_t*>(top + 16U);
     top = (top + 16U + static_cast<uint32_t>(n) + 16U + 7U) & ~7U;
     ASAN_UNPOISON_MEMORY_REGION(p, n);
-    memset(p, zero ? 0 : 0xa5, n);
+    memset(p, zero ? 0 : fillByte, n);
     blocks[blockCount++] = { p, static_cast<uint32_t>(n), false, by, nullptr, file, line };
     liveBytes += static_cast<uint32_t>(n);
     return p;
@@ -106,6 +107,43 @@ namespace {
       fprintf(stderr, ", freed %s", text);
     }
     fprintf(stderr, "\n");
+  }
+
+  // The stack below the caller, which its next calls find in the variables they do not set.
+  __attribute__((no_sanitize("address"), noinline)) void fillStack() {
+    uint8_t below[8192];
+    void* to = below;
+    size_t n = sizeof(below);
+    asm volatile("rep stosb" : "+D"(to), "+c"(n) : "a"(fillByte) : "memory");
+  }
+
+  // --- The frames of two runs --------------------------------------------------------------------
+  uint8_t kept[1U << 20U];
+  size_t keptLength, comparedLength;
+  bool keeping, comparing;
+
+  void compareFrame(const uint8_t* frame, size_t n) {
+    if(keeping) {
+      if(keptLength + n + 2U > sizeof(kept)) {
+        keeping = false;
+        return;
+      }
+      kept[keptLength] = static_cast<uint8_t>(n);
+      kept[keptLength + 1U] = static_cast<uint8_t>(n >> 8U);
+      memcpy(&kept[keptLength + 2U], frame, n);
+      keptLength += n + 2U;
+    } else if(comparing && comparedLength < keptLength) {
+      const uint8_t* const k = &kept[comparedLength];
+      const size_t m = k[0] | (static_cast<size_t>(k[1]) << 8U);
+      size_t at = 0U;
+      while(at < n && at < m && k[2U + at] == frame[at]) { at++; }
+      if(n != m || at != n) {
+        fprintf(stderr, "frame %02x%02x of %zu and %zu bytes differs from byte %zu\n", frame[0], frame[1], m, n, at);
+        for(size_t i = 0U; i < n; i++) { fprintf(stderr, "%s%02x%s", i % 32U == 0U ? "\n" : "", frame[i], i < m && k[2U + i] == frame[i] ? " " : "*"); }
+        die("\na frame depends on memory nobody has written");
+      }
+      comparedLength += m + 2U;
+    }
   }
 
   // --- Tasks and interrupts --------------------------------------------------------------------
@@ -150,6 +188,7 @@ namespace {
   void macInterrupt(uint32_t causes, uint32_t txStatus) {
     REG(mac + 0x220U) = causes;
     REG(mac + 0x284U) = txStatus;
+    fillStack();
     s.isrs[0].fn(s.isrs[0].argument, nullptr);
     REG(mac + 0x220U) = 0U;
   }
@@ -182,6 +221,7 @@ namespace {
       const size_t read = (sent->first->control >> 12U) & 0xfffU, whole = static_cast<size_t>(sent->headerLength) + sent->length;
       if(worldVerbose && read != whole) { fprintf(stderr, "tx: dma %zu, length %zu\n", read, whole); }
       const bool hardware = (controlOf(sent)->flags & 0x40U) != 0U && (sent->first->buffer[1] & 0x40U) != 0U;
+      compareFrame(sent->first->buffer, read - (hardware ? 12U : 4U));
       onAir(sent->first->buffer, read - (hardware ? 12U : 4U), sent);
     }
     static const uint32_t codes[] = { 0U, 5U, 5U, 5U, 5U };
@@ -199,6 +239,7 @@ namespace {
       if(t.fetch == t.length) { t.fetch = 0U; }
       t.used--;
       if(t.used == 0U) { t.pending = false; }
+      fillStack();
       t.fn(&e);
       return true;
     }
@@ -290,6 +331,18 @@ void worldBoot() {
   worldRun();
 }
 
+void worldFill(uint8_t value) { fillByte = value; }
+void worldCompare(bool second) {
+  if(!second) { keptLength = 0U; }
+  comparedLength = 0U;
+  keeping = !second;
+  comparing = second;
+}
+void worldCompareEnd() {
+  if(comparing && comparedLength != keptLength) { die("frames depend on memory nobody has written: some were not sent"); }
+  comparing = false;
+}
+
 uint32_t worldNow() { return static_cast<uint32_t>(s.us); }
 void worldFailAlloc(int32_t nth) { failNth = nth; }
 void worldTxResult(uint8_t code, uint8_t count) {
@@ -368,6 +421,7 @@ void worldAdvance(uint32_t microseconds) {
     if(alarm) {
       s.fired = true;
       s.firedAt = alarmAt;
+      fillStack();
       if(s.isrs[10].fn != nullptr) { s.isrs[10].fn(s.isrs[10].argument, nullptr); }
     }
     worldRun();
@@ -402,7 +456,7 @@ bool worldReceive(const uint8_t* rx, const uint8_t* frame, size_t length, bool s
   const size_t size = (d->control & 0xfffU);
   if(size != rxBufferSize) { return false; }     // the terminator
   if(length + 12U > size) { length = size - 12U; }
-  memset(d->buffer, 0x5a, size);
+  memset(d->buffer, fillByte, size);
   memcpy(d->buffer, rx, 12U);
   memcpy(d->buffer + 12, frame, length);
   if(!sniffed) { ASAN_POISON_MEMORY_REGION(d->buffer + 12U + length, size - 12U - length); }
@@ -426,6 +480,7 @@ uint32_t fuzzRandom() {
 
 // Hooks copy.py puts into the driver.
 void fuzzGiveBack(uint8_t* buffer, uint32_t size) { ASAN_UNPOISON_MEMORY_REGION(buffer, size); }
+void fuzzFill(uint8_t* buffer, uint32_t size) { memset(buffer, fillByte, size); }
 void fuzzTransmit(uint32_t index) {
   if(worldVerbose) { fprintf(stderr, "queue %u on\n", index); }
   s.txPending |= 1U << index;
