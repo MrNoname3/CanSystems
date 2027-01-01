@@ -1,6 +1,9 @@
 // The real Connectivity as the ESP32 builds it, on a scripted broker. What both parts share is
 // tested in test_connectivity; here is what the ESP32 does its own way: the clock's first setting,
 // the suites and the dates of the broker's certificate.
+#define ESP32
+#include "sync.hpp"          // With the real mutex, unlike the other suites.
+#undef ESP32
 #include "bootProgress.hpp"
 #include "common.hpp"
 #include "configHandler.hpp"
@@ -12,7 +15,6 @@
 #include "rtcStore.hpp"
 #include "taskHandler.hpp"
 #include "wdtHandler.hpp"
-#include "sync.hpp"
 #include <Arduino.h>
 #include <PubSubClient.h>
 
@@ -96,11 +98,93 @@ bool test_the_limits_come_before_the_watchdog() {
   END_IT
 }
 
+bool test_the_client_is_touched_under_the_lock_only() {
+  IT("everything another task may call holds the lock while it uses the client, and gives it back");
+  resetEsp32();
+  static uint32_t unguarded = 0U;
+  static uint32_t touched = 0U;
+  unguarded = touched = 0U;
+  const auto touch = []() -> void {
+    touched++;
+    if(ShimSemaphorePool::recursiveHeld == 0U) { unguarded++; }
+  };
+  ScriptedBroker::takesWrite = []() -> bool {
+    touched++;
+    if(ShimSemaphorePool::recursiveHeld == 0U) { unguarded++; }
+    return true;
+  };
+  ScriptedBroker::whileSilent = touch;
+  ScriptedBroker::duringConnect = touch;
+  class Talker final : public MqttBase {
+  public:
+    explicit Talker(Connectivity& connectivity) :
+      MqttBase(connectivity, "probe") {}
+    [[nodiscard]] bool init() override { return true; }
+    [[nodiscard]] bool run() override {
+      return sendMessage("{}") && sendReply("{}") && sendResponse(Response::ACK) && sendRetainedSubtopic("probe/state", "{}") &&
+             doPublishEntityDiscovery(HADiscovery::EntityConfig::sensor("probe", "{{ value_json.t }}"));
+    }
+    void messageArrivedCallback(JsonVariant /*message*/) override { (void)sendResponse(Response::ACK); }
+  };
+  NetworkHandler network;
+  Connectivity connectivity(network, nullptr, armWatchdog);
+  Talker talker(connectivity);
+  IS_TRUE(connectivity.init());
+  IS_EQUAL(ShimSemaphorePool::recursiveHeld, 0U);
+  ScriptedBroker broker;
+  broker.publish("iot/stod/aabbccddeeff/probe", "{}", false);
+  runFor(connectivity, 60U);                                        // Long enough for a ping.
+  touched = 0U;
+  IS_TRUE(talker.run());
+  IS_EQUAL(touched, 5U);
+  IS_TRUE(connectivity.publishRaw("topic", "{}", false));
+  connectivity.shutdownMqtt();
+  IS_EQUAL(touched, 8U);                                            // One publish, a goodbye and the DISCONNECT.
+  IS_EQUAL(unguarded, 0U);
+  IS_EQUAL(ShimSemaphorePool::recursiveHeld, 0U);
+  END_IT
+}
+
+bool test_an_entity_is_built_under_the_lock() {
+  IT("the shared buffer an entity is built in belongs to one task until the entity has gone out");
+  resetEsp32();
+  NetworkHandler network;
+  Connectivity connectivity(network, nullptr, armWatchdog);
+  IS_TRUE(connectivity.init());
+  static uint32_t depth = 0U;
+  ScriptedBroker::takesWrite = []() -> bool {
+    depth = ShimSemaphorePool::recursiveHeld;
+    return true;
+  };
+  const HADiscovery::EntityConfig config = HADiscovery::EntityConfig::sensor("probe", "{{ value_json.t }}");
+  IS_TRUE(connectivity.publishEntityDiscovery("probe", config));
+  IS_EQUAL(depth, 2U);                                              // Taken around the building, and again around the publish.
+  depth = 0U;
+  IS_TRUE(connectivity.publishSubDeviceEntityDiscovery("probe", config, { "id", "name", "1", "topic", "probe", "hw", false }));
+  IS_EQUAL(depth, 2U);
+  END_IT
+}
+
+bool test_no_start_without_a_lock() {
+  IT("does not start when there was no memory for the lock");
+  resetEsp32();
+  NetworkHandler network;
+  ShimSemaphorePool::createFails = true;
+  Connectivity connectivity(network, nullptr, armWatchdog);
+  ShimSemaphorePool::createFails = false;
+  IS_FALSE(connectivity.init());
+  IS_EQUAL(ScriptedBroker::connects, 0U);
+  END_IT
+}
+
 int main() {
   SUITE("Connectivity (ESP32)");
   test_connects_with_a_checked_certificate();
   test_expired_certificate_gets_no_credentials();
   test_start_waits_for_the_clock();
   test_the_limits_come_before_the_watchdog();
+  test_the_client_is_touched_under_the_lock_only();
+  test_an_entity_is_built_under_the_lock();
+  test_no_start_without_a_lock();
   FINISH
 }
