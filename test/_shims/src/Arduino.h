@@ -67,6 +67,8 @@ void setAnalogReadValue(uint16_t val);
 uint8_t getDigitalWriteValue(uint8_t pin);
 uint8_t getPinMode(uint8_t pin);
 void triggerInterrupt(uint8_t pin);    // Fires the handler stored by attachInterrupt(), if any.
+/// @brief Whether the code is between noInterrupts() and interrupts().
+bool areInterruptsOff();
 void resetGpioState();
 
 /// @brief One level the pin was driven to, and how long it was held there.
