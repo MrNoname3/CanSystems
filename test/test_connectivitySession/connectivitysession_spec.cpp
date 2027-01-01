@@ -573,6 +573,50 @@ bool test_every_answer_goes_where_the_command_came_from() {
   END_IT
 }
 
+bool test_a_command_waits_for_the_publish_it_came_during() {
+  IT("a command whose end arrives while something is published is delivered after it, once");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  Answerer probe(connectivity, "probe");
+  IS_TRUE(connectivity.init());
+  ScriptedBroker broker;
+  broker.publish("iot/stod/aabbccddeeff/probe", R"({"cmd":"a"})", false);
+  const std::vector<uint8_t> rest(ScriptedBroker::toClient.end() - 5, ScriptedBroker::toClient.end());
+  ScriptedBroker::toClient.resize(ScriptedBroker::toClient.size() - rest.size());
+  runFor(connectivity, 1U);
+  IS_TRUE(probe.commands.empty());
+  ScriptedBroker::toClient.insert(ScriptedBroker::toClient.end(), rest.begin(), rest.end());
+  IS_TRUE(connectivity.sendMqttMessage("other", R"({"t":1})"));
+  IS_TRUE(probe.commands.empty());                                  // Its publisher may be in the middle of anything.
+  IS_EQUAL(countSent(R"(other{"t":1})"), 1U);
+  runFor(connectivity, 3U);
+  IS_TRUE((probe.commands == std::vector<std::string>{ "a" }));
+  IS_EQUAL(countSent(R"(iot/dtos/aabbccddeeff/probe{"type":1,"cmd":7,"err":0})"), 1U);
+  END_IT
+}
+
+bool test_commands_wait_for_the_start_to_end() {
+  IT("commands that come before the subscription is confirmed wait until every task has started");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  Answerer probe(connectivity, "probe");
+  ScriptedBroker::duringSubscribe = []() -> void {
+    ScriptedBroker broker;
+    for(const char* const command : { R"({"cmd":"a"})", R"({"cmd":"b"})", R"({"cmd":"c"})" }) {
+      broker.publish("iot/stod/aabbccddeeff/probe", command, false);
+    }
+  };
+  const LogReader log;
+  IS_TRUE(connectivity.init());
+  IS_TRUE(probe.commands.empty());
+  runFor(connectivity, 3U);
+  IS_TRUE((probe.commands == std::vector<std::string>{ "a", "b" }));
+  IS_TRUE(log.has("Dropped, too many at once: \"probe\""));
+  END_IT
+}
+
 bool test_what_reaches_no_handler() {
   IT("an envelope to nobody is refused, a plain message to nobody and a broken one are ignored");
   resetSession();
@@ -667,6 +711,8 @@ int main() {
   test_an_entity_that_cannot_be_sent_stops_no_other();
   test_an_envelope_reaches_its_handler();
   test_every_answer_goes_where_the_command_came_from();
+  test_a_command_waits_for_the_publish_it_came_during();
+  test_commands_wait_for_the_start_to_end();
   test_what_reaches_no_handler();
   test_a_handler_without_a_valid_subtopic_is_named();
   test_refuses_a_topic_that_does_not_fit();

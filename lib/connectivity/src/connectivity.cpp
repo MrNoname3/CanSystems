@@ -3,6 +3,7 @@
 #include "bootProgress.hpp"                                         /// Records how far startup got.
 #include "rtcStore.hpp"                                             /// Storage that survives a reset.
 #include <time.h>
+#include <utility>                                                  /// std::move for the documents kept.
 
 #ifdef ESP32
 #include <esp_sntp.h>
@@ -235,7 +236,12 @@ void Connectivity::setupMqttClient() {
       Logger::get()->printf_P(PSTR("[MQTT] Parsing failed for: \"%s\" -> %s\r\n"), subtopic, reinterpret_cast<const char*>(parsingError.f_str()));
       return;
     }
-    deliverMessage(subtopic, payloadJson);
+    // The client reads on while it publishes or subscribes too, and whoever called that is not done.
+    if(deliveringNow) {
+      deliverMessage(subtopic, payloadJson);
+    } else {
+      holdMessage(subtopic, std::move(payloadJson));
+    }
   });
   // List message handlers.
   Logger::get()->printf_P(PSTR("[MQTT] Message handlers:\r\n"));
@@ -351,7 +357,11 @@ bool Connectivity::run() {
     mqttState = actualMqttState;
   }
 
-  if(mqttClient.loop()) {
+  deliverHeldMessages();
+  deliveringNow = true;
+  const bool sessionAlive = mqttClient.loop();
+  deliveringNow = false;
+  if(sessionAlive) {
     backoff.startWait(actualTime);
   } else {
     updateOnlineState(false);                                       // Before the attempt, which may bring the link back in this same pass.
@@ -496,6 +506,24 @@ bool Connectivity::publishSubDeviceEntityDiscovery(const char* subtopic, const H
   return haDiscovery.publishSubDeviceEntity(subtopic, config, subDevConfig);
 }
 
+void Connectivity::holdMessage(const char* arrivedOn, JsonDocument&& message) {
+  if(heldCount >= maxHeldMessages) {
+    Logger::get()->printf_P(PSTR("[MQTT] Dropped, too many at once: \"%s\"\r\n"), arrivedOn);
+    return;
+  }
+  HeldMessage& held = heldMessages[heldCount++];
+  strlcpy(held.subtopic, arrivedOn, sizeof(held.subtopic));
+  held.body = std::move(message);
+}
+
+void Connectivity::deliverHeldMessages() {
+  for(uint8_t i = 0U; i < heldCount; i++) {
+    JsonDocument message(std::move(heldMessages[i].body));          // Its memory goes with the delivery.
+    deliverMessage(heldMessages[i].subtopic, message);
+  }
+  heldCount = 0U;
+}
+
 void Connectivity::deliverMessage(const char* arrivedOn, JsonVariant message) {
   const MessageRoute::Route route = MessageRoute::resolve(arrivedOn, message);
   if(route.target == nullptr) {
@@ -514,8 +542,8 @@ void Connectivity::deliverMessage(const char* arrivedOn, JsonVariant message) {
     return;
   }
 
-  // A plain member is enough: deliveries all come out of mqttClient.loop(), under the same lock
-  // as every publish, so they never overlap.
+  // A plain member is enough: deliveries all come out of run(), under the same lock as every
+  // publish, so they never overlap.
   replySubtopic = arrivedOn;
   messageHandler->messageArrivedCallback(route.body);
   replySubtopic = nullptr;

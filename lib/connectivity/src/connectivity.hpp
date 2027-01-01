@@ -103,7 +103,8 @@ public:
   /// lock: the string lives for no longer than the delivery does.
   [[nodiscard]] const char* getReplySubtopic() const { return replySubtopic; }
 
-  /// @brief Hands one parsed message to the handler it belongs to.
+  /// @brief Hands one parsed message to the handler it belongs to. Called from `run()` only, so that
+  /// a handler never gets a message while it, or any other, is in the middle of publishing.
   /// @details A message naming a `to` subtopic is delivered to that handler instead of the one
   /// the subscription matched. The envelope is opened once and never re-routed.
   /// @param arrivedOn Subtopic the message was published to.
@@ -232,6 +233,14 @@ private:
   /// @brief Points the MQTT client at the broker and installs the receive callback.
   void setupMqttClient();
 
+  /// @brief Keeps a message for the next `run()`; one more than there is room for is dropped.
+  /// @param arrivedOn Subtopic the message was published to.
+  /// @param message The parsed payload, taken over.
+  void holdMessage(const char* arrivedOn, JsonDocument&& message);
+
+  /// @brief Delivers the messages kept since the last `run()`, in the order they came.
+  void deliverHeldMessages();
+
   /// @brief Applies the "haDiscovery" config key to the discovery publisher.
   void applyHaDiscoveryToggle();
 
@@ -306,6 +315,13 @@ private:
   /// under-reports the outage by the whole handshake.
   void publishDisconnectDiag();
 
+  /// @brief A message that came while it could not be delivered.
+  struct HeldMessage {
+    char subtopic[MqttTopics::getSubtopicSize()] = { '\0' };        // Subtopic it was published to.
+    JsonDocument body;                                              // The parsed payload.
+  };
+  static constexpr uint8_t maxHeldMessages = 2U;                    // A publish can bring one; only a subscribe could bring more.
+
   NetworkHandler& networkHandler;                                   // Reference to the network handler.
 #ifdef ESP8266
   SmallBufferTlsClient<WiFiClientSecure> tcpClient;                 // Secure TCP client for MQTT connections.
@@ -331,6 +347,9 @@ private:
 #endif
   IntrusiveList<MqttBase> handlerList;                              // Registered MQTT message handlers, keyed by subtopic.
   const char* replySubtopic = nullptr;                              // Where the delivery in progress should be answered; null between deliveries.
+  HeldMessage heldMessages[maxHeldMessages];                        // Messages waiting for the next run().
+  uint8_t heldCount = 0U;                                           // How many of them there are.
+  bool deliveringNow = false;                                       // Whether what the client reads is delivered at once.
   HADiscovery haDiscovery;                                          // HA auto-discovery handler; holds device name and all HA infrastructure.
 };
 

@@ -88,6 +88,7 @@ public:
     stallsAfter = SIZE_MAX;
     takesWrite = nullptr;
     duringConnect = nullptr;
+    duringSubscribe = nullptr;
     duringStall = nullptr;
     whileSilent = nullptr;
   }
@@ -96,6 +97,7 @@ public:
   static inline bool reachable = true;                              // Whether a connect() goes through.
   static inline bool up = false;
   static inline void (*duringConnect)() = nullptr;                  // Called in every connect().
+  static inline void (*duringSubscribe)() = nullptr;                // Called for every SUBSCRIBE, before it is answered.
   static inline void (*duringStall)() = nullptr;                    // Called in every write() that takes nothing.
   static inline bool (*takesWrite)() = nullptr;                     // Called in every write(); whether it takes anything.
   static inline void (*whileSilent)() = nullptr;                    // Called when the client looks for bytes and there are none.
@@ -128,7 +130,10 @@ private:
     sent.emplace_back(packet.begin(), packet.begin() + static_cast<std::ptrdiff_t>(header + length));
     switch(packet[0] & 0xF0U) {
       case 0x10U: reply({ 0x20U, 0x02U, 0x00U, connAck }); break;
-      case 0x80U: reply({ 0x90U, 0x03U, packet[header], packet[header + 1U], subAck }); break;
+      case 0x80U: {
+        if(duringSubscribe != nullptr) { duringSubscribe(); }
+        reply({ 0x90U, 0x03U, packet[header], packet[header + 1U], subAck });
+      } break;
       case 0xC0U: reply({ 0xD0U, 0x00U }); break;
       default: break;
     }
