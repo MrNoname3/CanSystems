@@ -12,6 +12,7 @@ class RfHandler final : public MqttBase {
 private:
   static constexpr uint8_t dataOutBufSize = 116U;                   // Size of the buffer used for outgoing MQTT data messages.
   static constexpr uint8_t dataCheckTime = 100U;                    // Minimum time interval (in milliseconds) for considering redundant RF data as new one.
+  static constexpr uint8_t recentCodes = 4U;                        // Codes whose repeats are told apart when they come mixed.
   // Reports that may go out in a row, and the time (in milliseconds) that earns one more: anybody
   // in radio range can send any number of different codes, and each report is an MQTT message.
   static constexpr uint32_t reportBurst = 20U;
@@ -92,6 +93,23 @@ private:
       pulseLength(pulseLength) {}
   };
 
+  /// @brief A reported code, and when it was last heard.
+  struct Heard {
+    RfData code;
+    uint32_t time = 0U;
+  };
+
+  /// @brief Finds a code heard so recently that this is the same press of a button.
+  /// @param code The code received.
+  /// @param actualTime The current time in milliseconds.
+  /// @return Its place among the recent ones, or `nullptr` when it is a new one.
+  Heard* findRecent(const RfData& code, uint32_t actualTime);
+
+  /// @brief Remembers a reported code in place of the one heard the longest time ago.
+  /// @param code The code reported.
+  /// @param actualTime The current time in milliseconds.
+  void remember(const RfData& code, uint32_t actualTime);
+
   /// @brief Takes one of the reports that may go out now.
   /// @param actualTime The current time in milliseconds.
   /// @return `true` if there was one; `false` when a received frame is to be dropped.
@@ -104,8 +122,7 @@ private:
   RCSwitch rfTransceiver;                                     // RF driver object for sending and receiving RF signals.
   const uint8_t rfRxPin;                                      // GPIO pin connected to the RF receiver.
   const uint8_t rfTxPin;                                      // GPIO pin connected to the RF transmitter.
-  RfData lastRfData;                                          // Last received RF data for duplicate filtering.
-  uint32_t dataCheckTimer = 0U;                               // Timer for filtering out repeated RF data.
+  Heard recent[recentCodes];                                  // Reported codes, for filtering out their repeats.
   uint32_t reportsLeft = reportBurst;                         // Reports that may go out without waiting.
   uint32_t reportTimer = 0U;                                  // When the last of them was earned.
   CircularBuffer<RfData, pendingTxQueueSize> pendingTx;       // Commands waiting to be transmitted from run().

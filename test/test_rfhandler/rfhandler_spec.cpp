@@ -88,6 +88,33 @@ bool test_different_frame_within_window_passes() {
   END_IT
 }
 
+bool test_the_repeats_of_two_remotes_are_told_apart() {
+  IT("two remotes whose repeats come mixed are each published once, until one is pressed again");
+  resetEnv();
+  Connectivity conn;
+  RfHandler rf(conn, "rf433", RX_PIN, TX_PIN);
+  Task& task = rf;
+  uint32_t now = 1000U;
+  for(uint8_t i = 0U; i < 10U; i++) {
+    RCSwitch::injectReceived(((i % 2U) == 0U) ? 555ULL : 777ULL, 24U, 1U, 320U);
+    now += 45U;
+    setFakeMillis(now);
+    IS_TRUE(task.run());
+  }
+  IS_EQUAL(MqttBase::messageCount, 2);
+  for(uint8_t i = 0U; i < 4U; i++) {                 // one of them stays on the air
+    now += 45U;
+    setFakeMillis(now);
+    RCSwitch::injectReceived(777ULL, 24U, 1U, 320U);
+    IS_TRUE(task.run());
+  }
+  IS_EQUAL(MqttBase::messageCount, 2);
+  RCSwitch::injectReceived(555ULL, 24U, 1U, 320U);   // silent since, so this is a new press
+  IS_TRUE(task.run());
+  IS_EQUAL(MqttBase::messageCount, 3);
+  END_IT
+}
+
 bool test_a_flood_of_different_frames_is_limited() {
   IT("different frames in a flood are published up to a burst, then a few a second, and freely after a pause");
   resetEnv();
@@ -376,6 +403,7 @@ int main() {
   test_duplicate_within_window_is_filtered();
   test_duplicate_after_window_passes();
   test_different_frame_within_window_passes();
+  test_the_repeats_of_two_remotes_are_told_apart();
   test_a_flood_of_different_frames_is_limited();
   test_mqtt_message_transmits_rf();
   test_the_callback_itself_does_not_touch_the_transceiver();

@@ -28,23 +28,20 @@ bool RfHandler::run() {
                         rfTransceiver.getReceivedProtocol(), rfTransceiver.getReceivedDelay());
     rfTransceiver.resetAvailable();
 
-    // If timer is expired, clear old data to pass the next filter.
-    if(Time::hasElapsed(actualTime, dataCheckTimer, dataCheckTime)) {
-      lastRfData = RfData();
-    }
-
-    // Filter repeated data, and what comes faster than it may be reported.
-    const bool isNew = (lastRfData.data != actualRfData.data) || (lastRfData.bitLength != actualRfData.bitLength) || (lastRfData.protocol != actualRfData.protocol);
-    if(isNew && takeReport(actualTime)) {
+    // Filter repeated data, and what comes faster than it may be reported. A remote repeats its code
+    // for as long as its button is held, and another one's or a misread frame may come in between.
+    Heard* const repeated = findRecent(actualRfData, actualTime);
+    if(repeated != nullptr) {
+      repeated->time = actualTime;
+    } else if(takeReport(actualTime)) {
       char dataOut[dataOutBufSize] = { '\0' };
       const int32_t dataOutSize = snprintf_P(dataOut, sizeof(dataOut), rfMessageFrame, actualRfData.data, actualRfData.bitLength, actualRfData.protocol, actualRfData.pulseLength);
       const bool dataOutValid = (dataOutSize >= 0 && dataOutSize < static_cast<int32_t>(sizeof(dataOut)));
       reported = dataOutValid && MqttBase::sendMessage(dataOut);
       // Only a frame that was actually reported arms the filter, so one that could not go out is
       // published by the repeat that follows it rather than swallowed as a duplicate.
-      if(reported) { lastRfData = actualRfData; }
+      if(reported) { remember(actualRfData, actualTime); }
     }
-    dataCheckTimer = actualTime;
   }
   // One command per pass: transmitting is a blocking, timing-critical bit-bang, so a burst must
   // not hold the cooperative loop for several frames' air time in a row. Done after the receive
@@ -52,6 +49,23 @@ bool RfHandler::run() {
   // report did, which is somebody else's trouble and not the queue's.
   if(!pendingTx.isEmpty()) { transmitCommand(pendingTx.pop()); }
   return reported;
+}
+
+RfHandler::Heard* RfHandler::findRecent(const RfData& code, uint32_t actualTime) {
+  for(Heard& heard : recent) {
+    const bool isSame = (heard.code.data == code.data) && (heard.code.bitLength == code.bitLength) && (heard.code.protocol == code.protocol);
+    if(isSame && !Time::hasElapsed(actualTime, heard.time, dataCheckTime)) { return &heard; }
+  }
+  return nullptr;
+}
+
+void RfHandler::remember(const RfData& code, uint32_t actualTime) {
+  Heard* oldest = &recent[0];
+  for(Heard& heard : recent) {
+    if(Time::elapsedSince(actualTime, heard.time) > Time::elapsedSince(actualTime, oldest->time)) { oldest = &heard; }
+  }
+  oldest->code = code;
+  oldest->time = actualTime;
 }
 
 bool RfHandler::takeReport(uint32_t actualTime) {
