@@ -78,7 +78,7 @@ namespace {
     if(!kept && (broken == nullptr)) { broken = name; }
   }
 
-  uint32_t now = 1000U;
+  uint32_t now = 0U - (4U * 60000U);                                // millis() starts over soon after the first start.
   void pass(uint32_t ms) {
     now = millis() + ms;                                            // The models move the clock as well.
     setFakeMillis(now);
