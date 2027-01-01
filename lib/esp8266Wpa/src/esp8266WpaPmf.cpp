@@ -21,7 +21,7 @@ namespace Esp8266Wpa {
     constexpr uint16_t reasonClass2 = 6U;
     constexpr uint16_t reasonClass3 = 7U;
 
-    // Elapsed-time comparison that survives the millisecond counter wrapping.
+    // Whether `when` has come, for a time not further off than half the counter's range.
     bool reached(uint32_t now, uint32_t when) {
       return static_cast<int32_t>(now - when) >= 0;
     }
@@ -195,7 +195,7 @@ namespace Esp8266Wpa {
 
   void Pmf::startSaQuery(uint32_t nowMs) {
     if(saQueryCount > 0U) { return; }
-    if(triggered && !reached(nowMs, lastTrigger + saQueryHoldoffMs)) { return; }
+    if(triggered && (nowMs - lastTrigger < saQueryHoldoffMs)) { return; }
     triggered = true;
     lastTrigger = nowMs;
     saQueryStart = nowMs;
