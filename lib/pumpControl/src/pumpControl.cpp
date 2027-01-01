@@ -152,6 +152,9 @@ void PumpControl::handleStop() {
 void PumpControl::stopPump() {
   digitalWrite(pwmPin, LOW);
   rgbLed.clear();
+  // What flowed so far did so while the pump ran; the idle check counts from here.
+  clearFlowCounter();
+  errorCheckTimer = millis();
 }
 
 void PumpControl::handleError() {
