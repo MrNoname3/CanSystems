@@ -156,6 +156,29 @@ bool test_parse_packet_drains_one_buffer_per_call() {
   END_IT
 }
 
+bool test_reading_a_frame_takes_no_more_bytes_than_it_has() {
+  IT("a frame is read whole in one message: the status, one command, the header and the payload alone");
+  IS_TRUE(startController());
+  const uint8_t payload[8] = { 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U };
+  mcp2515.deliverExtendedFrame(1U, 0x0000002BU, payload, 8U);
+  (void)mcp2515.takeByteCount();
+  IS_EQUAL(CAN.parsePacket(), 8U);
+  IS_EQUAL(mcp2515.takeByteCount(), 2U + 1U + 5U + 8U);
+  uint8_t received[8] = { 0U };
+  IS_EQUAL(CAN.readBytes(received, sizeof(received)), sizeof(received));
+  IS_EQUAL(memcmp(received, payload, sizeof(payload)), 0);
+
+  mcp2515.deliverExtendedFrame(0U, 0x0000002BU, payload, 8U, true);   // a remote request carries no payload
+  IS_EQUAL(CAN.parsePacket(), 8U);
+  IS_TRUE(CAN.packetRtr());
+  IS_EQUAL(CAN.available(), 0);
+  IS_EQUAL(mcp2515.takeByteCount(), 2U + 1U + 5U);
+
+  IS_EQUAL(CAN.parsePacket(), 0U);
+  IS_EQUAL(mcp2515.takeByteCount(), 2U);                   // what an empty controller costs
+  END_IT
+}
+
 bool test_zero_length_frame_is_still_a_frame() {
   IT("a zero-length frame returns 0 from parsePacket() but reports a valid id");
   IS_TRUE(startController());
@@ -395,6 +418,7 @@ int main() {
   test_parse_packet_reports_nothing_when_no_frame_arrived();
   test_parse_packet_reads_an_extended_frame();
   test_parse_packet_drains_one_buffer_per_call();
+  test_reading_a_frame_takes_no_more_bytes_than_it_has();
   test_zero_length_frame_is_still_a_frame();
   test_an_empty_controller_leaves_no_frame_behind();
   test_no_interrupt_pin_attaches_no_handler();

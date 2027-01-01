@@ -1,8 +1,8 @@
 #pragma once
 // Host SPI stand-in wired to a register-level MCP2515 model.
 //
-// The MCP2515 driver only ever reaches the chip through four SPI commands (READ, WRITE,
-// BIT MODIFY, RESET), so a 128-byte register file plus that command decoding is enough to
+// The MCP2515 driver only ever reaches the chip through six SPI commands (READ, WRITE,
+// BIT MODIFY, RESET, READ STATUS, READ RX BUFFER), so a 128-byte register file plus that command decoding is enough to
 // exercise it natively. Most suites replace SPIFlash - the other SPI device in this project -
 // with its own fake (SPIFlash.h); a suite driving the real one attaches a SpiFlashModel here
 // instead, and the byte stream then goes wherever the chip-select line points.
@@ -95,12 +95,30 @@ public:
   /// @brief Starts a new SPI message; the next transferred byte is the command.
   void beginMessage() { byteIndex = 0U; }
 
+  /// @brief Ends the SPI message: READ RX BUFFER clears its buffer's receive flag here.
+  void endMessage() {
+    if((byteIndex != 0U) && isReadRxBuffer()) { registers[regCanIntf] &= static_cast<uint8_t>(~static_cast<uint32_t>(rxIntFlag(rxBufferRead()))); }
+    byteIndex = 0U;
+  }
+
+  /// @brief How many bytes went over the bus since the last call.
+  uint32_t takeByteCount() {
+    const uint32_t count = byteCount;
+    byteCount = 0U;
+    return count;
+  }
+
   /// @brief Feeds one byte of the SPI stream to the model and returns the byte it drives back.
   uint8_t transfer(uint8_t out) {
     uint8_t result = 0U;
     if(byteIndex == 0U) {
       command = out;
       if(command == cmdReset) { reset(); }
+    } else if(command == cmdReadStatus) {
+      // RX0IF and RX1IF sit at the same bits as in CANINTF; the transmit bits are not modelled.
+      result = static_cast<uint8_t>(registers[regCanIntf] & 0x03U);
+    } else if(isReadRxBuffer()) {
+      result = registers[static_cast<uint8_t>(rxCtrl(rxBufferRead()) + byteIndex) & 0x7FU];
     } else if(byteIndex == 1U) {
       address = static_cast<uint8_t>(out & 0x7FU);
     } else {
@@ -127,10 +145,16 @@ public:
       }
     }
     ++byteIndex;
+    ++byteCount;
     return result;
   }
 
 private:
+  /// @brief Whether the running command is READ RX BUFFER from SIDH on.
+  [[nodiscard]] bool isReadRxBuffer() const { return (command == cmdReadRxBuffer) || (command == (cmdReadRxBuffer + 4U)); }
+  /// @brief The receive buffer that READ RX BUFFER names.
+  [[nodiscard]] uint8_t rxBufferRead() const { return (command == cmdReadRxBuffer) ? 0U : 1U; }
+
   /// @brief Runs the transmit behaviour when a transmit buffer's control register is polled.
   void applyTxBehaviour(uint8_t target) {
     if((target != txCtrl(0U)) && (target != txCtrl(1U)) && (target != txCtrl(2U))) { return; }
@@ -144,11 +168,14 @@ private:
   static constexpr uint8_t cmdRead = 0x03U;
   static constexpr uint8_t cmdBitModify = 0x05U;
   static constexpr uint8_t cmdReset = 0xC0U;
+  static constexpr uint8_t cmdReadStatus = 0xA0U;
+  static constexpr uint8_t cmdReadRxBuffer = 0x90U;
 
   uint8_t registers[registerCount] = {};
   uint8_t command = 0U;
   uint8_t address = 0U;
   uint8_t byteIndex = 0U;
+  uint32_t byteCount = 0U;
   uint8_t bitModifyMask = 0U;
   TxBehaviour txBehaviour = TxBehaviour::Completes;
   uint32_t pollDurationMs = 0U;
@@ -162,7 +189,7 @@ public:
   void begin() {}
   void end() {}
   void beginTransaction(SPISettings /*settings*/);
-  void endTransaction() {}
+  void endTransaction() { mcp2515.endMessage(); }
   uint8_t transfer(uint8_t out);
   void usingInterrupt(uint8_t /*interruptNumber*/) {}
   void notUsingInterrupt(uint8_t /*interruptNumber*/) {}

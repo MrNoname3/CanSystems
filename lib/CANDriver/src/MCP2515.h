@@ -114,7 +114,7 @@ private:
   void handleInterrupt();
 
   [[nodiscard]] uint8_t readRegister(uint8_t address) const;
-  void readBurst(uint8_t address, uint8_t* data, uint8_t length) const;
+  [[nodiscard]] uint8_t readStatus() const;
   void modifyRegister(uint8_t address, uint8_t mask, uint8_t value) const;
   void writeRegister(uint8_t address, uint8_t value) const;
   void writeBurst(uint8_t address, const uint8_t* data, uint8_t length) const;

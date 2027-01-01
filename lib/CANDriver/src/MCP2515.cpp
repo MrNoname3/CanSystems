@@ -21,11 +21,21 @@ namespace {
   constexpr uint8_t flagRxm1  = 0x40U;
   constexpr uint8_t flagBukt  = 0x04U;
   constexpr uint8_t flagTxReq = 0x08U;
+
+  constexpr uint8_t cmdReadStatus = 0xA0U;
   // clang-format on
+
+  // Reads into data within a message that is already open.
+  void receiveSpi(uint8_t* data, uint8_t length) {
+    for(uint8_t i = 0U; i < length; i++) { data[i] = SPI.transfer(0x00U); }
+  }
 
   constexpr uint8_t flagRxnIe(uint8_t n) { return static_cast<uint8_t>(0x01U << n); }
   constexpr uint8_t flagRxnIf(uint8_t n) { return static_cast<uint8_t>(0x01U << n); }
   constexpr uint8_t flagTxnIf(uint8_t n) { return static_cast<uint8_t>(0x04U << n); }
+
+  // READ RX BUFFER, from the buffer's SIDH on.
+  constexpr uint8_t cmdReadRxBuffer(uint8_t n) { return static_cast<uint8_t>(0x90U + n * 4U); }
 
   // Filters 0..2 start at 0x00 and 3..5 at 0x10: the pin and control registers sit between them.
   constexpr uint8_t rxFilterBase(uint8_t n) { return static_cast<uint8_t>(n * 4U + ((n >= 3U) ? 4U : 0U)); }
@@ -50,8 +60,6 @@ namespace {
   constexpr uint8_t rxCtrlMode(uint8_t n, uint8_t mode) {
     return static_cast<uint8_t>(mode | ((n == 0U) ? flagBukt : 0U));
   }
-  constexpr uint8_t regRxBnSidh(uint8_t n) { return static_cast<uint8_t>(0x61U + n * 0x10U); }
-  constexpr uint8_t regRxBnD0(uint8_t n) { return static_cast<uint8_t>(0x66U + n * 0x10U); }
 } // namespace
 
 uint8_t MCP2515::begin(uint32_t baudRate) {
@@ -206,21 +214,25 @@ bool MCP2515::flushTx() const {
 }
 
 uint8_t MCP2515::parsePacket() {
-  const uint8_t intf = readRegister(regCanIntf);
+  const uint8_t status = readStatus();                              // Bits 0 and 1 are RX0IF and RX1IF.
 
   uint8_t n = 0U;
-  if((intf & flagRxnIf(0U)) != 0U) {
+  if((status & flagRxnIf(0U)) != 0U) {
     n = 0U;
-  } else if((intf & flagRxnIf(1U)) != 0U) {
+  } else if((status & flagRxnIf(1U)) != 0U) {
     n = 1U;
   } else {
     clearRxState();
     return 0U;
   }
 
-  // Read SIDH, SIDL, EID8, EID0, DLC in one burst (registers are consecutive).
+  // Header (SIDH, SIDL, EID8, EID0, DLC) and payload in one message: the controller clears the
+  // buffer's receive flag as CS goes up after READ RX BUFFER.
+  SPI.beginTransaction(spiSettings);
+  digitalWrite(csPin, LOW);
+  SPI.transfer(cmdReadRxBuffer(n));
   uint8_t header[5];
-  readBurst(regRxBnSidh(n), header, 5U);
+  receiveSpi(header, sizeof(header));
 
   const uint8_t sidh = header[0];
   const uint8_t sidl = header[1];
@@ -247,16 +259,10 @@ uint8_t MCP2515::parsePacket() {
   if(rxDlc > 8U) { rxDlc = 8U; } // Classic CAN: DLC 9..15 still means 8 data bytes; never overrun rxData[8].
   rxIndex = 0U;
 
-  if(rxRtr) {
-    rxLength = 0U;
-  } else {
-    rxLength = rxDlc;
-    if(rxLength > 0U) {
-      readBurst(regRxBnD0(n), rxData, rxLength);
-    }
-  }
-
-  modifyRegister(regCanIntf, flagRxnIf(n), 0x00U);
+  rxLength = rxRtr ? 0U : rxDlc;
+  receiveSpi(rxData, rxLength);
+  digitalWrite(csPin, HIGH);
+  SPI.endTransaction();
 
   return rxDlc;
 }
@@ -427,16 +433,15 @@ uint8_t MCP2515::readRegister(uint8_t address) const {
   return value;
 }
 
-void MCP2515::readBurst(uint8_t address, uint8_t* data, uint8_t length) const {
+uint8_t MCP2515::readStatus() const {
   SPI.beginTransaction(spiSettings);
   digitalWrite(csPin, LOW);
-  SPI.transfer(0x03U);
-  SPI.transfer(address);
-  for(uint8_t i = 0U; i < length; i++) {
-    data[i] = SPI.transfer(0x00U);
-  }
+  SPI.transfer(cmdReadStatus);
+  const uint8_t value = SPI.transfer(0x00U);
   digitalWrite(csPin, HIGH);
   SPI.endTransaction();
+
+  return value;
 }
 
 void MCP2515::modifyRegister(uint8_t address, uint8_t mask, uint8_t value) const {
