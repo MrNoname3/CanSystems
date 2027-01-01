@@ -1,5 +1,6 @@
 """Tests for the Wi-Fi fuzz runner: what it reads out of a libFuzzer log, and how it starts the container."""
 
+import subprocess
 from pathlib import Path
 
 import fuzz_wifi
@@ -15,6 +16,16 @@ def test_summary_lists_the_findings() -> None:
     log = "#9 NEW cov: 20\nINVARIANT a.cpp:3 x\nb.cpp:4: runtime error: shift\nSUMMARY: AddressSanitizer: x\nBase64: AAE=\n"
     assert fuzz_wifi.summary(log).splitlines()[1:] == [
         "  INVARIANT a.cpp:3 x", "  b.cpp:4: runtime error: shift", "  SUMMARY: AddressSanitizer: x", "  Base64: AAE="]
+
+
+@pytest.mark.parametrize(("log", "outcome"), [
+    ("#2077\tINITED cov: 1\n#9000\tDONE   cov: 2\n", 0),
+    ("#2077\tINITED cov: 1\n#2077\tDONE   cov: 1\n", 1),      # the time was up before the first new input
+    ("", 1),
+])
+def test_a_run_that_only_replays_its_corpus_fails(tmp_path: Path, log: str, outcome: int) -> None:
+    (tmp_path / "log-t1.txt").write_text(log)
+    assert fuzz_wifi.report("t", {1: subprocess.Popen(["true"])}, tmp_path) == outcome
 
 
 def test_the_container_has_no_network_and_cannot_write_the_repository() -> None:
