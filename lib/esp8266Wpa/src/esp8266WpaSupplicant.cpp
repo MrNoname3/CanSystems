@@ -201,6 +201,8 @@ namespace Esp8266Wpa {
   Supplicant::Outcome Supplicant::processMessage1(const uint8_t* key, bool wasProtected) {
     // Once the PTK is in use under PMF, a plaintext message 1 could only be forged (hostap).
     if(!wasProtected && ptkInstalled && association.pmf) { return Outcome::Ignored; }
+    // Message 4 is on its way out, and the keys go in behind it: anybody could have sent this one.
+    if(state == State::InstallPending) { return Outcome::Ignored; }
     if(renewSnonce) {
       callbacks.random(snonce, sizeof(snonce));
       renewSnonce = false;

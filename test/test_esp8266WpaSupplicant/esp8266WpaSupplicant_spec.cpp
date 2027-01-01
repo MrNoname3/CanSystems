@@ -1125,19 +1125,25 @@ bool test_snonce_lifetime() {
 }
 
 bool test_message1_before_message4_left() {
-  IT("does not install the keys of a message 3 when a new handshake began before message 4 left");
+  IT("keeps the keys of a message 3 when a message 1, which nobody signs, comes before message 4 has left");
   Authenticator a;
   Supplicant s(callbacks());
   IS_TRUE(begun(s, a));
   IS_TRUE(deliver(s, a.message3()) == Supplicant::Outcome::Answered);
+  const size_t sent = record.sent.size();
   a.anonce[0] ^= 0xffU;
-  IS_TRUE(deliver(s, a.message1()) == Supplicant::Outcome::Answered);
+  IS_TRUE(deliver(s, a.message1()) == Supplicant::Outcome::Ignored);
+  IS_EQUAL(record.sent.size(), sent);
   s.transmitted();
-  IS_TRUE(nothingInstalled());
+  IS_TRUE(s.isCompleted());
+  IS_EQUAL(memcmp(record.tk.data(), a.tk, 16U), 0);
+  // The access point that did begin anew repeats it, and now gets its answer.
+  IS_TRUE(deliver(s, a.message1()) == Supplicant::Outcome::Answered);
   a.derive(record.sent.back());
   IS_TRUE(deliver(s, a.message3()) == Supplicant::Outcome::Answered);
   s.transmitted();
   IS_TRUE(s.isCompleted());
+  IS_EQUAL(record.pairwiseInstalls, 2);
   IS_EQUAL(memcmp(record.tk.data(), a.tk, 16U), 0);
   END_IT
 }
