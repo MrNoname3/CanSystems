@@ -82,7 +82,7 @@ namespace {
 
   /// @brief A command on its way to the device.
   struct Command {
-    uint16_t id;
+    uint16_t id = 0U;
     std::string handler;                                            // Who it is for,
     std::string repliedOn;                                          // and where its answer belongs.
   };
@@ -105,7 +105,7 @@ namespace {
       return true;
     }
     void messageArrivedCallback(JsonVariant message) override {
-      const uint16_t id = message["id"] | static_cast<uint16_t>(0U);
+      const uint16_t id = message["id"].as<uint16_t>();
       seen.rule(inRun && !publishing, "a command comes in run(), and never inside a publish");
       seen.rule(!underWay.empty() && (underWay.front().id == id), "every command comes in order and once, a retained one never");
       if(underWay.empty()) { return; }
@@ -344,12 +344,12 @@ namespace {
         device = boot(network);
       }
       armWatchdog(WdtHandler::defaultTimeMs);
-      const size_t before = ScriptedBroker::toClient.size();
+      const size_t unread = ScriptedBroker::toClient.size();
       const bool inPart = ScriptedBroker::arrived == 0U;
       ScriptedBroker::arrived = SIZE_MAX;
       if(onceIn(2U)) {
         (void)device->probe.run();
-        if(inPart && ScriptedBroker::up && (ScriptedBroker::toClient.size() < before)) { seen.held++; }
+        if(inPart && ScriptedBroker::up && (ScriptedBroker::toClient.size() < unread)) { seen.held++; }
       }
     }
     return seen.broken;

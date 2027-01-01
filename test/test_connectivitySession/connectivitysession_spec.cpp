@@ -612,8 +612,8 @@ bool test_every_answer_goes_where_the_command_came_from() {
   Connectivity connectivity(network, showState, armWatchdog);
   class Talker final : public MqttBase {
   public:
-    explicit Talker(Connectivity& connectivity) :
-      MqttBase(connectivity, "probe") {}
+    explicit Talker(Connectivity& owner) :
+      MqttBase(owner, "probe") {}
     [[nodiscard]] bool init() override { return true; }
     [[nodiscard]] bool run() override { return true; }
     void messageArrivedCallback(JsonVariant /*message*/) override {

@@ -117,8 +117,8 @@ bool test_the_client_is_touched_under_the_lock_only() {
   ScriptedBroker::duringConnect = touch;
   class Talker final : public MqttBase {
   public:
-    explicit Talker(Connectivity& connectivity) :
-      MqttBase(connectivity, "probe") {}
+    explicit Talker(Connectivity& owner) :
+      MqttBase(owner, "probe") {}
     [[nodiscard]] bool init() override { return true; }
     [[nodiscard]] bool run() override {
       return sendMessage("{}") && sendReply("{}") && sendResponse(Response::ACK) && sendRetainedSubtopic("probe/state", "{}") &&

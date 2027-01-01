@@ -14,6 +14,7 @@
 #include "SPI.h"
 #include "SPIFlash.h"
 #include "BDDTest.h"
+#include <algorithm>
 #include <deque>
 #include <memory>
 #include <string>
@@ -30,7 +31,7 @@ namespace {
                                         CommandedOverCan,
                                         OtaComplete,
                                         CanIdChanged };
-    [[noreturn]] static void restartMCU(RestartCause cause) { throw cause; }
+    static void restartMCU(RestartCause cause) { throw cause; }
     static uint8_t getResetReason() { return 0U; }
   };
 }  // namespace
@@ -132,7 +133,8 @@ namespace {
       during([this]() -> void {
         if(handler) { (void)handler->run(); }
       });
-      for(const Frame& frame : mcp2515.takeTransmitted()) { sent.push_back(frame); }
+      const std::vector<Frame> frames = mcp2515.takeTransmitted();
+      sent.insert(sent.end(), frames.begin(), frames.end());
     }
 
     /// @brief Ends whatever it was doing.
@@ -260,7 +262,7 @@ namespace {
     void upload() {
       if(OtaRegistry::isFileInUse(FileName::getCanAlertFwLocation())) { return; }
       image.assign(1U + (random32() % 900U), '\0');
-      for(char& one : image) { one = static_cast<char>(random32() >> 8U); }
+      std::generate(image.begin(), image.end(), []() -> char { return static_cast<char>(random32() >> 8U); });
       image[0] = 0x0C;                                              // A program starts with a jump.
       LittleFS.setFile(FileName::getCanAlertFwLocation(), image);
       images.push_back(image);
