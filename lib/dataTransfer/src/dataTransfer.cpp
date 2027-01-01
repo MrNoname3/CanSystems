@@ -67,6 +67,10 @@ bool DataTransfer::begin(uint32_t fileSize, const char* fileMd5, const char* fil
     dataTransferErrState.setError(DataTransferError::FILE_IN_USE);
     return false;
   }
+  // The earlier transfer ends here, with whatever it had to report: a failure below must not leave
+  // its state running on this one's name and checksum.
+  transferState = TransferState::IDLE;
+  dataTransferErrState.clearAllErrors();
   fileSizeLocal = fileSize;
   memset(fileMd5Local, '\0', sizeof(fileMd5Local));
   strncpy(fileMd5Local, fileMd5, sizeof(fileMd5Local) - 1U);

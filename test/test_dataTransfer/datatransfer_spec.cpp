@@ -746,6 +746,44 @@ bool test_a_failure_is_told_once_and_only_when_there_was_one() {
   END_IT
 }
 
+bool test_a_refused_begin_ends_the_transfer_it_took_over() {
+  IT("a begin that fails after taking over leaves nothing of the earlier transfer running");
+  resetEnv();
+  DataTransfer dt(onCheckOk);
+  IS_TRUE(dt.begin(3U, kMd5_abc, fileName()));
+  IS_TRUE(dt.storeBase64(0U, b64("abc").c_str()));
+  dt.runValidityCheck();                                          // read + hash
+  LittleFS.setFailWriteOpen(true);
+  IS_FALSE(dt.begin(3U, kMd5_abc, fileName()));
+  LittleFS.setFailWriteOpen(false);
+  IS_EQUAL(dt.getErrorCode(), Err::TEMP_OPEN_ERROR);
+  for(uint8_t i = 0U; i < 5U; i++) { dt.runValidityCheck(); }
+  IS_FALSE(LittleFS.exists(fileName()));
+  IS_EQUAL(g_cbCount, 0);
+
+  IS_TRUE(dt.begin(6U, kMd5_abcdef, fileName()));
+  LittleFS.setFailWriteOpen(true);
+  IS_FALSE(dt.begin(6U, kMd5_abcdef, fileName()));
+  LittleFS.setFailWriteOpen(false);
+  (void)dt.getErrorCode();
+  IS_FALSE(dt.storeBase64(0U, b64("abc").c_str()));
+  IS_EQUAL(dt.getErrorCode(), Err::BEGIN_NOT_CALLED);
+  END_IT
+}
+
+bool test_a_new_begin_does_not_inherit_an_error() {
+  IT("a begin that succeeds does not carry the error of the transfer before it");
+  resetEnv();
+  DataTransfer dt(onCheckOk);
+  IS_TRUE(dt.begin(3U, kMd5_abcdef, fileName()));
+  IS_TRUE(dt.storeBase64(0U, b64("abc").c_str()));
+  dt.runValidityCheck();                                          // read + hash
+  dt.runValidityCheck();                                          // MD5 mismatch, not reported yet
+  IS_TRUE(dt.begin(3U, kMd5_abc, fileName()));
+  IS_EQUAL(dt.getErrorCode(), 0U);
+  END_IT
+}
+
 bool test_the_cleanup_of_a_file_leaves_an_open_image_alone() {
   IT("a file given up on does not release an image something else has open");
   resetEnv();
@@ -827,6 +865,8 @@ int main() {
   test_store_rejects_an_empty_piece();
   test_a_file_that_cannot_be_read_back_is_not_published();
   test_a_failure_is_told_once_and_only_when_there_was_one();
+  test_a_refused_begin_ends_the_transfer_it_took_over();
+  test_a_new_begin_does_not_inherit_an_error();
   test_the_cleanup_of_a_file_leaves_an_open_image_alone();
   test_firmware_that_does_not_fit_is_refused_before_the_updater();
   FINISH
