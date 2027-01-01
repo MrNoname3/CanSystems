@@ -224,8 +224,11 @@ void Connectivity::setupMqttClient() {
   mqttClient.setDeliverRetained(false);
   mqttClient.setCallback([this](const char* topic, const uint8_t* payload, uint32_t length) -> void {
     if(length == 0U) { return; }
-    const char* subtopic = MqttTopics::getSubtopicOf(topic);
-    if(!MqttBase::isSubtopicValid(subtopic)) { return; }
+    const char* const receivedOn = MqttTopics::getSubtopicOf(topic);
+    if(!MqttBase::isSubtopicValid(receivedOn)) { return; }
+    // A copy: the topic is in the client's packet buffer, where the handler's first publish is built.
+    char subtopic[MqttBase::getSubtopicSize()] = { '\0' };
+    strlcpy(subtopic, receivedOn, sizeof(subtopic));
     JsonDocument payloadJson;
     DeserializationError parsingError = deserializeJson(payloadJson, payload, length);
     if(parsingError != DeserializationError::Code::Ok) {

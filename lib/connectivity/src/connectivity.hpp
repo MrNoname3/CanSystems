@@ -100,7 +100,7 @@ public:
 
   /// @brief The subtopic a handler should answer on right now, or `nullptr` outside a delivery.
   /// @details Valid only during one delivery, and only to a caller holding the connectivity
-  /// lock: the string lives in the receive buffer for no longer than the delivery does.
+  /// lock: the string lives for no longer than the delivery does.
   [[nodiscard]] const char* getReplySubtopic() const { return replySubtopic; }
 
   /// @brief Hands one parsed message to the handler it belongs to.
@@ -427,8 +427,8 @@ public:
   [[nodiscard]] virtual bool sendResponse(Response response, uint16_t command = 0U, uint32_t errCode = 0U) {
     char responseBuffer[responseBufferSize] = { '\0' };
     if(!formatResponse(responseBuffer, response, command, errCode)) { return false; }
-    // Under the lock the delivery holds: another task would otherwise read a subtopic - and a
-    // pointer into the receive buffer - belonging to a delivery in progress here.
+    // Under the lock the delivery holds: another task would otherwise read the subtopic of a
+    // delivery in progress here.
     const LockGuard guard = lockShared();
     const char* replyTo = connectivity.getReplySubtopic();
     return connectivity.sendMqttMessage((replyTo != nullptr) ? replyTo : subtopic, responseBuffer);

@@ -545,6 +545,34 @@ bool test_an_envelope_reaches_its_handler() {
   END_IT
 }
 
+bool test_every_answer_goes_where_the_command_came_from() {
+  IT("a handler that answers and publishes more than once in a delivery gets every answer to the sender");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  class Talker final : public MqttBase {
+  public:
+    explicit Talker(Connectivity& connectivity) :
+      MqttBase(connectivity, "probe") {}
+    [[nodiscard]] bool init() override { return true; }
+    [[nodiscard]] bool run() override { return true; }
+    void messageArrivedCallback(JsonVariant /*message*/) override {
+      (void)sendRetainedSubtopic("probe/availability", R"({"state":"online"})");
+      (void)sendReply(R"({"part":1})");
+      (void)sendResponse(Response::ACK, 7U);
+    }
+  };
+  const Talker talker(connectivity);
+  IS_TRUE(connectivity.init());
+  const std::string shared = MqttTopics::getCommonSubtopic();
+  ScriptedBroker broker;
+  broker.publish("iot/stod/aabbccddeeff/" + shared, R"({"to":"probe","msg":{"cmd":"a"}})", false);
+  runFor(connectivity, 3U);
+  IS_EQUAL(countSent("iot/dtos/aabbccddeeff/" + shared + R"({"part":1})"), 1U);
+  IS_EQUAL(countSent("iot/dtos/aabbccddeeff/" + shared + R"({"type":1,"cmd":7,"err":0})"), 1U);
+  END_IT
+}
+
 bool test_what_reaches_no_handler() {
   IT("an envelope to nobody is refused, a plain message to nobody and a broken one are ignored");
   resetSession();
@@ -638,6 +666,7 @@ int main() {
   test_a_stall_later_on_is_over_when_it_is_over();
   test_an_entity_that_cannot_be_sent_stops_no_other();
   test_an_envelope_reaches_its_handler();
+  test_every_answer_goes_where_the_command_came_from();
   test_what_reaches_no_handler();
   test_a_handler_without_a_valid_subtopic_is_named();
   test_refuses_a_topic_that_does_not_fit();
