@@ -65,7 +65,7 @@ namespace {
   RecvAction recvVendor[1] = { recvInvalid };
 
   uint32_t lastNonce;
-  uint8_t lastReceivedNonce[4];
+  Esp8266Net80211::InputRules::VendorRepeats vendorRepeats;
   VendorGetKey getKey[2];
   VendorReceive vendorReceive[2];
   bool protectedOnly[2] = { false, true };        // from a sender with a key: ESP-NOW's frames, a simple pair's
@@ -275,7 +275,7 @@ int32_t ieee80211_send_action_vendor_spec(uint8_t* vif, const uint8_t* da, const
   return ppTxPkt(m);
 }
 
-// Checks a received vendor frame's length, drops a retry of the frame seen last, and hands its
+// Checks a received vendor frame's length, drops a retry of its sender's last one, and hands its
 // element to the callback of its type (4 or 5) with the sender's address. A protected frame
 // has its packet number kept in the key of its type; without one it is dropped. So is a plain
 // frame of a type that is protectedOnly when its sender has a key: anybody could have sent it. A
@@ -294,8 +294,7 @@ int32_t ieee80211_recv_action_vendor_spec(uint8_t* /*vif*/, const uint8_t* wh, c
     (void)sdkPrintf(lengthErrorStep2, element[1]);
     return -2;
   }
-  if((wh[1] & 0x08U) != 0U && memcmp(lastReceivedNonce, body + 4, 4) == 0) { return -30; }
-  memcpy(lastReceivedNonce, body + 4, 4);
+  if(vendorRepeats.isRepeat(wh, body + 4)) { return -30; }
   uint32_t index = 0U;
   if(element[5] == 4U) {
     index = 0U;
@@ -320,6 +319,7 @@ int32_t ieee80211_recv_action_vendor_spec(uint8_t* /*vif*/, const uint8_t* wh, c
   } else if(protectedOnly[index] && get_iav_key(sender, index) != nullptr) {
     return -3;
   }
+  vendorRepeats.remember(wh, body + 4);
   const VendorReceive callback = vendorReceive[index];
   if(callback != nullptr) { callback(sender, element, static_cast<uint8_t>(element[1] + 2U)); }
   return 0;

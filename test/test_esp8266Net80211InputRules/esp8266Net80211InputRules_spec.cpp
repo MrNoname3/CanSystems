@@ -538,6 +538,42 @@ bool test_carries_data() {
   END_IT
 }
 
+// An ESP-NOW frame's header from station 02:..:sender, its retry bit set or not.
+Bytes vendorFrame(uint8_t sender, bool retry) {
+  Bytes wh(24, 0);
+  wh[0] = 0xd0;
+  wh[1] = retry ? 0x08 : 0x00;
+  wh[10] = 0x02;
+  wh[15] = sender;
+  return wh;
+}
+
+bool test_vendor_repeats() {
+  IT("knows a sender's repeated vendor frame with the frames of others in between, and nothing else as one");
+  Input::VendorRepeats repeats;
+  const uint8_t nonce[4] = { 1, 2, 3, 4 };
+  const uint8_t next[4] = { 1, 2, 3, 5 };
+  IS_FALSE(repeats.isRepeat(vendorFrame(1, true).data(), nonce));        // its first try was not heard
+  repeats.remember(vendorFrame(1, true).data(), nonce);
+  IS_TRUE(repeats.isRepeat(vendorFrame(1, true).data(), nonce));
+  IS_FALSE(repeats.isRepeat(vendorFrame(1, false).data(), nonce));
+  IS_FALSE(repeats.isRepeat(vendorFrame(1, true).data(), next));
+  IS_FALSE(repeats.isRepeat(vendorFrame(2, true).data(), nonce));
+
+  for(uint8_t other = 2; other <= Input::VendorRepeats::senders; ++other) { repeats.remember(vendorFrame(other, false).data(), next); }
+  IS_TRUE(repeats.isRepeat(vendorFrame(1, true).data(), nonce));
+  repeats.remember(vendorFrame(1, false).data(), next);                  // takes the place of its last one
+  IS_FALSE(repeats.isRepeat(vendorFrame(1, true).data(), nonce));
+  IS_TRUE(repeats.isRepeat(vendorFrame(1, true).data(), next));
+  IS_TRUE(repeats.isRepeat(vendorFrame(2, true).data(), next));
+
+  repeats.remember(vendorFrame(0x77, false).data(), nonce);              // one sender too many: 2 was silent the longest
+  IS_FALSE(repeats.isRepeat(vendorFrame(2, true).data(), next));
+  IS_TRUE(repeats.isRepeat(vendorFrame(3, true).data(), next));
+  IS_TRUE(repeats.isRepeat(vendorFrame(1, true).data(), next));
+  END_IT
+}
+
 int main() {
   SUITE("WifiNet80211Input");
   test_beacon_fields();
@@ -554,6 +590,7 @@ int main() {
   test_setup_rates();
   test_only_11b_rates();
   test_drop_action();
+  test_vendor_repeats();
   test_decap_rfc1042();
   test_decap_other_bodies();
   test_holds_whole_frame();
