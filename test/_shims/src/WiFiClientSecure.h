@@ -117,6 +117,14 @@ public:
     return opened;
   }
 
+  // Gives the connection up when a send fails.
+  size_t write(uint8_t value) override { return write(&value, 1U); }
+  size_t write(const uint8_t* buffer, size_t size) override {
+    const size_t taken = ScriptedBroker::write(buffer, size);
+    if(taken == 0U) { stop(); }
+    return taken;
+  }
+
   void setPlainStart() { _stillinPlainStart = true; }
   bool loadCACert(File& file, size_t size) {
     current.anchors.assign(size, '\0');

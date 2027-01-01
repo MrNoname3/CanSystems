@@ -1,4 +1,5 @@
 #pragma once
+#include <Arduino.h>                                                /// millis().
 #include <stddef.h>                                                 /// size_t.
 #include <stdint.h>                                                 /// Standard fixed-width integer types.
 
@@ -8,14 +9,18 @@
 /// then connects once more with room for those. It keeps that size until the device restarts, once a
 /// completed handshake has shown that it is the server that needs it.
 /// Only the memory differs between the two: the versions, suites and trust anchors are the same.
+/// A send on a link that stays open but takes nothing waits out the core's whole limit, so after one
+/// that did, the others fail at once until retryStalled().
 /// @tparam Base The BearSSL client of the ESP8266 core; a parameter so that a host test can stand in.
-template<typename Base>
+/// @tparam stallMs A send that failed after this long has waited for the link.
+template<typename Base, uint32_t stallMs>
 class SmallBufferTlsClient final : public Base {
 public:
   static constexpr int32_t smallSize = 512;                         // Bytes of data per record, each way; the smallest fragment length there is.
   static constexpr int32_t fullSize = 16384;                        // Largest record a server may send unasked.
 
   using Base::connect;
+  using Base::write;
 
   /// @brief Connects and completes the handshake, falling back to the full receive buffer.
   /// @param host Server name, also checked against the certificate.
@@ -34,6 +39,23 @@ public:
     return result;
   }
 
+  size_t write(uint8_t value) override { return write(&value, 1U); }
+
+  /// @brief Sends, unless an earlier send found that the link takes nothing.
+  /// @param data The bytes to send.
+  /// @param size How many.
+  /// @return How many were taken.
+  size_t write(const uint8_t* data, size_t size) override {
+    if(stalled) { return 0U; }
+    const uint32_t startMs = millis();
+    const size_t taken = Base::write(data, size);
+    stalled = (taken == 0U) && ((millis() - startMs) >= stallMs);
+    return taken;
+  }
+
+  /// @brief Lets the next send find out again whether the link takes anything.
+  void retryStalled() { stalled = false; }
+
   /// @brief Whether the server turned the small records down.
   [[nodiscard]] bool usesFullBuffer() const { return fullBuffer; }
 
@@ -49,6 +71,7 @@ private:
   static constexpr int32_t recordTooLarge = 6;                      // BR_ERR_TOO_LARGE.
 
   int32_t attempt(const char* host, uint16_t port) {
+    stalled = false;
     Base::setBufferSizes(fullBuffer ? fullSize : smallSize, smallSize);
     const int32_t result = Base::connect(host, port);
     connectError = Base::getLastSSLError(connectErrorText, sizeof(connectErrorText));
@@ -62,6 +85,7 @@ private:
   }
 
   bool fullBuffer = false;                                          // Set once the server has turned the small records down.
+  bool stalled = false;                                             // Set once a send has waited in vain.
   int32_t connectError = 0;                                         // Outcome of the last attempt, 0 when it went through.
   char connectErrorText[64]{};                                      // Its description.
 };

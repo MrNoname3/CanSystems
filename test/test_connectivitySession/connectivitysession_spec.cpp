@@ -485,7 +485,7 @@ bool test_a_slow_link_gets_everything_announced() {
 }
 
 bool test_a_stall_later_on_is_over_when_it_is_over() {
-  IT("a publish that stalled outside the announcing does not stop the ones after it");
+  IT("a publish that stalled costs the round one wait, and the next round tries again");
   resetSession();
   NetworkHandler network;
   Connectivity connectivity(network, showState, armWatchdog);
@@ -494,8 +494,11 @@ bool test_a_stall_later_on_is_over_when_it_is_over() {
     passTime(ConnectionLimits::sendMs);
     return false;
   };
-  IS_FALSE(connectivity.publishRaw("topic", "{}", false));
+  const uint32_t startMs = fakeUptime;
+  for(uint8_t i = 0U; i < 5U; i++) { IS_FALSE(connectivity.publishRaw("topic", "{}", false)); }
+  IS_EQUAL(fakeUptime - startMs, ConnectionLimits::sendMs);
   ScriptedBroker::takesWrite = nullptr;
+  (void)connectivity.run();
   IS_TRUE(connectivity.publishRaw("topic", "{}", false));
   END_IT
 }
