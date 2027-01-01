@@ -85,6 +85,7 @@ namespace {
   std::array<bool, 2> protectedOnly = { false, true };
   void (*txCallbacks[10])(void* m);
   std::vector<Frame> sent;
+  size_t reported = 0U;                           // of them
   std::array<Entry, 25> entries;
   std::vector<Event> events;
   int32_t allocations;
@@ -106,6 +107,7 @@ namespace {
   void resetStack() {
     memset(g_ic, 0, sizeof(g_ic));
     sent.clear();
+    reported = 0U;
     events.clear();
     entries = {};
     armed.clear();
@@ -123,12 +125,19 @@ namespace {
     return *std::find_if(entries.begin(), entries.end(), [](const Entry& entry) -> bool { return entry.used; });
   }
 
+  // The report of a frame; for simple pair the next one of those sent.
   void acknowledge(int id, const Mac& to, bool ok) {
     alignas(8) uint8_t m[64] = { 0U };
     uint8_t control[16] = { 0U };
-    uint8_t header[24] = { 0U };
+    uint8_t header[80] = { 0U };
     memcpy(header + 4, to.data(), to.size());
     control[15] = ok ? 1U : 2U;
+    if(id == 9 && reported < sent.size()) {
+      const Frame& frame = sent[reported++];
+      header[1] = frame.encrypted ? 0x40U : 0U;
+      memcpy(header + 4, frame.to.data(), frame.to.size());
+      memcpy(header + (frame.encrypted ? 40 : 32), frame.element.data(), frame.element.size());
+    }
     const uint8_t* pointer = header;
     memcpy(m + 0x10, &pointer, sizeof(pointer));
     pointer = control;
@@ -727,6 +736,30 @@ bool test_pairing_early_answers() {
   END_IT
 }
 
+bool test_pairing_late_reports() {
+  IT("takes no report of an earlier pairing's frame for its own");
+  startPairing(1U);
+  (void)simple_pair_ap_enter_announce_mode();
+  (void)simple_pair_ap_start_negotiate();
+  acknowledge(9, peerA, true);
+  deliver(1U, peerA, { 4U, 1U, 0U, 1U });
+  IS_EQUAL(simple_pair_get_state(), 11U);                   // the lasting key goes out, and then:
+  (void)simple_pair_ap_enter_announce_mode();
+  (void)simple_pair_ap_start_negotiate();
+  acknowledge(9, peerA, true);                              // of that key
+  IS_EQUAL(simple_pair_get_state(), 9U);
+  acknowledge(9, peerA, true);
+  IS_EQUAL(simple_pair_get_state(), 10U);
+  (void)simple_pair_state_reset();
+  (void)simple_pair_ap_enter_announce_mode();
+  (void)simple_pair_ap_start_negotiate();
+  (void)simple_pair_state_reset();
+  acknowledge(9, peerA, true);                              // while there is no pairing
+  IS_EQUAL(events.size(), 0U);
+  simple_pair_deinit();
+  END_IT
+}
+
 bool test_pairing_errors() {
   IT("ends on a timeout, a step out of order, a key already there and a missing entry");
   startPairing(0U);
@@ -904,6 +937,7 @@ int main() {
   test_pairing_refused();
   test_pairing_resends();
   test_pairing_early_answers();
+  test_pairing_late_reports();
   test_pairing_errors();
   test_pairing_stranger();
   test_pairing_out_of_turn_station();
