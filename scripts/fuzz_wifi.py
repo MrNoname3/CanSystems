@@ -14,6 +14,7 @@ BearSSL is the commit the native tests pin, fetched on the first run. Exits 1 on
 """
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -102,14 +103,23 @@ def summary(log: str) -> str:
     return "\n  ".join([coverage[-1].strip() if coverage else "no coverage line", *findings])
 
 
+def searched(log: str) -> bool:
+    """Whether the run got past replaying its corpus, which a large one on a slow machine may prevent: INITED
+    is logged after the replay, DONE at the end, each with the number of inputs run so far."""
+    inited, done = (re.findall(rf"^#(\d+)\s+{mark}\b", log, re.MULTILINE) for mark in ("INITED", "DONE"))
+    return bool(inited and done) and int(done[-1]) > int(inited[-1])
+
+
 def report(prefix: str, runs: dict[int, "subprocess.Popen[bytes]"], directory: Path) -> int:
-    """Waits for the runs and prints each one's summary from its log in `directory`. 1 when any has failed."""
+    """Waits for the runs and prints each one's summary from its log in `directory`. 1 when any has
+    failed, or has tried nothing beyond its corpus."""
     failed = False
     for number, run in runs.items():
         code = run.wait()
-        failed |= code != 0
         log = (directory / f"log-{prefix}{number}.txt").read_text(encoding="utf-8", errors="replace")
-        print(f"{prefix}{number}: {'ok' if code == 0 else f'FAILED ({code})'}\n  {summary(log)}")
+        outcome = f"FAILED ({code})" if code != 0 else "ok" if searched(log) else "NO SEARCH: the corpus alone took all the time"
+        failed |= outcome != "ok"
+        print(f"{prefix}{number}: {outcome}\n  {summary(log)}")
     return 1 if failed else 0
 
 
