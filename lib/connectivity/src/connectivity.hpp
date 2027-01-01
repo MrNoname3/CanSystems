@@ -445,6 +445,10 @@ public:
     return connectivity.sendMqttMessage((replyTo != nullptr) ? replyTo : subtopic, responseBuffer);
   }
 
+  /// @brief Called on every MQTT connect, for a handler to publish its retained state again: what it
+  /// published while there was no session is lost. The first call comes before the handler's init().
+  virtual void sessionStarted() {}
+
   /// @brief Called on every MQTT connect to publish the HA discovery config for this entity.
   /// Override in derived classes that expose HA entities; the default no-op is safe for handlers
   /// that do not need HA discovery (e.g. file-transfer handlers).

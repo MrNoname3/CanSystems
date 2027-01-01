@@ -153,6 +153,39 @@ bool test_online_offline_transitions() {
   END_IT
 }
 
+bool test_a_new_session_is_told_where_the_node_stands() {
+  IT("a node that went silent or came back while there was no broker is announced to the next session");
+  resetEnv();
+  TestCan can;
+  Connectivity conn;
+  TestGateway gateway(can, 26U, conn, "alert1");
+  Task& task = gateway;
+  MqttBase& mqtt = gateway;
+  mqtt.sessionStarted();                              // The first session begins before the driver has started.
+  IS_TRUE(MqttBase::retainedMessages.empty());
+  IS_EQUAL(countFrames(static_cast<uint16_t>(CanCmd::FW_VERSION)), 0U);
+  IS_TRUE(task.init());
+  const uint8_t pong[8] = { 0U };
+  injectFrame(gateway, static_cast<uint16_t>(CanCmd::PING), pong);
+  IS_TRUE(runOnce(gateway));                          // online, and the broker knows
+  MqttBase::sendResult = false;                       // the broker is gone
+  setFakeMillis(5001U);
+  IS_TRUE(runOnce(gateway));
+  MqttBase::sendResult = true;
+  MqttBase::retainedMessages.clear();
+  const size_t asked = countFrames(static_cast<uint16_t>(CanCmd::FW_VERSION));
+  mqtt.sessionStarted();
+  IS_EQUAL(countRetained("alert1/availability", R"({"state":"offline"})"), 1U);
+  IS_EQUAL(countFrames(static_cast<uint16_t>(CanCmd::FW_VERSION)), asked);          // nobody there to ask
+  injectFrame(gateway, static_cast<uint16_t>(CanCmd::PING), pong);
+  IS_TRUE(runOnce(gateway));
+  MqttBase::retainedMessages.clear();
+  mqtt.sessionStarted();
+  IS_EQUAL(countRetained("alert1/availability", R"({"state":"online"})"), 1U);
+  IS_EQUAL(countFrames(static_cast<uint16_t>(CanCmd::FW_VERSION)), asked + 1U);     // it may run another firmware by now
+  END_IT
+}
+
 // ---- incoming CAN frames ----
 
 bool test_fw_version_frame_publishes_info() {
@@ -677,6 +710,7 @@ int main() {
   test_ping_sent_after_ping_interval();
   test_a_silent_client_is_never_announced_online();
   test_online_offline_transitions();
+  test_a_new_session_is_told_where_the_node_stands();
   test_fw_version_frame_publishes_info();
   test_restart_frame_republishes_availability();
   test_button_event_frame_publishes_message();

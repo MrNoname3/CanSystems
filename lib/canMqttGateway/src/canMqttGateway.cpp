@@ -295,6 +295,14 @@ bool CanMqttGateway::run() {
   return runLocal();
 }
 
+void CanMqttGateway::sessionStarted() {
+  if(!canTopicsBuilt) { return; }                                   // Before init(), which publishes by itself.
+  const char* availSubtopic = canAvailTopic + (MqttTopics::getSenderTopicBufSize() - 1U);
+  (void)MqttBase::sendRetainedSubtopic(availSubtopic, clientOnline ? MqttTopics::getAvailOnlinePayload() : MqttTopics::getAvailOfflinePayload());
+  // Its answer publishes the version, which may have changed meanwhile.
+  if(clientOnline) { (void)sendCanFrame(CanCmd::FW_VERSION); }
+}
+
 void CanMqttGateway::handlePing() {
   const uint32_t actualTime = millis();
   if(Time::hasElapsed(actualTime, clientPingTimer, clientPingTime)) {

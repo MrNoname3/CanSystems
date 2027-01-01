@@ -190,6 +190,9 @@ private:
   /// @return True if successful, false otherwise.
   bool run() override;
 
+  /// @brief Publishes the node's availability to a new session and asks the node what it runs.
+  void sessionStarted() override;
+
   /// @brief Handles client ping logic.
   void handlePing();
 

@@ -334,6 +334,7 @@ bool Connectivity::openMqttSession() {
   }
   (void)haDiscovery.publishConnectivity();
   for(MqttBase* h = handlerList.first(); h != nullptr; h = h->getNext()) {
+    h->sessionStarted();
     if(!h->publishDiscovery()) {
       Logger::get()->printf_P(PSTR("[MQTT] Discovery failed: %s\r\n"), h->getSubtopic());
     }

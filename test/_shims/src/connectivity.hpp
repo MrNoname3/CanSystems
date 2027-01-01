@@ -42,6 +42,7 @@ public:
   [[nodiscard]] bool run() override = 0;
   virtual void messageArrivedCallback(JsonVariant payloadJson) = 0;
   virtual bool publishDiscovery() { return true; }
+  virtual void sessionStarted() {}
 
   [[nodiscard]] static constexpr uint8_t getSubtopicSize() { return MqttTopics::getSubtopicSize(); }
 

@@ -82,6 +82,7 @@ namespace {
       commands.emplace_back(message["cmd"] | "");
       (void)sendResponse(Response::ACK, 7U);
     }
+    void sessionStarted() override { sessions++; }
     bool publishDiscovery() override {
       bool all = true;
       for(uint8_t i = 0U; i < entities; i++) {
@@ -91,6 +92,7 @@ namespace {
     }
 
     std::vector<std::string> commands;
+    uint32_t sessions = 0U;
 
   private:
     uint8_t entities;
@@ -349,6 +351,22 @@ bool test_an_outage_is_reported_once() {
   runFor(connectivity, 60U);
   IS_EQUAL(countSent(diagnostics), 2U);
   IS_TRUE(ScriptedBroker::wasSent(R"("n":2,)"));
+  END_IT
+}
+
+bool test_every_session_is_told_to_the_handlers() {
+  IT("every handler hears of every session, the first one included");
+  resetSession();
+  NetworkHandler network;
+  Connectivity connectivity(network, showState, armWatchdog);
+  const Answerer one(connectivity, "one");
+  const Answerer two(connectivity, "two");
+  IS_TRUE(connectivity.init());
+  IS_EQUAL(one.sessions, 1U);
+  dropLink();
+  runFor(connectivity, 60U);
+  IS_EQUAL(one.sessions, 2U);
+  IS_EQUAL(two.sessions, 2U);
   END_IT
 }
 
@@ -722,6 +740,7 @@ int main() {
   test_the_link_before_does_not_count_as_holding();
   test_connecting_does_not_count_as_holding();
   test_an_outage_is_reported_once();
+  test_every_session_is_told_to_the_handlers();
   test_an_outage_without_a_clock();
   test_an_outage_within_one_pass_is_reported();
   test_no_attempt_without_a_network();
