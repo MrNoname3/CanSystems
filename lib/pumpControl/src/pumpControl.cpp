@@ -249,7 +249,10 @@ void PumpControl::skipAllIrrigations() {
   for(SafetyIrrigationElement& element : safetyIrrigation) {
     element.timer = actualTime;
   }
-  irrigationState = IrrigationState::ERROR;
+  stopPump();
+  // Not by way of ERROR, which drops the head of the queue: by the time it is handled, that may be
+  // an irrigation asked for after this.
+  if(irrigationState != IrrigationState::CALIBRATION) { irrigationState = IrrigationState::IDLE; }
 }
 
 bool PumpControl::isChannelQueued(uint8_t channel) const {
