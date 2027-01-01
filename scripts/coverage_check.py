@@ -62,7 +62,9 @@ def main() -> int:
     directory = PROJECT_DIR / ".pio" / "coverage"
     directory.mkdir(parents=True, exist_ok=True)
     summary = directory / "summary.json"
+    # A header the suites build for more than one part has the same function on different lines.
     status = subprocess.run([find_tool("gcovr"), "--root", ".", "--filter", "lib/",
+                             "--merge-mode-functions", "separate",
                              "--exclude", r"lib/dfPlayer/src/DFPlayerMiniFast\.(cpp|h)$",
                              "--json-summary", str(summary), "--markdown", str(directory / "report.md"),
                              "--txt", str(directory / "report.txt")], check=False).returncode
