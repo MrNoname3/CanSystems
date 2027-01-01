@@ -25,7 +25,11 @@ namespace {
   /// @brief The reset: what the node was doing ends here.
   class NodeReset {
   public:
-    enum class RestartCause : uint8_t { Unspecified = 0U, InitFailed, CommandedOverCan, OtaComplete, CanIdChanged };
+    enum class RestartCause : uint8_t { Unspecified = 0U,
+                                        InitFailed,
+                                        CommandedOverCan,
+                                        OtaComplete,
+                                        CanIdChanged };
     [[noreturn]] static void restartMCU(RestartCause cause) { throw cause; }
     static uint8_t getResetReason() { return 0U; }
   };
@@ -104,7 +108,10 @@ namespace {
       flash.setDensityCode(16U);
       attachSpiFlash(&flash, flashCsPin);
       during([]() -> void {
-        struct __attribute__((packed)) Ids { uint16_t master; uint16_t local; } ids{ masterId, nodeId };
+        struct __attribute__((packed)) Ids {
+          uint16_t master;
+          uint16_t local;
+        } ids{ masterId, nodeId };
         (void)EEPROMHandler<Ids, 0U>::save(&ids);
       });
     }
@@ -202,7 +209,10 @@ namespace {
   /// registered for good.
   struct Link {
     Link() {
-      struct __attribute__((packed)) Ids { uint16_t master; uint16_t local; } ids{ masterId, masterId };
+      struct __attribute__((packed)) Ids {
+        uint16_t master;
+        uint16_t local;
+      } ids{ masterId, masterId };
       (void)EEPROMHandler<Ids, 0U>::save(&ids);
       rule(can.handler.init(), "the gateway's controller starts");
       rule(static_cast<Task&>(gateway).init() && static_cast<Task&>(silent).init(), "the gateway's drivers start");
