@@ -136,6 +136,7 @@ bool test_a_pulse_during_the_changeover_is_counted_once() {
       Ticker::fireLast();
     }
     (void)task.run();
+    // cppcheck-suppress [unsignedLessThanZero, unsignedPositive] ; length is 0 only where InterruptAt does nothing
     counted = (periods[0] + periods[1]) == ((at < length) ? 6U : 5U) || (at >= length);
   }
   IS_TRUE(counted);

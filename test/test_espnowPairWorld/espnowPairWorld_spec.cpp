@@ -78,11 +78,10 @@ namespace {
   };
   struct Entry {
     bool used = false;
-    Bytes key;
   };
   struct Report {
-    uint32_t due;
-    bool acknowledged;
+    uint32_t due = 0U;
+    bool acknowledged = false;
     Frame frame;
   };
   struct Board {
@@ -150,15 +149,16 @@ void* pvPortZalloc(size_t size, const char* /*file*/, int /*line*/) { return cal
 void vPortFree(void* pointer, const char* /*file*/, int /*line*/) { free(pointer); }
 int register_ieee80211_action_vendor_spec_cb(uint32_t /*index*/, VendorReceive callback) {
   running->receive = callback;
-  return 0;
+  return (callback == nullptr) ? -1 : 0;
 }
 void unregister_ieee80211_action_vendor_spec_cb(uint32_t /*index*/) { running->receive = nullptr; }
 int register_ieee80211_action_vendor_get_key_cb(uint32_t /*index*/, VendorGetKey callback) {
   running->keyOf = callback;
-  return 0;
+  return (callback == nullptr) ? -1 : 0;
 }
 void unregister_ieee80211_action_vendor_get_key_cb(uint32_t /*index*/) { running->keyOf = nullptr; }
 void ieee80211_action_vendor_require_protection(uint32_t /*index*/, bool /*required*/) {}
+// cppcheck-suppress constParameterPointer ; the stack's prototype
 int ieee80211_send_action_vendor_spec(uint8_t* vif, const uint8_t* da, const uint8_t* data, uint32_t length, uint32_t /*callbackId*/, uint32_t /*keyIndex*/) {
   rule(vif == running->vif, "a frame leaves through the board's own interface");
   if(onceIn(lossRate * 2U)) { return 1; }         // no buffer
@@ -174,7 +174,7 @@ uint8_t* ieee80211_add_ie_vendor_esp_now(uint8_t* frm, const uint8_t* /*data*/, 
 uint8_t* ieee80211_add_ie_vendor_esp_simple_pair(uint8_t* frm, uint8_t b7, uint8_t b8, uint8_t b9, uint8_t b10, const uint8_t* data, uint8_t length) {
   const uint8_t head[11] = { 221U, static_cast<uint8_t>(length + 9U), 0x18U, 0xfeU, 0x34U, 5U, 1U, b7, b8, b9, b10 };
   memcpy(frm, head, sizeof(head));
-  if(length != 0U) { memcpy(frm + 11, data, length); }
+  if(data != nullptr && length != 0U) { memcpy(frm + 11, data, length); }
   return frm + 11 + length;
 }
 int ieee80211_avs_fetch_key_idx() {
@@ -184,8 +184,8 @@ int ieee80211_avs_fetch_key_idx() {
   return -1;
 }
 void ieee80211_avs_clear_key_idx(int /*index*/) {}
-int ic_set_key(uint32_t /*interface*/, uint32_t /*algorithm*/, uint32_t /*keyIndex*/, const uint8_t* /*address*/, uint32_t entry, const uint8_t* key, uint8_t keyLength) {
-  running->entries[entry] = { true, Bytes(key, key + keyLength) };
+int ic_set_key(uint32_t /*interface*/, uint32_t /*algorithm*/, uint32_t /*keyIndex*/, const uint8_t* /*address*/, uint32_t entry, const uint8_t* /*key*/, uint8_t /*keyLength*/) {
+  running->entries[entry].used = true;
   return 0;
 }
 void ic_remove_key(uint32_t entry) { running->entries[entry].used = false; }
@@ -261,7 +261,7 @@ namespace {
   void applications() {
     for(const uint8_t status : std::vector<uint8_t>(std::move(boards[accessPoint].statuses))) {
       if(status == requestReceived && boards[accessPoint].requester == boards[station].mac && AccessPointBoard::accessPoint_get_state() == 7U) {
-        for(uint8_t& b : lasting) { b = static_cast<uint8_t>(random32() >> 9U); }
+        std::generate(lasting.begin(), lasting.end(), []() -> uint8_t { return static_cast<uint8_t>(random32() >> 9U); });
         givenOut.push_back(lasting);
         keyAcknowledged = false;
         on(boards[accessPoint], []() -> void {

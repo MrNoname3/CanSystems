@@ -56,6 +56,7 @@ namespace {
       left--;
       return *data++;
     }
+    // cppcheck-suppress badBitmaskCheck ; byte() is 0 only past the end
     uint16_t word() { return static_cast<uint16_t>(byte() | (static_cast<uint32_t>(byte()) << 8U)); }
   } input;
 

@@ -113,6 +113,7 @@ bool test_query_answered() {
 
 bool test_query_holdoff() {
   IT("asks once in ten seconds however many deauthentications come, and again any time after that");
+  // cppcheck-suppress useStlAlgorithm ; each time is its own run
   for(const uint32_t later : { 10000U, 86400000U, 0x7fffffffU, 0x80002710U, 0xc0000000U }) {
     Pmf pmf(callbacks());
     begin(pmf);

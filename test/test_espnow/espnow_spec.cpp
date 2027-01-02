@@ -95,6 +95,7 @@ namespace {
   int32_t keysFreed = 0;                          // how often a block with a key in it was freed
   int32_t failAllocation;                         // the how manieth from now fails; 0: none
   int32_t sendResult;
+  int32_t failRegistration;                       // the how manieth from now fails; 0: none
   int32_t freeEntries;
   uint32_t randomCalls;
   std::vector<ETSTimer*> armed;
@@ -115,6 +116,7 @@ namespace {
     armed.clear();
     failAllocation = 0;
     sendResult = 0;
+    failRegistration = 0;
     freeEntries = 100;
     setMode(1U, 0U);
   }
@@ -162,6 +164,8 @@ namespace {
 
   void onReceive(uint8_t* mac, uint8_t* data, uint8_t length) { events.push_back({ Bytes(mac, mac + 6), length, Bytes(data, data + length) }); }
   void onStatus(uint8_t* mac, uint8_t status) { events.push_back({ Bytes(mac, mac + 6), status, {} }); }
+
+  bool registrationFails() { return failRegistration != 0 && --failRegistration == 0; }
 
   Bytes bytes(const Mac& mac) { return Bytes(mac.begin(), mac.end()); }
   Bytes bytes(const Key& key) { return Bytes(key.begin(), key.end()); }
@@ -215,11 +219,13 @@ void vPortFree(void* pointer, const char* /*file*/, int /*line*/) {
 }
 
 int register_ieee80211_action_vendor_spec_cb(uint32_t index, VendorReceive callback) {
+  if(registrationFails()) { return -1; }
   receivers[index] = callback;
   return 0;
 }
 void unregister_ieee80211_action_vendor_spec_cb(uint32_t index) { receivers[index] = nullptr; }
 int register_ieee80211_action_vendor_get_key_cb(uint32_t index, VendorGetKey callback) {
+  if(registrationFails()) { return -1; }
   keyLookups[index] = callback;
   return 0;
 }
@@ -270,6 +276,7 @@ int wDev_Is_Mac_Key_Exist(const uint8_t* mac, uint32_t /*keyIndex*/) {
 }
 
 int ppRegisterTxCallback(void (*callback)(void* m), int id) {
+  if(registrationFails()) { return -1; }
   txCallbacks[id] = callback;
   return 0;
 }
@@ -908,6 +915,16 @@ bool test_pairing_start_and_stop() {
     failAllocation = i;
     IS_EQUAL(simple_pair_init(), -1 - i);
     IS_EQUAL(allocations, 0);
+  }
+  for(int32_t i = 1; i <= 3; i++) {
+    failRegistration = i;
+    IS_EQUAL(simple_pair_init(), -3 - i);
+    IS_EQUAL(allocations, 0);
+    IS_TRUE(receivers[1] == nullptr && keyLookups[1] == nullptr && txCallbacks[9] == nullptr);
+    failRegistration = i;
+    IS_TRUE(esp_now_init() != 0);
+    IS_EQUAL(esp_now_deinit(), -1);               // it does not run
+    IS_TRUE(receivers[0] == nullptr && keyLookups[0] == nullptr && txCallbacks[7] == nullptr);
   }
   IS_EQUAL(simple_pair_init(), 0);
   (void)simple_pair_ap_enter_announce_mode();
