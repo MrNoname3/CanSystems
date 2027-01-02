@@ -35,6 +35,7 @@ int esp_now_set_kok(uint8_t* key, uint8_t length);
 int esp_now_encrypt_key(const uint8_t* key, const uint8_t* plain, uint8_t* out);
 
 int register_simple_pair_status_cb(void (*callback)(uint8_t* mac, uint8_t status));
+void unregister_simple_pair_status_cb();
 int simple_pair_init();
 void simple_pair_deinit();
 int simple_pair_state_reset();
@@ -46,6 +47,7 @@ int simple_pair_ap_refuse_negotiate();
 int simple_pair_set_peer_ref(uint8_t* mac, uint8_t* temporaryKey, uint8_t* lastingKey);
 int simple_pair_get_peer_ref(uint8_t* mac, uint8_t* temporaryKey, uint8_t* lastingKey);
 uint32_t simple_pair_get_state();
+int simple_pair_enter_state(uint32_t next);
 
 alignas(8) uint8_t g_ic[1704];
 uint8_t ccmp[24];
@@ -295,6 +297,10 @@ bool test_not_running() {
   resetStack();
   uint8_t n = 0U;
   IS_EQUAL(esp_now_deinit(), -1);
+  IS_EQUAL(esp_now_unregister_recv_cb(), -1);
+  IS_EQUAL(esp_now_unregister_send_cb(), -1);
+  IS_EQUAL(esp_now_encrypt_key(fipsKey.data(), fipsPlain.data(), &n), -1);
+  IS_EQUAL(n, 0U);
   IS_EQUAL(esp_now_add_peer(peerA.data(), 1U, 1U, nullptr, 0U), -1);
   IS_EQUAL(esp_now_send(peerA.data(), &n, 1), -1);
   IS_EQUAL(esp_now_is_peer_exist(peerA.data()), -1);
@@ -780,7 +786,9 @@ bool test_pairing_errors() {
   (void)simple_pair_sta_start_negotiate();
   acknowledge(9, peerA, true);
   entries[10] = { true, 0U, bytes(peerA), {} };
+  size_t before = sent.size();
   deliver(1U, peerA, { 3U, 0U, 0U, 0U });
+  IS_EQUAL(sent.size(), before);                            // no confirmation without the temporary key
   fireTimer();
   IS_EQUAL(events.back().value, 6);
   entries[10].used = false;
@@ -788,7 +796,9 @@ bool test_pairing_errors() {
   (void)simple_pair_sta_start_negotiate();
   acknowledge(9, peerA, true);
   freeEntries = 0;
+  before = sent.size();
   deliver(1U, peerA, { 3U, 0U, 0U, 0U });
+  IS_EQUAL(sent.size(), before);
   fireTimer();
   IS_EQUAL(events.back().value, 5);
   const Bytes shortElement = { 221U, 5U, 0x18U, 0xfeU, 0x34U, 5U, 1U };
@@ -917,6 +927,180 @@ bool test_require_protection() {
   END_IT
 }
 
+bool test_wrong_arguments() {
+  IT("refuses a call without an address, a place for the answer or a role there is, and one for a stranger");
+  start();
+  uint8_t key[16] = { 0U };
+  uint8_t length = sizeof(key);
+  uint8_t count = 0U;
+  IS_EQUAL(esp_now_add_peer(peerA.data(), 1U, 1U, fipsKey.data(), 16U), 0);
+  const int32_t argument = esp_now_add_peer(nullptr, 1U, 1U, nullptr, 0U);
+  IS_TRUE(argument != 0);
+  IS_EQUAL(esp_now_register_recv_cb(nullptr), argument);
+  IS_EQUAL(esp_now_register_send_cb(nullptr), argument);
+  IS_EQUAL(esp_now_set_self_role(4U), argument);
+  IS_EQUAL(esp_now_get_self_role(), 3);
+  IS_EQUAL(esp_now_del_peer(nullptr), argument);
+  IS_EQUAL(esp_now_get_cnt_info(nullptr, &count), argument);
+  IS_EQUAL(esp_now_get_cnt_info(&count, nullptr), argument);
+  IS_EQUAL(esp_now_set_peer_role(nullptr, 1U), argument);
+  IS_EQUAL(esp_now_set_peer_role(peerA.data(), 4U), argument);
+  IS_EQUAL(esp_now_get_peer_role(nullptr), argument);
+  IS_EQUAL(esp_now_set_peer_channel(nullptr, 1U), argument);
+  IS_EQUAL(esp_now_get_peer_channel(nullptr), argument);
+  IS_EQUAL(esp_now_set_peer_key(nullptr, fipsKey.data(), 16U), argument);
+  IS_EQUAL(esp_now_set_peer_key(peerA.data(), fipsKey.data(), 15U), argument);
+  IS_EQUAL(esp_now_get_peer_key(nullptr, key, &length), argument);
+  IS_EQUAL(esp_now_get_peer_key(peerA.data(), nullptr, &length), argument);
+  IS_EQUAL(esp_now_get_peer_key(peerA.data(), key, nullptr), argument);
+  IS_EQUAL(esp_now_set_kok(nullptr, 16U), argument);
+  IS_EQUAL(esp_now_is_peer_exist(nullptr), 0);
+
+  const int32_t stranger = esp_now_del_peer(peerB.data());
+  IS_TRUE(stranger != 0 && stranger != argument);
+  IS_EQUAL(esp_now_set_peer_role(peerB.data(), 1U), stranger);
+  IS_EQUAL(esp_now_get_peer_role(peerB.data()), stranger);
+  IS_EQUAL(esp_now_set_peer_channel(peerB.data(), 1U), stranger);
+  IS_EQUAL(esp_now_get_peer_channel(peerB.data()), stranger);
+  IS_EQUAL(esp_now_set_peer_key(peerB.data(), fipsKey.data(), 16U), stranger);
+  IS_EQUAL(esp_now_get_peer_key(peerB.data(), key, &length), stranger);
+  IS_EQUAL(esp_now_is_peer_exist(peerB.data()), 0);
+  IS_EQUAL(esp_now_is_peer_exist(peerA.data()), 1);
+
+  setMode(0U, 0U);
+  IS_TRUE(esp_now_send(peerA.data(), key, 1) != 0);
+  setMode(1U, 0U);
+  failAllocation = 1;
+  IS_TRUE(esp_now_send(peerA.data(), key, 1) != 0);
+  IS_EQUAL(sent.size(), 0U);
+  IS_EQUAL(esp_now_send(peerA.data(), key, 1), 0);
+  (void)esp_now_deinit();
+  END_IT
+}
+
+bool test_removal_beside_a_walk() {
+  IT("leaves a walk where it stands when another peer is removed");
+  start();
+  for(Mac* peer : { &peerA, &peerB, &peerC }) { (void)esp_now_add_peer(peer->data(), 1U, 1U, nullptr, 0U); }
+  IS_TRUE(memcmp(esp_now_fetch_peer(true), peerA.data(), 6) == 0);
+  IS_EQUAL(esp_now_del_peer(peerA.data()), 0);
+  const uint8_t* const next = esp_now_fetch_peer(false);
+  IS_TRUE(next != nullptr && memcmp(next, peerB.data(), 6) == 0);
+  (void)esp_now_fetch_peer(true);
+  IS_EQUAL(esp_now_add_peer(peerA.data(), 1U, 1U, nullptr, 0U), 0);
+  IS_EQUAL(esp_now_del_peer(peerA.data()), 0);              // the last one; the walk stands on the one before
+  const uint8_t* const last = esp_now_fetch_peer(false);
+  IS_TRUE(last != nullptr && memcmp(last, peerC.data(), 6) == 0);
+  (void)esp_now_deinit();
+  END_IT
+}
+
+bool test_pairing_without_it() {
+  IT("answers every pairing call with an error before the start, and runs without a status callback");
+  resetStack();
+  uint8_t out[16] = { 0U };
+  IS_TRUE(simple_pair_state_reset() != 0);
+  IS_TRUE(simple_pair_sta_enter_scan_mode() != 0);
+  IS_TRUE(simple_pair_sta_start_negotiate() != 0);
+  IS_TRUE(simple_pair_set_peer_ref(peerA.data(), fipsKey.data(), nullptr) != 0);
+  IS_TRUE(simple_pair_get_peer_ref(out, nullptr, nullptr) != 0);
+  IS_TRUE(register_simple_pair_status_cb(onStatus) != 0);
+  unregister_simple_pair_status_cb();
+  IS_EQUAL(simple_pair_get_state(), 0U);
+
+  IS_EQUAL(simple_pair_init(), 0);
+  IS_TRUE(simple_pair_set_peer_ref(nullptr, fipsKey.data(), nullptr) != 0);
+  IS_TRUE(simple_pair_set_peer_ref(peerA.data(), nullptr, nullptr) != 0);
+  IS_EQUAL(simple_pair_sta_enter_scan_mode(), 0);
+  IS_TRUE(simple_pair_sta_start_negotiate() != 0);        // no peer yet
+  IS_EQUAL(sent.size(), 0U);
+  IS_EQUAL(simple_pair_set_peer_ref(peerA.data(), fipsKey.data(), fipsPlain.data()), 0);
+  IS_EQUAL(simple_pair_set_peer_ref(peerA.data(), fipsKey.data(), nullptr), 0);
+  IS_EQUAL(simple_pair_get_peer_ref(nullptr, nullptr, out), 0);
+  IS_TRUE(memcmp(out, fipsPlain.data(), 16) == 0);        // the lasting key given before stays
+  IS_EQUAL(simple_pair_get_peer_ref(nullptr, out, nullptr), 0);
+  IS_TRUE(memcmp(out, fipsKey.data(), 16) == 0);
+  IS_EQUAL(simple_pair_get_peer_ref(nullptr, nullptr, nullptr), 0);
+  IS_EQUAL(simple_pair_sta_start_negotiate(), 0);
+  deliver(1U, peerA, { 3U, 1U, 0U, 0U });                 // refused, with nobody to tell
+  IS_EQUAL(simple_pair_get_state(), 0U);
+  IS_EQUAL(register_simple_pair_status_cb(onStatus), 0);
+  unregister_simple_pair_status_cb();
+  IS_EQUAL(simple_pair_sta_enter_scan_mode(), 0);
+  IS_EQUAL(simple_pair_sta_start_negotiate(), 0);
+  deliver(1U, peerA, { 3U, 1U, 0U, 0U });
+  IS_EQUAL(events.size(), 0U);
+  simple_pair_deinit();
+  END_IT
+}
+
+bool test_pairing_steps() {
+  IT("enters a scan or an announcement from the idle state alone, and no state past the last");
+  startPairing(0U);
+  IS_EQUAL(simple_pair_enter_state(1U), 0);
+  IS_TRUE(simple_pair_enter_state(1U) != 0);
+  IS_EQUAL(simple_pair_get_state(), 1U);
+  IS_EQUAL(simple_pair_enter_state(100U), 0);
+  IS_EQUAL(simple_pair_get_state(), 1U);
+  simple_pair_deinit();
+  END_IT
+}
+
+bool test_pairing_unknown_frames() {
+  IT("takes no frame number below the request or above the key, and no request without its flag");
+  startPairing(1U);
+  IS_EQUAL(simple_pair_ap_enter_announce_mode(), 0);
+  for(const uint8_t frame : { 0U, 1U, 6U, 255U }) { deliver(1U, peerA, { frame, 1U, 0U, 0U }); }
+  deliver(1U, peerA, { 2U, 0U, 0U, 0U });
+  IS_EQUAL(events.size(), 0U);
+  deliver(1U, peerA, { 2U, 1U, 0U, 0U });
+  IS_EQUAL(events.size(), 1U);
+  simple_pair_deinit();
+  END_IT
+}
+
+bool test_pairing_foreign_reports() {
+  IT("takes no report of another peer's frame or without its control words, and decides nothing before an announcement");
+  startPairing(1U);
+  (void)simple_pair_ap_enter_announce_mode();
+  (void)simple_pair_state_reset();
+  IS_TRUE(simple_pair_ap_start_negotiate() != 0);           // nobody asked
+  IS_EQUAL(sent.size(), 0U);
+  (void)simple_pair_ap_enter_announce_mode();
+  (void)simple_pair_ap_start_negotiate();
+  (void)simple_pair_ap_enter_announce_mode();
+  (void)simple_pair_set_peer_ref(peerB.data(), fipsKey.data(), fipsPlain.data());
+  (void)simple_pair_ap_start_negotiate();
+  acknowledge(9, peerA, true);                              // the same frame, to the peer before
+  IS_EQUAL(simple_pair_get_state(), 9U);
+  alignas(8) uint8_t m[64] = { 0U };
+  uint8_t header[80] = { 0U };
+  memcpy(header + 4, peerB.data(), 6);
+  memcpy(header + 32, sent.back().element.data(), sent.back().element.size());
+  const uint8_t* const pointer = header;
+  memcpy(m + 0x10, &pointer, sizeof(pointer));
+  txCallbacks[9](m);
+  IS_EQUAL(simple_pair_get_state(), 9U);
+  acknowledge(9, peerB, true);
+  IS_EQUAL(simple_pair_get_state(), 10U);
+  simple_pair_deinit();
+  END_IT
+}
+
+bool test_refusal_without_a_peer() {
+  IT("can refuse without the keys of a peer, but not accept");
+  resetStack();
+  setMode(2U, 1U);
+  (void)simple_pair_init();
+  (void)simple_pair_ap_enter_announce_mode();
+  IS_TRUE(simple_pair_ap_start_negotiate() != 0);
+  IS_EQUAL(sent.size(), 0U);
+  IS_EQUAL(simple_pair_ap_refuse_negotiate(), 0);
+  IS_EQUAL(sent.size(), 1U);
+  simple_pair_deinit();
+  END_IT
+}
+
 int main() {
   test_not_running();
   test_peers();
@@ -943,5 +1127,12 @@ int main() {
   test_pairing_out_of_turn_station();
   test_pairing_out_of_turn_access_point();
   test_pairing_start_and_stop();
+  test_wrong_arguments();
+  test_removal_beside_a_walk();
+  test_pairing_without_it();
+  test_pairing_steps();
+  test_pairing_unknown_frames();
+  test_pairing_foreign_reports();
+  test_refusal_without_a_peer();
   FINISH
 }

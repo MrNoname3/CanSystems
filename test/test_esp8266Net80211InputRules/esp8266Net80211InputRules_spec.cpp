@@ -574,6 +574,115 @@ bool test_vendor_repeats() {
   END_IT
 }
 
+bool test_beacon_vendor_kinds() {
+  IT("tells a WPA, a WMM and a WPS element apart, and takes no other under their OUI");
+  const Bytes wpaPsk = wpa(2, 4, 2);
+  const Buffer frame(beacon(join({ ssid, rates, wpaPsk })));
+  Input::Beacon out{};
+  IS_EQUAL(parse(frame, context(6), out), 0U);
+  IS_TRUE(out.wpa == frame.data.get() + 36 + ssid.size() + rates.size());
+  IS_TRUE(out.wme == nullptr && out.wps == nullptr);
+  const Bytes others[] = {
+    element(221, { 0x00, 0x50, 0xf2, 2, 2, 1, 0 }),    // WMM, another subtype
+    element(221, { 0x00, 0x50, 0xf2, 2, 1 }),          // WMM, cut
+    element(221, { 0x00, 0x50, 0xf2, 3, 1, 1, 0 }),
+    element(221, { 0x00, 0x50, 0xf2 }),
+  };
+  for(const Bytes& other : others) {
+    const Buffer otherFrame(beacon(join({ ssid, rates, other, element(1, { 0x82 }) })));
+    IS_EQUAL(parse(otherFrame, context(6), out), 0U);
+    IS_TRUE(out.wpa == nullptr && out.wme == nullptr && out.wps == nullptr);
+  }
+  END_IT
+}
+
+bool test_beacon_vendor_limits() {
+  IT("leaves out an ESP flag that is clear or cut, a manufacturer element nobody asked for and another maker's HT");
+  Input::Beacon out{};
+  for(const Bytes& flag : { Bytes{ 0x18, 0xfe, 0x34, 5, 0, 0 }, Bytes{ 0x18, 0xfe, 0x34, 5, 0 } }) {
+    // The next element's id is 1, where the flag of the cut one would be.
+    const Buffer frame(beacon(join({ ssid, element(221, flag), rates })));
+    IS_EQUAL(parse(frame, context(6), out), 0U);
+    IS_EQUAL(out.espFlag, 0U);
+  }
+  const Buffer manufacturer(beacon(join({ ssid, rates, element(221, { 0x18, 0xfe, 0x34, 0xdd, 0, 0xaa, 0xbb, 0xcc, 1, 2 }) })));
+  IS_EQUAL(parse(manufacturer, context(6), out), 0U);
+  Input::BeaconContext c = context(6);
+  c.preStandardHt = true;
+  const Buffer foreign(beacon(join({ ssid, rates, element(221, join({ { 0x00, 0x11, 0x22, 0x33 }, filled(26, 0) })), element(221, join({ { 0x00, 0x11, 0x22, 0x34 }, filled(22, 0) })),
+                                     element(221, join({ { 0x00, 0x90, 0x4c, 0x35 }, filled(26, 0) })) })));
+  IS_EQUAL(parse(foreign, c, out), 0U);
+  IS_TRUE(out.htcap == nullptr && out.htinfo == nullptr);
+  const Bytes htcap = element(45, filled(26, 0));
+  const Buffer both(beacon(join({ ssid, rates, htcap, element(221, join({ { 0x00, 0x90, 0x4c, 0x33 }, filled(26, 0) })) })));
+  IS_EQUAL(parse(both, c, out), 0U);
+  IS_TRUE(out.htcap == both.data.get() + 36 + ssid.size() + rates.size());
+  IS_TRUE(out.htinfo == nullptr);
+  END_IT
+}
+
+bool test_beacon_erp_and_rates() {
+  IT("takes an ERP element of one byte alone, and judges extended rates only next to rates");
+  Input::Beacon out{};
+  const Buffer erp(beacon(join({ ssid, rates, element(42, { 4, 0 }) })));
+  IS_EQUAL(parse(erp, context(6), out), 0U);
+  IS_EQUAL(out.erp, 0U);
+  const Buffer alone(beacon(join({ ssid, element(50, filled(16, 4)) })));
+  IS_EQUAL(parse(alone, context(6), out), Input::ratesInvalid);
+  END_IT
+}
+
+bool test_foreign_suites() {
+  IT("knows no cipher of another OUI, and no WPA element of another version");
+  Profile p;
+  Bytes foreign = rsnPsk;
+  foreign[11] = 0x50;                             // the pairwise suite: 00-50-AC
+  IS_TRUE(parseRsn(foreign, p));
+  IS_EQUAL(p.bytes[2], Input::cipherUnknown);
+  p = Profile();
+  IS_FALSE(Input::parseWpa(nullptr, p.bytes));
+  Bytes second = wpa(2, 4, 2);
+  second[6] = 2;
+  IS_FALSE(parseWpa(second, p));
+  IS_EQUAL(p.bytes[0], 1U);
+  END_IT
+}
+
+bool test_rfc1042_bytes() {
+  IT("takes the RFC 1042 header off only when every byte of it is there, and never over AppleTalk ARP or IPX");
+  const Bytes good = { 0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x00, 1, 2, 3, 4, 5, 6 };
+  const auto lengthAfter = [](const Bytes& body) -> uint16_t {
+    const Buffer frame(dataFrame(2, body));
+    uint16_t length = static_cast<uint16_t>(body.size());
+    (void)Input::decap(frame.data.get(), frame.data.get() + 24, length);
+    return length;
+  };
+  const uint16_t taken = lengthAfter(good);
+  for(size_t i = 0U; i < 6U; i++) {
+    Bytes other = good;
+    other[i] ^= 1U;
+    IS_TRUE(lengthAfter(other) != taken);
+  }
+  Bytes special = good;
+  special[6] = 0x80;
+  special[7] = 0xf3;
+  IS_TRUE(lengthAfter(special) != taken);
+  special[6] = 0x81;
+  special[7] = 0x37;
+  IS_TRUE(lengthAfter(special) != taken);
+  END_IT
+}
+
+bool test_rate_and_action_limits() {
+  IT("takes no rate above 11 Mbit/s for an 802.11b one, and no length for the actions without fields");
+  IS_FALSE(Input::only11bRates(element(1, { 34 }).data(), nullptr));   // 32 above 1 Mbit/s' code
+  IS_FALSE(Input::only11bRates(element(1, { 54 }).data(), nullptr));
+  IS_FALSE(drops(action(0, 3, 3, 2), 2, accessPoint));
+  IS_FALSE(drops(action(0, 7, 2, 2), 2, accessPoint));
+  IS_TRUE(drops(action(0, 7, 1, 2), 2, accessPoint));
+  END_IT
+}
+
 int main() {
   SUITE("WifiNet80211Input");
   test_beacon_fields();
@@ -597,5 +706,11 @@ int main() {
   test_header_and_tid();
   test_body_length();
   test_carries_data();
+  test_beacon_vendor_kinds();
+  test_beacon_vendor_limits();
+  test_beacon_erp_and_rates();
+  test_foreign_suites();
+  test_rfc1042_bytes();
+  test_rate_and_action_limits();
   FINISH
 }

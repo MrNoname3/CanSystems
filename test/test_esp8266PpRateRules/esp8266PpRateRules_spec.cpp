@@ -108,6 +108,17 @@ bool test_start_index() {
   END_IT
 }
 
+bool test_start_index_borders() {
+  IT("starts a peer further down the rate table the weaker its margin, never below the HT rates' end");
+  const uint32_t margins[] = { static_cast<uint32_t>(-5), 11U, 12U, 16U, 17U, 21U, 22U, 29U, 30U, 60U };
+  const uint32_t places[] = { 10U, 10U, 5U, 5U, 3U, 3U, 2U, 2U, 0U, 0U };
+  for(uint32_t i = 0U; i < 10U; i++) {
+    IS_EQUAL(Esp8266Pp::RateRules::startIndex(margins[i], 0U), places[i]);
+    IS_EQUAL(Esp8266Pp::RateRules::startIndex(margins[i], 1U), places[i] == 10U ? 7U : places[i]);
+  }
+  END_IT
+}
+
 int main() {
   SUITE("RateRules");
   test_since_wraps();
@@ -118,5 +129,6 @@ int main() {
   test_interval_after_lowering();
   test_first_average();
   test_start_index();
+  test_start_index_borders();
   FINISH
 }
