@@ -16,6 +16,8 @@ void worldTxResult(uint8_t code, uint8_t count);   // what the next transmits en
 void worldFill(uint8_t value);                   // what memory nobody has written holds from now: heap, pooled frames, the stack
 void worldCompare(bool second);                  // keeps the frames sent from now, or, second, holds them against the kept ones
 void worldCompareEnd();                          // as many as were kept, or it aborts
+void worldPreempt(uint32_t seed);                  // the MAC's interrupts come in the middle of tasks from now; 0: between them
+void worldInterruptible(bool on);                  // around a call of the SDK, which they may interrupt as well
 size_t worldLiveBlocks();
 size_t worldLiveBytes();
 void worldListBlocks(size_t since);

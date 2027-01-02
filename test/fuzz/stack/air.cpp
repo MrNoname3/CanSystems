@@ -886,6 +886,10 @@ namespace {
       pump();
       return;
     }
+    if(op == 236U) {                              // from now on interrupts do not wait for a task's end
+      worldPreempt(1U + in.byte());
+      return;
+    }
     Side& s = station ? ap : client;
     switch(op % 20U) {
       case 0U: {                                  // a management frame of any kind and body
@@ -934,7 +938,12 @@ namespace {
         }
         break;
       case 7U:
-      case 8U: call(in); break;
+      case 8U: {
+        worldInterruptible(true);
+        call(in);
+        worldInterruptible(false);
+        break;
+      }
       case 9U: {                                  // a key frame that verifies, with any content
         const uint16_t info = static_cast<uint16_t>(in.byte() | (in.byte() << 8U));
         const u8 how = in.byte();
@@ -1282,6 +1291,7 @@ extern "C" int LLVMFuzzerInitialize(int*, char***) {
 namespace {
   void runInput(const uint8_t* p, size_t n) {
     worldRestore(0);
+    if(getenv("PREEMPT") != nullptr) { worldPreempt(strtoul(getenv("PREEMPT"), nullptr, 0)); }
     In in = { p, n };
     const uint32_t begun = worldNow();              // a quarter of an hour: the heap gives no address out twice, and runs out
     for(uint32_t steps = 0U; in.n != 0U && steps < 64U && worldNow() - begun < 900000000U; steps++) {

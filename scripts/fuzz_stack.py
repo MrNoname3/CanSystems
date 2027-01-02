@@ -6,8 +6,9 @@ libraries but the PHY's as a 32-bit program. test/fuzz/stack/world.cpp stands fo
 (registers, boot ROM, heap, tasks, time) and air.cpp for the others on the air, and an input is a
 list of what happens: frames, answers bent on their way, calls of the SDK, time, failures. ASan
 and UBSan watch, and air.cpp aborts when an unprotected frame gets where it must not. Each input
-runs twice, with other bytes in the memory nobody has written, and has to send the same frames. A
-scenario is where an input starts:
+runs twice, with other bytes in the memory nobody has written, and has to send the same frames.
+In some inputs the MAC interrupts a task between any two of its instructions. A scenario is where
+an input starts:
 
     0 a station joining a WPA2 network    3 a soft AP with a WPA2 client
     1 a station on a WPA2 network         4 a station on a network, with ESP-NOW peers
@@ -90,7 +91,7 @@ llvm-nm obj/stack/*.o obj/own/*.o | awk '/ U / { print $2 }' | sort -u | comm -2
 clang++ -m32 -w -c stubs.cpp -o obj/stubs.o
 # first.o and last.o go around the stack: a snapshot is what lies between them.
 clang++ -m32 -g -fuse-ld=bfd -fsanitize=address,undefined,fuzzer -fno-sanitize=function,vptr obj/own/first.o obj/stack/*.o \\
-  obj/own/air.o obj/own/last.o obj/own/world.o obj/stubs.o obj/br.a -o stack
+  obj/own/behind.o obj/own/air.o obj/own/last.o obj/own/world.o obj/stubs.o obj/br.a -o stack
 """
 
 OPTIONS = "export ASAN_OPTIONS=handle_abort=1:detect_leaks=0:print_legend=0 UBSAN_OPTIONS=print_stacktrace=1"
