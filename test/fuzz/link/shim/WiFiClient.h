@@ -16,7 +16,8 @@ using String = std::string;
 #define TCP_DEFAULT_KEEPALIVE_INTERVAL_SEC 75
 #define TCP_DEFAULT_KEEPALIVE_COUNT 9
 
-enum : uint8_t { CLOSED = 0U, ESTABLISHED = 4U };
+enum : uint8_t { CLOSED = 0U,
+                 ESTABLISHED = 4U };
 
 /// @brief One TCP connection; the secure client reads its state and counts its users.
 class ClientContext final {

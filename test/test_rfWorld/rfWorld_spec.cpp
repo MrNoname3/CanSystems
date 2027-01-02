@@ -120,7 +120,7 @@ namespace {
     command["Pulse"] = pulse;
     handler.messageArrivedCallback(command.as<JsonVariant>());
   }
-}
+}  // namespace
 
 bool test_a_press_is_reported_once_and_at_once() {
   IT("one press of a button is one report, and the silence or noise behind it brings no other");

@@ -10,7 +10,15 @@
 namespace Link {
 
   /// @brief Who answers. Only the first two have a certificate the device may accept.
-  enum class Identity : uint8_t { Broker, BrokerP384, OtherCa, OtherName, Expired, Early, SelfSigned, IssuedByLeaf, Count };
+  enum class Identity : uint8_t { Broker,
+                                  BrokerP384,
+                                  OtherCa,
+                                  OtherName,
+                                  Expired,
+                                  Early,
+                                  SelfSigned,
+                                  IssuedByLeaf,
+                                  Count };
 
   struct PeerSetup {
     Identity identity = Identity::Broker;

@@ -290,7 +290,7 @@ namespace {
     // Behind the first frame's buffer being given back there is room for the second, before it there is not.
     return !driver.available() || ((driver.getReceivedValue() == secondCode) && (driver.getReceivedBitlength() == 24U));
   }
-}
+}  // namespace
 
 bool test_a_frame_arriving_while_one_is_decoded_mixes_with_nothing() {
   IT("a frame that arrives at any instruction of available() leaves both frames whole");

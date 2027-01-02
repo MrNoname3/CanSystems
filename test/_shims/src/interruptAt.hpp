@@ -67,4 +67,4 @@ namespace InterruptAt {
     pending = false;
     return executed;
   }
-}
+}  // namespace InterruptAt
