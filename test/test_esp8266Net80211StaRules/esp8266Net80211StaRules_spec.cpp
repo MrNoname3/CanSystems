@@ -327,6 +327,38 @@ bool test_takes_data() {
   END_IT
 }
 
+bool test_assoc_vendor_limits() {
+  IT("takes no vendor element too short for a type or of another maker, and needs no manufacturer callback");
+  Input::BeaconContext preStandard{};
+  preStandard.preStandardHt = true;
+  Sta::AssocElements out{};
+  const Bytes foreign = element(221, join({ { 0x00, 0x90, 0x4c, 0x35 }, filled(26, 0) }));
+  const Buffer frame(assocResponse(join({ rates, foreign, espManufacturer({ 7, 8 }) })));
+  IS_TRUE(parseAssoc(frame, preStandard, out));
+  IS_TRUE(out.htcap == nullptr && out.htinfo == nullptr && out.wme == nullptr);
+  // The type of the cut element would be the id of the next one.
+  const Buffer cut(assocResponse(join({ element(221, { 0x00, 0x50, 0xf2 }), element(2, { 0 }) })));
+  IS_TRUE(parseAssoc(cut, preStandard, out));
+  IS_TRUE(out.wme == nullptr);
+  END_IT
+}
+
+bool test_station_status_kept() {
+  IT("goes back from a reported failure at another status, and keeps it at the same one");
+  uint8_t status[3] = { 1, 5, 3 };                // connecting again after "no AP found"
+  Sta::setStatus(status, 4);
+  IS_EQUAL(status[2], 1U);
+  IS_EQUAL(status[1], 1U);
+  uint8_t same[3] = { 3, 3, 3 };
+  Sta::setStatus(same, 3);
+  IS_EQUAL(same[2], 3U);
+  IS_EQUAL(same[1], 4U);
+  uint8_t later[3] = { 2, 1, 1 };                 // a wrong password the second time in the run
+  Sta::setStatus(later, 2);
+  IS_EQUAL(later[2], 1U);
+  END_IT
+}
+
 int main() {
   SUITE("WifiNet80211Sta");
   test_assoc_elements();
@@ -341,5 +373,7 @@ int main() {
   test_station_status();
   test_takes_sender();
   test_takes_data();
+  test_assoc_vendor_limits();
+  test_station_status_kept();
   FINISH
 }

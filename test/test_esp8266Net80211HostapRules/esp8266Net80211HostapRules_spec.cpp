@@ -174,6 +174,47 @@ bool test_place_to_free() {
   END_IT
 }
 
+bool test_vendor_limits() {
+  IT("needs no visitor, hands it no other maker's element and takes none too short for a type");
+  const Bytes esp = element(221, { 0x18, 0xfe, 0x34, 0xdd, 0, 0, 0, 0 });
+  const Bytes other = element(221, { 0x00, 0x11, 0x22, 0x33, 0, 0, 0, 0 });
+  // The type of the cut one would be the id of the next.
+  const Bytes body = join({ ssid, esp, other, element(221, { 0x00, 0x50, 0xf2 }), element(1, { 0x82 }) });
+  Hostap::Elements found;
+  IS_TRUE(Hostap::parseAssociation(body.data(), body.size(), found, nullptr, nullptr));
+  IS_TRUE(found.security == nullptr && found.wmm == nullptr);
+  int32_t vendors = 0;
+  IS_TRUE(Hostap::parseAssociation(body.data(), body.size(), found, countVendor, &vendors));
+  IS_EQUAL(vendors, 1);
+  END_IT
+}
+
+bool test_acceptable_limits() {
+  IT("takes a whole HT element, and no more than 15 rates or an SSID of 32 bytes");
+  Hostap::Elements found;
+  found.ssid = ssid.data();
+  found.rates = rates.data();
+  const Bytes wholeHt = element(45, filled(26, 0));
+  found.htcap = wholeHt.data();
+  IS_TRUE(Hostap::associationAcceptable(found));
+  found.htcap = nullptr;
+  const Bytes sixteen = element(1, filled(16, 2));
+  found.rates = sixteen.data();
+  IS_FALSE(Hostap::associationAcceptable(found));
+  IS_FALSE(Hostap::probeAcceptable(found));
+  found.xrates = xrates.data();
+  IS_FALSE(Hostap::probeAcceptable(found));
+  found.xrates = nullptr;
+  found.rates = rates.data();
+  const Bytes longSsid = element(0, filled(33, 'x'));
+  found.ssid = longSsid.data();
+  IS_FALSE(Hostap::probeAcceptable(found));
+  const Bytes fullSsid = element(0, filled(32, 'x'));
+  found.ssid = fullSsid.data();
+  IS_TRUE(Hostap::probeAcceptable(found));
+  END_IT
+}
+
 int main() {
   test_parse_association();
   test_vendor_visitor();
@@ -184,5 +225,7 @@ int main() {
   test_probe_acceptable();
   test_sequence();
   test_place_to_free();
+  test_vendor_limits();
+  test_acceptable_limits();
   FINISH
 }

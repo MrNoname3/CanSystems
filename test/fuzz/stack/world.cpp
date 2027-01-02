@@ -7,12 +7,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <signal.h>
+#include <ucontext.h>
 
 #include "esp8266PpTypes.hpp"
 #include "esp8266WpaCrypto.hpp"
 
 extern "C" {
 extern char stackDataFirst[], stackDataLast[], stackBssFirst[], stackBssLast[];
+void stackTextFirst();
+void stackTextLast();
 extern uint8_t g_ic[];
 extern uint8_t timer2_ms_flag;
 extern EsfBuf* our_tx_eb;
@@ -61,6 +65,7 @@ namespace {
   uint32_t top = arena;
   int32_t failNth;
   uint32_t liveBytes;
+  uint8_t fillByte = 0xa5U;
 
   void* take(size_t n, bool zero, const char* file = nullptr, int32_t line = 0, const void* by = nullptr) {
     if(failNth > 0 && --failNth == 0) { return nullptr; }
@@ -69,7 +74,7 @@ namespace {
     uint8_t* const p = reinterpret_cast<uint8_t*>(top + 16U);
     top = (top + 16U + static_cast<uint32_t>(n) + 16U + 7U) & ~7U;
     ASAN_UNPOISON_MEMORY_REGION(p, n);
-    memset(p, zero ? 0 : 0xa5, n);
+    memset(p, zero ? 0 : fillByte, n);
     blocks[blockCount++] = { p, static_cast<uint32_t>(n), false, by, nullptr, file, line };
     liveBytes += static_cast<uint32_t>(n);
     return p;
@@ -108,6 +113,43 @@ namespace {
     fprintf(stderr, "\n");
   }
 
+  // The stack below the caller, which its next calls find in the variables they do not set.
+  __attribute__((no_sanitize("address"), noinline)) void fillStack() {
+    uint8_t below[8192];
+    void* to = below;                             // cppcheck-suppress constVariablePointer ; the instruction moves it
+    size_t n = sizeof(below);
+    asm volatile("rep stosb" : "+D"(to), "+c"(n) : "a"(fillByte) : "memory");
+  }
+
+  // --- The frames of two runs --------------------------------------------------------------------
+  uint8_t kept[1U << 20U];
+  size_t keptLength, comparedLength;
+  bool keeping, comparing;
+
+  void compareFrame(const uint8_t* frame, size_t n) {
+    if(keeping) {
+      if(keptLength + n + 2U > sizeof(kept)) {
+        keeping = false;
+        return;
+      }
+      kept[keptLength] = static_cast<uint8_t>(n);
+      kept[keptLength + 1U] = static_cast<uint8_t>(n >> 8U);
+      memcpy(&kept[keptLength + 2U], frame, n);
+      keptLength += n + 2U;
+    } else if(comparing && comparedLength < keptLength) {
+      const uint8_t* const k = &kept[comparedLength];
+      const size_t m = k[0] | (static_cast<size_t>(k[1]) << 8U);
+      size_t at = 0U;
+      while(at < n && at < m && k[2U + at] == frame[at]) { at++; }
+      if(n != m || at != n) {
+        fprintf(stderr, "frame %02x%02x of %zu and %zu bytes differs from byte %zu\n", frame[0], frame[1], m, n, at);
+        for(size_t i = 0U; i < n; i++) { fprintf(stderr, "%s%02x%s", i % 32U == 0U ? "\n" : "", frame[i], i < m && k[2U + i] == frame[i] ? " " : "*"); }
+        die("\na frame depends on memory nobody has written");
+      }
+      comparedLength += m + 2U;
+    }
+  }
+
   // --- Tasks and interrupts --------------------------------------------------------------------
   // All of what follows is part of a snapshot.
   struct Event {
@@ -136,7 +178,16 @@ namespace {
     uint32_t random;
     uint32_t txPending;
     uint8_t txCode, txCount;
-    bool inIsr;
+    // A frame the MAC is sending; its end is still to be reported.
+    struct {
+      bool on;
+      uint8_t queue, code;
+    } sending;
+    // With a seed, interrupts arrive in the middle of a task too.
+    uint32_t preemptSeed;
+    bool locked;                                  // between ets_intr_lock() and ets_intr_unlock()
+    uint8_t beacon[300];                          // the last one heard, behind the MAC's 12 bytes
+    uint32_t beaconLength;
   } s;
 
   void setClocks() {
@@ -150,12 +201,19 @@ namespace {
   void macInterrupt(uint32_t causes, uint32_t txStatus) {
     REG(mac + 0x220U) = causes;
     REG(mac + 0x284U) = txStatus;
+    fillStack();
     s.isrs[0].fn(s.isrs[0].argument, nullptr);
     REG(mac + 0x220U) = 0U;
   }
 
-  // Ends one transmit the driver has enabled, the way the MAC reports it.
-  bool finishTransmit() {
+  void endTransmit() {
+    static const uint32_t codes[] = { 0U, 5U, 5U, 5U, 5U };
+    s.sending.on = false;
+    macInterrupt(1U << 19U, (codes[s.sending.code % 5U] << 28U) | (static_cast<uint32_t>(s.sending.queue) << 12U));
+  }
+
+  // Starts one transmit the driver has enabled, the way the MAC reports it.
+  bool beginTransmit() {
     uint32_t queue = 0U;
     if((s.txPending & (1U << 10U)) != 0U) {
       queue = 10U;
@@ -182,11 +240,65 @@ namespace {
       const size_t read = (sent->first->control >> 12U) & 0xfffU, whole = static_cast<size_t>(sent->headerLength) + sent->length;
       if(worldVerbose && read != whole) { fprintf(stderr, "tx: dma %zu, length %zu\n", read, whole); }
       const bool hardware = (controlOf(sent)->flags & 0x40U) != 0U && (sent->first->buffer[1] & 0x40U) != 0U;
+      compareFrame(sent->first->buffer, read - (hardware ? 12U : 4U));
       onAir(sent->first->buffer, read - (hardware ? 12U : 4U), sent);
     }
-    static const uint32_t codes[] = { 0U, 5U, 5U, 5U, 5U };
-    macInterrupt(1U << 19U, (codes[code % 5U] << 28U) | (queue << 12U));
+    s.sending = { true, static_cast<uint8_t>(queue), static_cast<uint8_t>(code) };
     return true;
+  }
+
+  // Ends one transmit, started before or now.
+  bool finishTransmit() {
+    if(!s.sending.on && !beginTransmit()) { return false; }
+    if(s.sending.on) { endTransmit(); }
+    return true;
+  }
+
+  // --- Interrupts in the middle of a task ----------------------------------------------------------
+  // The trap flag stops the processor after each instruction. Only those of the stack count, and
+  // only behind one of them does the interrupt arrive: the harness and the C library are no part
+  // of the chip and would not take it.
+  volatile sig_atomic_t trapArmed;
+  uint32_t trapAfter, trapsLeft;
+  constexpr uint32_t trapFlag = 0x100U;
+  constexpr uint32_t mostTraps = 200000U;            // of an input: a task that computes keys would take minutes
+
+  bool receiveNow(const uint8_t* rx, const uint8_t* frame, size_t length, bool sniffed);
+
+  uint32_t preemptRandom() {
+    s.preemptSeed = s.preemptSeed * 1103515245U + 12345U;
+    return s.preemptSeed >> 8U;
+  }
+
+  void onTrap(int, siginfo_t*, void* context) {
+    greg_t* const regs = static_cast<ucontext_t*>(context)->uc_mcontext.gregs;
+    if(trapArmed == 0 || trapsLeft == 0U) {
+      regs[REG_EFL] &= ~static_cast<greg_t>(trapFlag);
+      return;
+    }
+    trapsLeft--;
+    const uint32_t at = static_cast<uint32_t>(regs[REG_EIP]);
+    if(at < reinterpret_cast<uint32_t>(&stackTextFirst) || at >= reinterpret_cast<uint32_t>(&stackTextLast)) { return; }
+    if(trapAfter != 0U) { trapAfter--; }
+    if(trapAfter != 0U || s.locked) { return; }
+    trapArmed = 0;
+    regs[REG_EFL] &= ~static_cast<greg_t>(trapFlag);
+    if(worldVerbose) { fprintf(stderr, "interrupt at %08x:%s%s\n", at, s.sending.on ? " sent" : "", s.beaconLength != 0U ? " a beacon" : ""); }
+    if(s.sending.on) { endTransmit(); }
+    // As sniffed ones: whether the sniffer is on can change between two instructions.
+    if(s.beaconLength != 0U && (preemptRandom() & 1U) != 0U) { (void)receiveNow(s.beacon, s.beacon + 12, s.beaconLength, true); }
+  }
+
+  void armTrap() {
+    if(s.preemptSeed == 0U || trapsLeft == 0U) { return; }
+    if(!s.sending.on) { (void)beginTransmit(); }
+    trapAfter = 1U + preemptRandom() % (1U << (4U + preemptRandom() % 9U));   // early more often than late
+    trapArmed = 1;
+    asm volatile("pushfl\n orl $0x100, (%%esp)\n popfl" ::: "cc", "memory");
+  }
+  void disarmTrap() {
+    asm volatile("pushfl\n andl $-257, (%%esp)\n popfl" ::: "cc", "memory");
+    trapArmed = 0;
   }
 
   bool runTask() {
@@ -199,7 +311,11 @@ namespace {
       if(t.fetch == t.length) { t.fetch = 0U; }
       t.used--;
       if(t.used == 0U) { t.pending = false; }
+      fillStack();
+      armTrap();
       t.fn(&e);
+      disarmTrap();
+      if(s.locked) { die("a task ends with the interrupts off"); }
       return true;
     }
     return false;
@@ -267,10 +383,15 @@ void worldRestore(int32_t slot) {
   s = n.state;
   for(DmaDescriptor *d = reinterpret_cast<DmaDescriptor*>(REG(dma + 0x280U)), *e = d + 6; d != e; d++) { ASAN_UNPOISON_MEMORY_REGION(d->buffer, rxBufferSize); }
   failNth = 0;
+  trapsLeft = mostTraps;
 }
 
 void worldBoot() {
   __asan_set_error_report_callback([](const char*) { explain(); });
+  struct sigaction trap = {};
+  trap.sa_sigaction = onTrap;
+  trap.sa_flags = SA_SIGINFO;
+  if(sigaction(SIGTRAP, &trap, nullptr) != 0) { die("trap handler"); }
   for(const Region& r : regions) {
     if(mmap(reinterpret_cast<void*>(r.at), r.size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != reinterpret_cast<void*>(r.at)) { die("register map"); }
   }
@@ -288,6 +409,27 @@ void worldBoot() {
   setClocks();
   call_user_start_local();
   worldRun();
+}
+
+void worldFill(uint8_t value) { fillByte = value; }
+void worldCompare(bool second) {
+  if(!second) { keptLength = 0U; }
+  comparedLength = 0U;
+  keeping = !second;
+  comparing = second;
+}
+void worldCompareEnd() {
+  if(comparing && comparedLength != keptLength) { die("frames depend on memory nobody has written: some were not sent"); }
+  comparing = false;
+}
+
+void worldPreempt(uint32_t seed) { s.preemptSeed = seed; }
+void worldInterruptible(bool on) {
+  if(on) {
+    armTrap();
+  } else {
+    disarmTrap();
+  }
 }
 
 uint32_t worldNow() { return static_cast<uint32_t>(s.us); }
@@ -368,6 +510,7 @@ void worldAdvance(uint32_t microseconds) {
     if(alarm) {
       s.fired = true;
       s.firedAt = alarmAt;
+      fillStack();
       if(s.isrs[10].fn != nullptr) { s.isrs[10].fn(s.isrs[10].argument, nullptr); }
     }
     worldRun();
@@ -396,24 +539,35 @@ uint32_t worldFilterBits(const uint8_t* f, size_t length) {
 }
 
 bool worldReceive(const uint8_t* rx, const uint8_t* frame, size_t length, bool sniffed) {
-  if((REG(dma + 0x204U) & 0x80000000U) == 0U || (REG(mac + 0x218U) & 0x100U) == 0U) { return false; }
-  DmaDescriptor* const d = reinterpret_cast<DmaDescriptor*>(REG(dma + 0x208U));   // where the MAC fills next
-  if(d == nullptr || d->next == nullptr) { return false; }
-  const size_t size = (d->control & 0xfffU);
-  if(size != rxBufferSize) { return false; }     // the terminator
-  if(length + 12U > size) { length = size - 12U; }
-  memset(d->buffer, 0x5a, size);
-  memcpy(d->buffer, rx, 12U);
-  memcpy(d->buffer + 12, frame, length);
-  if(!sniffed) { ASAN_POISON_MEMORY_REGION(d->buffer + 12U + length, size - 12U - length); }
-  d->control = (d->control & 0xff000fffU) | (static_cast<uint32_t>(length + 12U) << 12U);
-  d->control = (d->control | (1U << 30U)) & 0x7fffffffU;
-  REG(dma + 0x208U) = reinterpret_cast<uint32_t>(d->next);
-  REG(dma + 0x214U) = reinterpret_cast<uint32_t>(d);
-  REG(tim + 0x2fcU) = static_cast<uint32_t>(s.us);
-  macInterrupt(1U << 8U, 0U);
-  return true;
+  if(length >= 24U && frame[0] == 0x80U && length + 12U <= sizeof(s.beacon) && !sniffed) {
+    memcpy(s.beacon, rx, 12U);
+    memcpy(s.beacon + 12, frame, length);
+    s.beaconLength = length;
+  }
+  return receiveNow(rx, frame, length, sniffed);
 }
+
+namespace {
+  bool receiveNow(const uint8_t* rx, const uint8_t* frame, size_t length, bool sniffed) {
+    if((REG(dma + 0x204U) & 0x80000000U) == 0U || (REG(mac + 0x218U) & 0x100U) == 0U) { return false; }
+    DmaDescriptor* const d = reinterpret_cast<DmaDescriptor*>(REG(dma + 0x208U));   // where the MAC fills next
+    if(d == nullptr || d->next == nullptr) { return false; }
+    const size_t size = (d->control & 0xfffU);
+    if(size != rxBufferSize) { return false; }     // the terminator
+    if(length + 12U > size) { length = size - 12U; }
+    memset(d->buffer, fillByte, size);
+    memcpy(d->buffer, rx, 12U);
+    memcpy(d->buffer + 12, frame, length);
+    if(!sniffed) { ASAN_POISON_MEMORY_REGION(d->buffer + 12U + length, size - 12U - length); }
+    d->control = (d->control & 0xff000fffU) | (static_cast<uint32_t>(length + 12U) << 12U);
+    d->control = (d->control | (1U << 30U)) & 0x7fffffffU;
+    REG(dma + 0x208U) = reinterpret_cast<uint32_t>(d->next);
+    REG(dma + 0x214U) = reinterpret_cast<uint32_t>(d);
+    REG(tim + 0x2fcU) = static_cast<uint32_t>(s.us);
+    macInterrupt(1U << 8U, 0U);
+    return true;
+  }
+}   // namespace
 
 extern "C" {
 uint32_t fuzzRandom() {
@@ -426,11 +580,13 @@ uint32_t fuzzRandom() {
 
 // Hooks copy.py puts into the driver.
 void fuzzGiveBack(uint8_t* buffer, uint32_t size) { ASAN_UNPOISON_MEMORY_REGION(buffer, size); }
+void fuzzFill(uint8_t* buffer, uint32_t size) { memset(buffer, fillByte, size); }
 void fuzzTransmit(uint32_t index) {
   if(worldVerbose) { fprintf(stderr, "queue %u on\n", index); }
   s.txPending |= 1U << index;
 }
 void fuzzNoTransmit(uint32_t index) {
+  if(s.sending.on && s.sending.queue == index) { s.sending.on = false; }
   if(worldVerbose) { fprintf(stderr, "queue %u off\n", index); }
   s.txPending &= ~(1U << index);
 }
@@ -462,6 +618,8 @@ void fz_free(const void* p) { give(p, __builtin_return_address(0)); }
 void* fz_new(size_t n, const void*) { return take(n, false, nullptr, 0, __builtin_return_address(0)); }
 void fz_delete(const void* p, size_t) { give(p, __builtin_return_address(0)); }
 
+void ets_intr_lock() { s.locked = true; }
+void ets_intr_unlock() { s.locked = false; }
 bool ets_task(Task fn, uint32_t prio, Event* events, uint32_t length) {
   const bool pending = s.tasks[prio & 0xffU].pending;
   s.tasks[prio & 0xffU] = { fn, events, static_cast<uint8_t>(length), 0U, 0U, 0U, pending };

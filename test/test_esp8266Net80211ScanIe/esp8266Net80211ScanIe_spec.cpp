@@ -169,6 +169,60 @@ bool test_wep_key_forms() {
   END_IT
 }
 
+bool test_wpa_errors() {
+  IT("returns the SDK's error codes for a malformed WPA element, and its two other key managements");
+  ScanIe::Data d;
+  const Bytes start = { 0x00, 0x50, 0xf2, 1, 1, 0, 0x00, 0x50, 0xf2, 2 };
+  const Bytes pairwise = { 1, 0, 0x00, 0x50, 0xf2, 2 };
+  const auto withTail = [&d](const Bytes& head, const Bytes& tail) -> int32_t {
+    Bytes body = head;
+    body.insert(body.end(), tail.begin(), tail.end());
+    return parse(element(221U, body), d);
+  };
+  Bytes wpa = start;
+  wpa.insert(wpa.end(), pairwise.begin(), pairwise.end());
+  IS_EQUAL(withTail(start, { 0 }), -5);
+  IS_EQUAL(withTail(start, { 0, 0 }), -4);
+  IS_EQUAL(withTail(wpa, { 0 }), -7);
+  IS_EQUAL(withTail(wpa, { 1, 0 }), -6);
+  IS_EQUAL(withTail(wpa, { 1, 0, 0x00, 0x50, 0xf2, 1, 0x34, 0x12 }), 0);
+  IS_EQUAL(d.keyMgmt, ScanIe::keyMgmtIeee8021x);
+  IS_EQUAL(d.capabilities, 0x1234);
+  IS_EQUAL(withTail(wpa, { 1, 0, 0x00, 0x50, 0xf2, 3 }), 0);
+  IS_EQUAL(d.keyMgmt, 0);
+  IS_EQUAL(d.capabilities, 0);
+  Bytes other = element(221U, wpa);
+  other[0] = 222U;
+  IS_EQUAL(parse(other, d), -2);
+  other = element(221U, wpa);
+  other[1]--;
+  IS_EQUAL(parse(other, d), -2);
+  other = element(221U, wpa);
+  other[6] = 2U;
+  IS_EQUAL(parse(other, d), -2);
+  END_IT
+}
+
+bool test_hex_and_wep_limits() {
+  IT("refuses a character just outside the digits, a quote never closed and a length between the keys'");
+  IS_EQUAL(ScanIe::hexByte("/0"), -1);
+  IS_EQUAL(ScanIe::hexByte("0/"), -1);
+  IS_EQUAL(ScanIe::hexByte("`0"), -1);
+  IS_EQUAL(ScanIe::hexByte("@0"), -1);
+  size_t length = 99U;
+  IS_TRUE(ScanIe::wepKey("\"abcdef", &length) == nullptr);
+  IS_TRUE(ScanIe::wepKey("abcdefg", &length) == nullptr);
+  IS_TRUE(ScanIe::wepKey("", &length) == nullptr);
+  IS_EQUAL(length, 99U);
+  uint8_t* key = ScanIe::wepKey("abcde", &length);
+  IS_TRUE((key != nullptr) && (length == 5U) && (memcmp(key, "abcde", 6U) == 0));
+  free(key);
+  key = ScanIe::wepKey("000102030405060708090a0b0c", &length);
+  IS_TRUE((key != nullptr) && (length == 13U) && (key[12] == 12U) && (key[13] == 0U));
+  free(key);
+  END_IT
+}
+
 int main() {
   SUITE("WifiScanIe");
   test_rsn_psk_ccmp();
@@ -180,5 +234,7 @@ int main() {
   test_wpa_element();
   test_hex();
   test_wep_key_forms();
+  test_wpa_errors();
+  test_hex_and_wep_limits();
   FINISH
 }

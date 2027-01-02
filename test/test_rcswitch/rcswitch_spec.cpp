@@ -5,6 +5,7 @@
 #include "../../lib/RCSwitch/src/RCSwitch.cpp"   // NOLINT(bugprone-suspicious-include)
 #include "Arduino.h"
 #include "BDDTest.h"
+#include "interruptAt.hpp"
 
 namespace {
   constexpr uint8_t kTxPin = 5U;                   // What the rad node wires the transmitter to.
@@ -259,6 +260,61 @@ bool test_a_received_frame_is_decoded_once() {
   END_IT
 }
 
+namespace {
+  constexpr uint32_t firstCode = 0xA5C3E1U;
+  constexpr uint32_t secondCode = 0x3C5A7EU;
+  uint32_t edgeTime = 0U;
+
+  /// @brief Has the receiver record a 24-bit frame; the gap behind it is also the next one's opening.
+  void receiveFrame(uint32_t code) {
+    for(uint32_t i = 24U; i-- > 0U;) {
+      const bool one = ((code >> i) & 1U) != 0U;
+      edgeAfter(edgeTime, one ? 3U * 350U : 350U);
+      edgeAfter(edgeTime, one ? 350U : 3U * 350U);
+    }
+    edgeAfter(edgeTime, 350U);
+    edgeAfter(edgeTime, 31U * 350U);
+  }
+
+  void receiveSecondFrame() { receiveFrame(secondCode); }
+
+  /// @brief Collects one frame while the next one's last edges arrive at the given instruction.
+  /// @return Whether what came out was the two frames, or the first alone, and nothing else.
+  bool collectsWholeFrames(RCSwitch& driver, uint64_t position, uint64_t& length) {
+    driver.enableReceive(kRxPin);
+    receiveFrame(firstCode);
+    bool found = false;
+    length = InterruptAt::run(position, receiveSecondFrame, areInterruptsOff, [&driver, &found]() -> void { found = driver.available(); });
+    if(!found || (driver.getReceivedValue() != firstCode) || (driver.getReceivedBitlength() != 24U)) { return false; }
+    driver.resetAvailable();
+    // Behind the first frame's buffer being given back there is room for the second, before it there is not.
+    return !driver.available() || ((driver.getReceivedValue() == secondCode) && (driver.getReceivedBitlength() == 24U));
+  }
+}  // namespace
+
+bool test_a_frame_arriving_while_one_is_decoded_mixes_with_nothing() {
+  IT("a frame that arrives at any instruction of available() leaves both frames whole");
+  resetGpioState();
+  RCSwitch driver;
+  driver.enableReceive(kRxPin);
+  edgeTime = 0U;
+  edgeAfter(edgeTime, 500U);                       // From here on the receiver's clock and this one agree.
+  edgeAfter(edgeTime, 31U * 350U);
+  uint64_t length = 0U;
+  IS_TRUE(collectsWholeFrames(driver, UINT64_MAX, length));
+  if(InterruptAt::isSupported) {
+    IS_TRUE(length > 500U);
+    const uint64_t stride = 1U + (length / 700U);   // The decoding in steps, the handing over in full.
+    uint64_t ignored = 0U;
+    bool whole = true;
+    for(uint64_t at = 1U; whole && (at < length); at += ((at < 150U) || (at + 300U > length)) ? 1U : stride) { whole = collectsWholeFrames(driver, at, ignored); }
+    IS_TRUE(whole);
+  }
+  driver.disableReceive();
+  clearFakeMicros();
+  END_IT
+}
+
 int main() {
   SUITE("RCSwitch");
 
@@ -275,5 +331,6 @@ int main() {
   test_an_unknown_protocol_number_falls_back_to_the_first();
   test_a_received_frame_is_decoded_once();
   test_a_pulse_without_its_pair_adds_no_bit();
+  test_a_frame_arriving_while_one_is_decoded_mixes_with_nothing();
   FINISH
 }

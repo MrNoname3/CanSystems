@@ -5,8 +5,10 @@ Where scripts/fuzz_wifi.py calls the parsers one by one, this builds every sourc
 libraries but the PHY's as a 32-bit program. test/fuzz/stack/world.cpp stands for the chip
 (registers, boot ROM, heap, tasks, time) and air.cpp for the others on the air, and an input is a
 list of what happens: frames, answers bent on their way, calls of the SDK, time, failures. ASan
-and UBSan watch, and air.cpp aborts when an unprotected frame gets where it must not. A scenario
-is where an input starts:
+and UBSan watch, and air.cpp aborts when an unprotected frame gets where it must not. Each input
+runs twice, with other bytes in the memory nobody has written, and has to send the same frames.
+In some inputs the MAC interrupts a task between any two of its instructions. A scenario is where
+an input starts:
 
     0 a station joining a WPA2 network    3 a soft AP with a WPA2 client
     1 a station on a WPA2 network         4 a station on a network, with ESP-NOW peers
@@ -41,6 +43,12 @@ SCENARIOS = (0, 1, 2, 3, 4, 5, 6, 7, 8)
 
 # The chip's 0x3fexxxxx and 0x3ffxxxxx addresses are AddressSanitizer's shadow on i386: they move here.
 CHIP_ADDRESS = re.compile(r"0x3f([ef])(?!fffff)([0-9a-fA-F]{5})")
+
+# A pooled frame is handed out with what the harness wants in it, not with the last frame's bytes.
+POOL_HOOKS = (
+    ("extern \"C\" {\n\nvoid* esf_buf_alloc(", "extern \"C\" {\nvoid fuzzFill(uint8_t*, uint32_t);\n\nvoid* esf_buf_alloc("),
+    ("      buffer->control[0] |= controlSmall;\n", "      buffer->control[0] |= controlSmall;\n      fuzzFill(buffer->data, smallLength);\n"),
+)
 
 # Where the MAC's side of a register write is imitated: (what the source says, what the build gets).
 MAC_HOOKS = (
@@ -83,7 +91,7 @@ llvm-nm obj/stack/*.o obj/own/*.o | awk '/ U / { print $2 }' | sort -u | comm -2
 clang++ -m32 -w -c stubs.cpp -o obj/stubs.o
 # first.o and last.o go around the stack: a snapshot is what lies between them.
 clang++ -m32 -g -fuse-ld=bfd -fsanitize=address,undefined,fuzzer -fno-sanitize=function,vptr obj/own/first.o obj/stack/*.o \\
-  obj/own/air.o obj/own/last.o obj/own/world.o obj/stubs.o obj/br.a -o stack
+  obj/own/behind.o obj/own/air.o obj/own/last.o obj/own/world.o obj/stubs.o obj/br.a -o stack
 """
 
 OPTIONS = "export ASAN_OPTIONS=handle_abort=1:detect_leaks=0:print_legend=0 UBSAN_OPTIONS=print_stacktrace=1"
@@ -121,11 +129,11 @@ def for_the_pc(name: str, source: str) -> str:
         source = re.sub(r"\blink\b", "wpaLink", source)   # unistd.h has a link()
     if name == "esp8266MainFlash.cpp":
         source = re.sub(r"while\(\(?spi0[^;{]*\{\s*\}", "{}", source)   # the flash controller is always done
-    if name == "esp8266PpWdev.cpp":
-        for old, new in MAC_HOOKS:
-            if old not in source:
-                sys.exit(f"fuzz: {name} no longer has: {old}")
-            source = source.replace(old, new, 1)
+    hooks = {"esp8266PpWdev.cpp": MAC_HOOKS, "esp8266PpEsfBuf.cpp": POOL_HOOKS}.get(name, ())
+    for old, new in hooks:
+        if old not in source:
+            sys.exit(f"fuzz: {name} no longer has: {old}")
+        source = source.replace(old, new, 1)
     if "*randomRegister" in source:   # a new number at each read
         source = '#include <stdint.h>\nextern "C" uint32_t fuzzRandom();\n' + source.replace("*randomRegister", "fuzzRandom()")
     return source

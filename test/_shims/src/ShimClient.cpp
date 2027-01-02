@@ -20,6 +20,7 @@ static bool pulseRecording = false;
 static uint8_t pinModes[256] = {};
 static uint8_t pinValues[256] = {};
 static uint16_t analogReadValue = 0U;
+static volatile bool interruptsOff = false;          // Between noInterrupts() and interrupts().
 static void (*isrTable[256])() = {};                 // Handlers stored by attachInterrupt().
 
 FlagRegister EIFR;                                   // AVR external interrupt flag register stand-in.
@@ -46,6 +47,7 @@ uint32_t recordedPulseCount() { return static_cast<uint32_t>(pulseLog.size()); }
 void setAnalogReadValue(uint16_t v) { analogReadValue = v; }
 uint8_t getDigitalWriteValue(uint8_t pin) { return pinValues[pin]; }
 uint8_t getPinMode(uint8_t pin) { return pinModes[pin]; }
+bool areInterruptsOff() { return interruptsOff; }
 void triggerInterrupt(uint8_t pin) {
   if(isrTable[pin] != nullptr) { isrTable[pin](); }
 }
@@ -85,8 +87,8 @@ void detachInterrupt(uint8_t pin) { isrTable[pin] = nullptr; }
 int16_t digitalPinToInterrupt(uint8_t pin) { return pin; }
 void cli() {}
 void sei() {}
-void noInterrupts() {}
-void interrupts() {}
+void noInterrupts() { interruptsOff = true; }
+void interrupts() { interruptsOff = false; }
 }
 
 ShimClient::ShimClient() {

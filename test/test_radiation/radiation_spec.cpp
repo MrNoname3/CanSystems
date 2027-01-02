@@ -3,6 +3,7 @@
 #include "LittleFS.h"
 #include "Ticker.h"
 #include "BDDTest.h"
+#include "interruptAt.hpp"
 #include <string>
 
 static constexpr uint8_t RAD_PIN = 2U;
@@ -115,6 +116,34 @@ bool test_end_detaches_counting_and_ticker() {
   END_IT
 }
 
+bool test_a_pulse_during_the_changeover_is_counted_once() {
+  IT("a pulse at any instruction of the changeover counts in one period or the other");
+  resetEnv();
+  LittleFS.setFile(kTubeConfig, R"({"tube":2})");
+  Connectivity conn;
+  Radiation radiation(conn, "radiation", RAD_PIN);
+  Task& task = radiation;
+  IS_TRUE(task.init());
+  uint64_t length = 1U;
+  bool counted = true;
+  for(uint64_t at = 1U; InterruptAt::isSupported && counted && (at < length + 1U); at++) {
+    pulse(5U);
+    uint32_t periods[2] = { 0U, 0U };
+    length = InterruptAt::run(at, []() -> void { triggerInterrupt(RAD_PIN); }, areInterruptsOff, []() -> void { Ticker::fireLast(); });
+    for(uint32_t& ticks : periods) {
+      (void)task.run();
+      ticks = static_cast<uint32_t>(std::stoul(MqttBase::lastMessage.substr(8U)));   // Behind {"tick":
+      Ticker::fireLast();
+    }
+    (void)task.run();
+    // cppcheck-suppress [unsignedLessThanZero, unsignedPositive] ; length is 0 only where InterruptAt does nothing
+    counted = (periods[0] + periods[1]) == ((at < length) ? 6U : 5U) || (at >= length);
+  }
+  IS_TRUE(counted);
+  IS_TRUE(!InterruptAt::isSupported || (length > 10U));
+  END_IT
+}
+
 int main() {
   SUITE("Radiation");
   test_m4011_tube_payload();
@@ -123,5 +152,6 @@ int main() {
   test_counter_resets_between_windows();
   test_no_publish_without_completed_measurement();
   test_end_detaches_counting_and_ticker();
+  test_a_pulse_during_the_changeover_is_counted_once();
   FINISH
 }

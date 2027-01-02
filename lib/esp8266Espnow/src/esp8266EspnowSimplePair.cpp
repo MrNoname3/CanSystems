@@ -89,8 +89,6 @@ namespace {
     uint8_t lastingKey[keyLength] = {};
     uint8_t mac[6] = {};
     bool peerSet = false;
-    bool inFlight = false;                        // a frame whose transmit report is still to come
-    uint8_t overtaken = 0U;                       // reports to come of frames the peer has answered already
   };
 
   // What the beacon, probe and scan code finds at g_ic + 0x1e0.
@@ -116,6 +114,8 @@ namespace {
   // set on an answer that refuses, clear with the key), + 10 set on the two frames of the key
   // exchange, + 11 the key.
   constexpr size_t headerLength = 11U;
+  constexpr size_t elementOffset = 24U + 8U;      // behind the 802.11 and the vendor action header
+  constexpr uint8_t ccmpHeader = 8U;
   constexpr uint8_t minElement = 9U;
   constexpr uint8_t minKeyElement = 9U + keyLength;
 
@@ -141,8 +141,9 @@ namespace {
     pairing->callback((mac != nullptr) ? const_cast<uint8_t*>(mac) : pairing->mac, status);
   }
 
-  // The current state's frame; 0 when it is on its way.
-  int32_t sendFrame() {
+  // Writes the current state's frame, up to headerLength + keyLength bytes; its length, 0 in a
+  // state that sends none.
+  uint8_t buildFrame(uint8_t* element) {
     Frame frame = frameRequest;
     uint8_t flag = 1U;
     uint8_t withKey = 0U;
@@ -162,16 +163,35 @@ namespace {
         flag = 0U;
         withKey = 1U;
         break;
-      default: return errorSending;
+      default: return 0U;
     }
-    if(pairing->interface == noInterface) { return errorSending; }
     const uint8_t length = (frame == frameKey) ? keyLength : 0U;
-    uint8_t element[headerLength + keyLength];
     (void)ieee80211_add_ie_vendor_esp_simple_pair(element, frame, flag, 0U, withKey, (length != 0U) ? pairing->lastingKey : nullptr, length);
-    const int32_t result = ieee80211_send_action_vendor_spec(Espnow::interfaceOf(pairing->interface), pairing->mac, element, headerLength + length, static_cast<uint32_t>(txCallbackId), vendorSlot);
+    return static_cast<uint8_t>(headerLength + length);
+  }
+
+  // The current state's frame; 0 when it is on its way.
+  int32_t sendFrame() {
+    if(pairing->interface == noInterface) { return errorSending; }
+    uint8_t element[headerLength + keyLength];
+    const uint8_t length = buildFrame(element);
+    if(length == 0U) { return errorSending; }
+    const int32_t result = ieee80211_send_action_vendor_spec(Espnow::interfaceOf(pairing->interface), pairing->mac, element, length, static_cast<uint32_t>(txCallbackId), vendorSlot);
     Espnow::VendorKey::wipe(element, sizeof(element));
-    if(result == 0) { pairing->inFlight = true; }
     return result;
+  }
+
+  // Whether a reported packet is the current state's frame. The report of one that the peer has
+  // answered already, or of an earlier pairing, can still come.
+  bool isCurrentFrame(const void* m) {
+    const uint8_t* const header = Espnow::field<const uint8_t*>(m, 0x10);
+    if(header == nullptr || memcmp(header + 4, pairing->mac, sizeof(pairing->mac)) != 0) { return false; }
+    uint8_t element[headerLength + keyLength];
+    const uint8_t length = buildFrame(element);
+    const bool isProtected = (header[1] & 0x40U) != 0U;
+    const bool same = length != 0U && memcmp(header + elementOffset + (isProtected ? ccmpHeader : 0U), element, length) == 0;
+    Espnow::VendorKey::wipe(element, sizeof(element));
+    return same;
   }
 
   int32_t sendOrRetry() {
@@ -233,27 +253,16 @@ namespace {
   // cppcheck-suppress constParameterCallback ; the SDK's callback type
   void transmitted(void* m) {
     const int32_t acknowledged = Espnow::acknowledged(m);
-    if(pairing == nullptr || acknowledged < 0) { return; }
-    if(pairing->overtaken != 0U) {
-      pairing->overtaken--;
-      return;
-    }
-    pairing->inFlight = false;
+    if(pairing == nullptr || acknowledged < 0 || !isCurrentFrame(m)) { return; }
     if(acknowledged == 0) {
       arm(pairing->resend, resendMs);
       return;
     }
     pairing->resends = 0U;
-    switch(pairing->state) {
-      case requesting:
-      case confirming:
-      case accepting:
-      case sendingKey: (void)simple_pair_enter_state(pairing->state + 1U); break;
-      case refusing: enterIdle(); break;
-      default:
-        enterIdle();
-        report(unknownError);
-        break;
+    if(pairing->state == refusing) {
+      enterIdle();
+    } else {
+      (void)simple_pair_enter_state(pairing->state + 1U);
     }
   }
 
@@ -264,10 +273,6 @@ namespace {
     if(!early) { return; }
     ets_timer_disarm(&pairing->resend);
     pairing->resends = 0U;
-    if(pairing->inFlight) {
-      pairing->inFlight = false;
-      pairing->overtaken++;
-    }
     (void)simple_pair_enter_state(pairing->state + 1U);
   }
 

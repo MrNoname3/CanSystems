@@ -475,8 +475,11 @@ void RCSwitch::handleInterrupt() {
     // A pulse longer than rcSwitchSeparationLimit arrived.
     // A long stretch without signal level change occurred. This could
     // be the gap between two transmission.
+    // A silence much longer than the opening gap ends the transmission, and is measured only when
+    // something else is heard, however much later: too late to report the frame before it.
     if(diff(duration, RCSwitch::timings[0]) < 400U ||
-       (diff(RCSwitch::buftimings[3], RCSwitch::timings[1]) < 50U &&
+       (duration / 2U <= RCSwitch::timings[0] &&
+        diff(RCSwitch::buftimings[3], RCSwitch::timings[1]) < 50U &&
         diff(RCSwitch::buftimings[2], RCSwitch::timings[2]) < 50U &&
         diff(RCSwitch::buftimings[1], RCSwitch::timings[3]) < 50U &&
         changeCount > 25U)) {

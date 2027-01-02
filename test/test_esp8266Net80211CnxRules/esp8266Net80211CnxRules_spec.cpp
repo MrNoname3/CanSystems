@@ -126,6 +126,23 @@ bool test_element_length() {
   END_IT
 }
 
+bool test_weights() {
+  IT("counts a trend and a boost only when they are weighed");
+  IS_EQUAL(Cnx::utility(Cnx::weighState, -60, 3, 10, 1), 10U);
+  END_IT
+}
+
+bool test_insert_first() {
+  IT("appends the second candidate although it shares the first one's channel");
+  const int32_t a = 0;
+  const int32_t b = 0;
+  const void* channels[3] = { &a, &b, nullptr };
+  IS_EQUAL(Cnx::insertPosition(channels, 1U, &a), 1);
+  IS_EQUAL(Cnx::insertPosition(channels, 0U, &a), 0);
+  IS_EQUAL(Cnx::nextAge(3, 2, Cnx::metricAdd), 5);
+  END_IT
+}
+
 int main() {
   test_utility();
   test_choose();
@@ -135,5 +152,7 @@ int main() {
   test_signal_over_noise();
   test_state_metric();
   test_element_length();
+  test_weights();
+  test_insert_first();
   FINISH
 }

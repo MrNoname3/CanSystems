@@ -249,6 +249,68 @@ bool test_next_channel() {
   END_IT
 }
 
+bool test_probe_kinds() {
+  IT("keeps an SSID only for a probe of that kind, and matches no network with an empty one");
+  Scan::Filter filter = {};
+  const Bytes home = ssidElement("home");
+  Scan::setProbe(filter, 1, home.data() + 2, 4, Scan::probeBroadcast);
+  IS_EQUAL(filter.probes[1].length, 0U);
+  const Bytes none = element(0, {});
+  IS_FALSE(Scan::matchesProbe(filter, none.data()));
+  Scan::setProbe(filter, 1, nullptr, 0, Scan::probeSsid);
+  IS_EQUAL(filter.probes[1].length, 0U);
+  Scan::setProbe(filter, 1, home.data() + 2, 4, Scan::probeSsid);
+  const Bytes same = ssidElement("hose");
+  const Bytes start = ssidElement("hom");
+  const Bytes longer = ssidElement("homes");
+  for(const Bytes* other : { &same, &start, &longer }) {
+    IS_FALSE(Scan::listAccepts(filter, other->data(), bssidA));
+    IS_FALSE(Scan::matchesProbe(filter, other->data()));
+  }
+  END_IT
+}
+
+bool test_target_limits() {
+  IT("holds the access point to its BSSID only when one is set, and to the whole SSID");
+  const Bytes home = ssidElement("home");
+  const Bytes longer = ssidElement("homes");
+  const Bytes same = ssidElement("hose");
+  const Scan::Target target = { 4, home.data() + 2, 0, bssidA };
+  Input::Beacon beacon = {};
+  beacon.ssid = home.data();
+  IS_TRUE(Scan::profileMatches(target, beacon, bssidB));
+  for(const Bytes* other : { &longer, &same }) {
+    beacon.ssid = other->data();
+    IS_FALSE(Scan::profileMatches(target, beacon, bssidA));
+    IS_FALSE(Scan::isCandidate(target, other->data(), bssidA));
+  }
+  END_IT
+}
+
+bool test_entry_limits() {
+  IT("knows 6 Mbit/s as an 802.11g rate, basic or not, and no enterprise network under WPA alone");
+  IS_EQUAL(Scan::phyModes(element(1, { 0x0c }).data(), nullptr, nullptr), 2U);
+  IS_EQUAL(Scan::phyModes(element(1, { 0x8c }).data(), nullptr, nullptr), 2U);
+  Bytes wpaEap = wpaElement;
+  wpaEap.back() = 1U;
+  Input::Beacon beacon = {};
+  beacon.wpa = wpaEap.data();
+  IS_EQUAL(Scan::entrySecurity(beacon).authMode, 0U);
+  Bytes wpaNone = wpaElement;
+  wpaNone.back() = 0U;
+  beacon.wpa = wpaNone.data();
+  IS_EQUAL(Scan::entrySecurity(beacon).authMode, 0U);
+  END_IT
+}
+
+bool test_channel_flags() {
+  IT("visits no channel that is not valid, and skips the current one only when told to");
+  std::vector<uint8_t> table = channelTable();
+  table[4U * Scan::channelEntrySize] = static_cast<uint8_t>(Scan::channelToScan);
+  IS_EQUAL(walk(table, 0, 7, -1, nullptr).size(), 13U);
+  END_IT
+}
+
 int main() {
   SUITE("WifiNet80211Scan");
   test_probe_slots();
@@ -261,5 +323,9 @@ int main() {
   test_esp_element_length();
   test_list_room();
   test_next_channel();
+  test_probe_kinds();
+  test_target_limits();
+  test_entry_limits();
+  test_channel_flags();
   FINISH
 }

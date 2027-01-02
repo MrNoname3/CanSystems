@@ -55,7 +55,7 @@ bool test_beacon() {
   IS_TRUE(Frame::parseBeacon(body.begin(), body.end(), found));
   IS_EQUAL(found.interval, 102400U);
   IS_TRUE(found.tim == body.begin() + 16);
-  const Buffer without(beacon(100U, { 0, 2, 'w', 's' }));
+  const Buffer without(beacon(100U, { 0, 4, 'w', 'i', 'f', 'i' }));
   IS_TRUE(Frame::parseBeacon(without.begin(), without.end(), found));
   IS_TRUE(found.tim == nullptr);
   END_IT
